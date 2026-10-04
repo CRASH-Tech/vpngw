@@ -10,7 +10,7 @@
 
 {{define "first-login"}}{{if .Logins}}{{(index .Logins 0).Login}}{{else}}{{.Username}}{{end}}{{end}}
 
-{{define "en-anyconnect"}}
+{{define "instructions-anyconnect"}}
 <p class="muted">Cisco Secure Client (AnyConnect) or OpenConnect. Server: <code>{{.Host}}</code></p>
 {{template "platform-tabs" (dict "Group" "pf-ac" "Prefix" "ac-")}}
 <div class="tab-panel" id="ac-windows" data-tab-group="pf-ac">
@@ -47,7 +47,7 @@
 </div>
 {{end}}
 
-{{define "en-openvpn"}}
+{{define "instructions-openvpn"}}
 <p class="muted">OpenVPN Connect or OpenVPN 2.6. The profile contains your personal key; the password is entered in the client.</p>
 <p><a class="btn primary" href="{{.OVPNDownload}}">Download {{.Host}}.ovpn</a> <span class="faint">link valid for 10 minutes, single use</span></p>
 {{template "platform-tabs" (dict "Group" "pf-ovpn" "Prefix" "ovpn-")}}
@@ -93,7 +93,7 @@
 {{end}}{{end}}
 {{end}}
 
-{{define "en-ikev2"}}
+{{define "instructions-ikev2"}}
 <p class="muted">Built-in IKEv2 clients (EAP-MSCHAPv2). Server <code>{{.Host}}</code>, remote ID <code>{{.IKEID}}</code>. Always verify the server certificate and name.</p>
 {{template "platform-tabs" (dict "Group" "pf-ike" "Prefix" "ike-")}}
 <div class="tab-panel" id="ike-windows" data-tab-group="pf-ike">

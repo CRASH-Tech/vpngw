@@ -8,7 +8,6 @@ Run before a release with real clients. Use a test user with two groups
 - [ ] Sign in via SSO; password shown, Show/Copy work; logins `user@group` listed with networks.
 - [ ] Reissue password: confirmation, all sessions drop, new password works, old does not.
 - [ ] Page works on a phone (layout, tabs, downloads); platform tab chosen automatically.
-- [ ] Russian browser → instructions in Russian.
 
 ## Cisco Secure Client
 

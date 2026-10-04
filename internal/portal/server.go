@@ -113,7 +113,7 @@ func pct(a, b int) int {
 }
 
 func (s *Server) loadTemplates() error {
-	shared := []string{"web/base.html", "web/partials.html", "web/instructions.en.html", "web/instructions.ru.html"}
+	shared := []string{"web/base.html", "web/partials.html", "web/instructions.html"}
 	pagesDir, err := fs.Glob(templates.Web, "web/page_*.html")
 	if err != nil {
 		return err
@@ -143,7 +143,6 @@ type Page struct {
 	CSRF      string
 	Flash     string
 	FlashKind string
-	Lang      string
 	Data      any
 	Version   string
 	PortalURL string
@@ -161,9 +160,6 @@ func (s *Server) Render(w http.ResponseWriter, r *http.Request, status int, name
 	}
 	if p.Session != nil {
 		p.CSRF = p.Session.Web.CSRF
-	}
-	if p.Lang == "" {
-		p.Lang = Lang(r)
 	}
 	if p.Flash == "" {
 		if c, err := r.Cookie("vpngw_flash"); err == nil {
@@ -200,23 +196,6 @@ func Flash(w http.ResponseWriter, kind, msg string) {
 // Error renders an error page.
 func (s *Server) Error(w http.ResponseWriter, r *http.Request, status int, msg string) {
 	s.Render(w, r, status, "error", &Page{Title: http.StatusText(status), Data: map[string]any{"Status": status, "Message": msg}})
-}
-
-// Lang picks "ru" or "en" from Accept-Language.
-func Lang(r *http.Request) string {
-	if c, err := r.Cookie("vpngw_lang"); err == nil && (c.Value == "ru" || c.Value == "en") {
-		return c.Value
-	}
-	for _, part := range strings.Split(r.Header.Get("Accept-Language"), ",") {
-		tag := strings.ToLower(strings.TrimSpace(strings.Split(part, ";")[0]))
-		if strings.HasPrefix(tag, "ru") {
-			return "ru"
-		}
-		if strings.HasPrefix(tag, "en") {
-			return "en"
-		}
-	}
-	return "en"
 }
 
 // --- sessions ---

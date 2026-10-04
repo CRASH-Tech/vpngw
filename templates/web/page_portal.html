@@ -143,17 +143,17 @@
   {{end}}
   {{if $d.Enabled.anyconnect}}
   <div class="tab-panel" id="p-anyconnect" data-tab-group="proto">
-    {{if eq $.Lang "ru"}}{{template "ru-anyconnect" $d}}{{else}}{{template "en-anyconnect" $d}}{{end}}
+    {{template "instructions-anyconnect" $d}}
   </div>
   {{end}}
   {{if $d.Enabled.openvpn}}
   <div class="tab-panel" id="p-openvpn" data-tab-group="proto">
-    {{if eq $.Lang "ru"}}{{template "ru-openvpn" $d}}{{else}}{{template "en-openvpn" $d}}{{end}}
+    {{template "instructions-openvpn" $d}}
   </div>
   {{end}}
   {{if $d.Enabled.ikev2}}
   <div class="tab-panel" id="p-ikev2" data-tab-group="proto">
-    {{if eq $.Lang "ru"}}{{template "ru-ikev2" $d}}{{else}}{{template "en-ikev2" $d}}{{end}}
+    {{template "instructions-ikev2" $d}}
   </div>
   {{end}}
 </section>
