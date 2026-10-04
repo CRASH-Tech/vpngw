@@ -17,6 +17,38 @@ func uuidFrom(parts ...string) string {
 	return fmt.Sprintf("%X-%X-%X-%X-%X", h[0:4], h[4:6], h[6:8], h[8:10], h[10:16])
 }
 
+// ProfileName is how a connection is shown on the device: the server's
+// domain and the group, so it is clear what the profile connects to.
+func ProfileName(host, login string) string {
+	if _, g := policy.SplitLogin(login); g != "" {
+		return host + " (" + g + ")"
+	}
+	return host
+}
+
+// FileBase is the download file name without extension: domain and group.
+func FileBase(host, login string) string {
+	name := host
+	if _, g := policy.SplitLogin(login); g != "" {
+		name += "-" + g
+	}
+	return safeName(name, ".")
+}
+
+// ConnName is an identifier for config sections (no dots): domain-group.
+func ConnName(host, login string) string {
+	return safeName(strings.ReplaceAll(FileBase(host, login), ".", "-"), "")
+}
+
+func safeName(s, extra string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || strings.ContainsRune(extra, r) {
+			return r
+		}
+		return '-'
+	}, s)
+}
+
 func xmlEscape(s string) string {
 	r := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&apos;")
 	return r.Replace(s)
@@ -27,10 +59,7 @@ func xmlEscape(s string) string {
 func MobileConfig(host, remoteID, login string, p *policy.Profile) []byte {
 	id := uuidFrom("mobileconfig", host, login)
 	vpnID := uuidFrom("mobileconfig-vpn", host, login)
-	name := "VPN " + host
-	if _, g := policy.SplitLogin(login); g != "" {
-		name += " (" + g + ")"
-	}
+	name := ProfileName(host, login)
 	sa := `<dict>
 					<key>EncryptionAlgorithm</key><string>AES-256-GCM</string>
 					<key>IntegrityAlgorithm</key><string>SHA2-384</string>
@@ -100,7 +129,7 @@ func boolInt(b bool) int {
 func SSwan(host, remoteID, login string, p *policy.Profile) []byte {
 	prof := map[string]any{
 		"uuid":         strings.ToLower(uuidFrom("sswan", host, login)),
-		"name":         "VPN " + host + " " + login,
+		"name":         ProfileName(host, login),
 		"type":         "ikev2-eap",
 		"remote":       map[string]any{"addr": host, "id": remoteID},
 		"local":        map[string]any{"eap_id": login},
@@ -121,14 +150,11 @@ func SSwan(host, remoteID, login string, p *policy.Profile) []byte {
 // WindowsScript renders a PowerShell script that creates the IKEv2
 // connection with strong parameters and the routes of the profile.
 func WindowsScript(host, login string, p *policy.Profile) []byte {
-	name := "VPN " + host
-	if _, g := policy.SplitLogin(login); g != "" {
-		name += " " + g
-	}
+	name := ProfileName(host, login)
 	var b strings.Builder
 	b.WriteString("# vpngw: IKEv2 connection setup for Windows 10/11\r\n")
 	b.WriteString("# Run in PowerShell (as the user who will connect):\r\n")
-	b.WriteString("#   powershell -ExecutionPolicy Bypass -File .\\vpn-setup.ps1\r\n")
+	fmt.Fprintf(&b, "#   powershell -ExecutionPolicy Bypass -File .\\%s.ps1\r\n", FileBase(host, login))
 	b.WriteString("$ErrorActionPreference = 'Stop'\r\n")
 	fmt.Fprintf(&b, "$Name = '%s'\r\n", psQuote(name))
 	fmt.Fprintf(&b, "$Server = '%s'\r\n", psQuote(host))
@@ -152,12 +178,13 @@ func psQuote(s string) string { return strings.ReplaceAll(s, "'", "''") }
 
 // LinuxSwanctl renders a swanctl.conf snippet for Linux clients.
 func LinuxSwanctl(host, remoteID, login string) []byte {
-	return []byte(fmt.Sprintf(`# /etc/swanctl/conf.d/vpngw.conf
+	conn := ConnName(host, login)
+	return []byte(fmt.Sprintf(`# /etc/swanctl/conf.d/%[4]s.conf — connection to %[1]s
 # The server certificate is checked against the system CAs; copy the root CA
 # into /etc/swanctl/x509ca/ (e.g. /etc/ssl/certs/ISRG_Root_X1.pem), then run:
-#   swanctl --load-all && swanctl --initiate --child vpn
+#   swanctl --load-all && swanctl --initiate --ike %[4]s --child vpn
 connections {
-  vpngw {
+  %[4]s {
     version = 2
     remote_addrs = %[1]s
     vips = 0.0.0.0
@@ -179,10 +206,10 @@ connections {
   }
 }
 secrets {
-  eap-vpngw {
+  eap-%[4]s {
     id = %[2]s
     secret = "<your VPN password>"
   }
 }
-`, host, login, remoteID))
+`, host, login, remoteID, conn))
 }

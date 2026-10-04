@@ -468,7 +468,8 @@ func (b *Backend) Profile(username, meta string, remotes []string) (string, erro
 		return "", err
 	}
 	var s strings.Builder
-	fmt.Fprintf(&s, "# vpngw OpenVPN profile for %s\n", username)
+	fmt.Fprintf(&s, "# vpngw OpenVPN profile for %s, server %s\n", username, remotes0(remotes, b.Cfg.Str("VPN_HOSTNAME")))
+	fmt.Fprintf(&s, "setenv FRIENDLY_NAME %q\n", remotes0(remotes, b.Cfg.Str("VPN_HOSTNAME")))
 	if len(remotes) == 0 {
 		remotes = []string{b.Cfg.Str("VPN_HOSTNAME")}
 	}
@@ -489,4 +490,11 @@ func (b *Backend) Profile(username, meta string, remotes []string) (string, erro
 	fmt.Fprintf(&s, "<ca>\n%s</ca>\n", string(b.CA.CertPEM))
 	fmt.Fprintf(&s, "<tls-crypt-v2>\n%s</tls-crypt-v2>\n", key)
 	return s.String(), nil
+}
+
+func remotes0(remotes []string, def string) string {
+	if len(remotes) > 0 {
+		return remotes[0]
+	}
+	return def
 }

@@ -102,7 +102,7 @@
   </ol>
   {{template "ikev2-downloads" (dict "Logins" .Logins "Kind" "ps1" "Label" "PowerShell script")}}
   <ol class="steps" start="2">
-    <li>Run it in PowerShell: <code>powershell -ExecutionPolicy Bypass -File .\vpn-setup-….ps1</code></li>
+    <li>Run it in PowerShell: <code>powershell -ExecutionPolicy Bypass -File .\{{.Host}}-….ps1</code></li>
     <li>Open <i>Settings → Network → VPN</i>, connect and enter your VPN login and password.</li>
     <li>When the portal says your routes changed, run the script again.</li>
   </ol>

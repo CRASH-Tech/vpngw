@@ -97,7 +97,7 @@ def connect(c, proto, login, password):
         conf = open(os.path.join(TMP, "swanctl.conf")).read()
         conf = conf.replace("<your VPN password>", password).replace("id = %s" % USER + "@" + GROUP, "id = " + login)
         conf = re.sub(r"eap_id = \S+", "eap_id = " + login, conf)
-        conf = re.sub(r"(eap-vpngw \{\s+id = )\S+", r"\g<1>" + login, conf)
+        conf = re.sub(r"(eap-\S+ \{\s+id = )\S+", r"\g<1>" + login, conf)
         path = os.path.join(TMP, "swanctl-%s.conf" % c.name)
         open(path, "w").write(conf)
         c.put(path, "/etc/swanctl/conf.d/vpngw.conf")
@@ -112,7 +112,7 @@ def connect(c, proto, login, password):
 
 
 def disconnect(c):
-    c.ex("sh", "-c", "pkill openvpn; pkill openconnect; swanctl --terminate --ike vpngw >/dev/null 2>&1; true")
+    c.ex("sh", "-c", "pkill openvpn; pkill openconnect; for c in $(swanctl --list-conns 2>/dev/null | grep -o '^[^ :]*'); do swanctl --terminate --ike $c >/dev/null 2>&1; done; true")
     time.sleep(2)
 
 

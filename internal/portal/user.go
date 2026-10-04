@@ -208,10 +208,7 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	safe := strings.NewReplacer("@", "-", "/", "-", "\\", "-", " ", "-").Replace(login)
-	if len(eps) > 1 {
-		safe += "-" + strings.Split(host, ".")[0]
-	}
+	base := FileBase(host, login)
 	var body []byte
 	var ctype, fname string
 	switch what {
@@ -228,13 +225,13 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 		}
 		body, ctype, fname = []byte(txt), "application/x-openvpn-profile", host+".ovpn"
 	case "ps1":
-		body, ctype, fname = WindowsScript(host, login, prof), "text/plain; charset=utf-8", "vpn-setup-"+safe+".ps1"
+		body, ctype, fname = WindowsScript(host, login, prof), "text/plain; charset=utf-8", base+".ps1"
 	case "mobileconfig":
-		body, ctype, fname = MobileConfig(host, s.TLS.IKEIdentity(), login, prof), "application/x-apple-aspen-config", "vpn-"+safe+".mobileconfig"
+		body, ctype, fname = MobileConfig(host, s.TLS.IKEIdentity(), login, prof), "application/x-apple-aspen-config", base+".mobileconfig"
 	case "sswan":
-		body, ctype, fname = SSwan(host, s.TLS.IKEIdentity(), login, prof), "application/vnd.strongswan.profile", "vpn-"+safe+".sswan"
+		body, ctype, fname = SSwan(host, s.TLS.IKEIdentity(), login, prof), "application/vnd.strongswan.profile", base+".sswan"
 	case "swanctl":
-		body, ctype, fname = LinuxSwanctl(host, s.TLS.IKEIdentity(), login), "text/plain; charset=utf-8", "vpngw-"+safe+".conf"
+		body, ctype, fname = LinuxSwanctl(host, s.TLS.IKEIdentity(), login), "text/plain; charset=utf-8", base+".conf"
 	default:
 		s.Error(w, r, http.StatusNotFound, "Unknown download.")
 		return
