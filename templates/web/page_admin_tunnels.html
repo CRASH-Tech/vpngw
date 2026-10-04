@@ -33,32 +33,32 @@
 
 <section class="card glass section">
   <h2>Peers</h2>
-  <div class="table-wrap"><table>
-    <thead><tr><th>Peer</th><th>State</th><th>Endpoint</th><th>Subnets</th><th>Exit</th><th class="num">Received</th><th class="num">Sent</th><th></th></tr></thead>
+  <div class="table-wrap"><table class="peers">
+    <thead><tr><th>Peer</th><th>State</th><th>Endpoint</th><th>Subnets</th><th class="num">Received</th><th class="num">Sent</th><th></th></tr></thead>
     <tbody>
     {{range $st.Peers}}
     <tr>
       <td><b>{{.Name}}</b> <span class="faint mono">{{.Interface}}</span>{{if eq .Source "env"}} <span class="pill">env</span>{{end}}
-        <div class="faint mono">{{.PublicKey}}</div></td>
+        <div class="key">{{.PublicKey}}</div>
+        {{if .Exit}}<div class="mt-8"><span class="pill ok">internet exit</span></div>{{end}}</td>
       <td>{{if .Disabled}}<span class="pill">disabled</span>
           {{else if .Connected}}{{range .Links}}<div><span class="pill ok"><span class="dot"></span>{{.Direction}}</span> <span class="faint">{{.Remote}} · {{ago .Since}}{{if .TunnelIP}} · ip {{.TunnelIP}}{{end}}{{if .LastRx}} · rx {{ago .LastRx}}{{end}}</span></div>{{end}}
           {{else}}<span class="pill bad"><span class="dot"></span>down</span>{{end}}
           {{if and (not .Disabled) (not .InterfaceUp)}}<div><span class="pill warn">no interface</span></div>{{end}}</td>
       <td class="mono">{{if .Endpoint}}{{.Endpoint}}{{else}}<span class="faint">waits for the site</span>{{end}}{{if .Transport}} <span class="faint">{{.Transport}}</span>{{end}}</td>
       <td>{{range .Subnets}}<span class="tag">{{.}}</span>{{end}}{{if .NAT}}<div class="faint">clients NATed</div>{{end}}</td>
-      <td>{{if .Exit}}<span class="pill ok">internet</span>{{end}}</td>
       <td class="num">{{bytes .RxBytes}}</td>
       <td class="num">{{bytes .TxBytes}}</td>
-      <td class="nowrap">
+      <td><div class="actions">
         <a class="btn small" href="/admin/tunnels?config={{.Name}}#remote">Remote config</a>
         {{if eq .Source "admin"}}
         <a class="btn small" href="/admin/tunnels?edit={{.Name}}#edit">Edit</a>
         <form method="post" action="/admin/tunnels/toggle" class="inline-form"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><button class="btn small">{{if .Disabled}}Enable{{else}}Disable{{end}}</button></form>
         <form method="post" action="/admin/tunnels/delete" class="inline-form" data-confirm="Delete peer {{.Name}}?"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><button class="btn small danger">Delete</button></form>
         {{end}}
-      </td>
+      </div></td>
     </tr>
-    {{else}}<tr><td colspan="8" class="muted">No peers yet.</td></tr>{{end}}
+    {{else}}<tr><td colspan="7" class="muted">No peers yet.</td></tr>{{end}}
     </tbody></table></div>
 </section>
 

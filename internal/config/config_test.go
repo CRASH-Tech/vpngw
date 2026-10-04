@@ -57,3 +57,16 @@ func TestPortalURL(t *testing.T) {
 		t.Fatal(c.PortalURL())
 	}
 }
+
+func TestEndpoints(t *testing.T) {
+	c := NewFromMap(map[string]string{"VPN_HOSTNAME": "vpn.x", "VPN_ENDPOINTS": "Riga=VPN-Riga.x, vpn2.x, vpn.x, Main=vpn.x, 192.0.2.10"})
+	eps := c.Endpoints()
+	if len(eps) != 4 || eps[0] != (Endpoint{"Main", "vpn.x"}) || eps[1] != (Endpoint{"Riga", "vpn-riga.x"}) || eps[3].Host != "192.0.2.10" {
+		t.Fatalf("%+v", eps)
+	}
+	for _, bad := range []string{"a b", "x=", "ex ample.com", "::1"} {
+		if _, err := ParseEndpoints(bad); err == nil {
+			t.Errorf("%q must be rejected", bad)
+		}
+	}
+}

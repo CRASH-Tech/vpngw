@@ -411,7 +411,7 @@ func (a *Admin) status(w http.ResponseWriter, r *http.Request) {
 	sort.Strings(keys)
 	data := map[string]any{
 		"Processes": procs, "Pools": pools, "IdPLastOK": lastOK, "IdPError": idpErr, "DBError": dbErr,
-		"Cert": a.TLS.Info(), "Blocks": blocks, "BlockKeys": keys, "Issuer": a.Cfg.Str("OIDC_ISSUER"),
+		"Cert": a.TLS.Info(), "Uncovered": a.TLS.Uncovered(), "Endpoints": a.Cfg.Endpoints(), "Blocks": blocks, "BlockKeys": keys, "Issuer": a.Cfg.Str("OIDC_ISSUER"),
 	}
 	if a.Hooks.FirewallCounters != nil {
 		data["Counters"] = a.Hooks.FirewallCounters()

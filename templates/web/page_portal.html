@@ -64,7 +64,10 @@
       {{if $d.LastCheckErr}}<dt>Last error</dt><dd><span class="pill warn">{{$d.LastCheckErr}}</span></dd>{{end}}
       <dt>Groups</dt><dd>{{range $d.Groups}}<span class="tag">{{.}}</span>{{else}}—{{end}}</dd>
       {{end}}
-      <dt>Server</dt><dd class="mono">{{$d.Host}}</dd>
+      <dt>{{if gt (len $d.Endpoints) 1}}Servers{{else}}Server{{end}}</dt><dd>
+        {{range $i, $e := $d.Endpoints}}<div class="row endpoint"><span class="mono" id="ep-{{$i}}">{{$e.Host}}</span>{{if $e.Label}} <span class="faint">{{$e.Label}}</span>{{end}}
+          <button class="btn small" type="button" data-copy="ep-{{$i}}">Copy</button></div>{{end}}
+      </dd>
       <dt>Session limit</dt><dd>{{len $d.Sessions}} of {{$d.SessionLimit}} in use</dd>
     </dl>
     {{if $d.IsAdmin}}<p class="mt-16"><a class="btn" href="/admin">Open admin panel</a></p>{{end}}
@@ -123,7 +126,7 @@
   </div>
 </section>
 
-<section class="card glass section">
+<section class="card glass section" id="connect">
   <div class="row between">
     <h2>Connect</h2>
     <div class="tabs" data-tabs="proto">
@@ -132,6 +135,12 @@
       {{if $d.Enabled.ikev2}}<button type="button" data-tab="p-ikev2">IKEv2</button>{{end}}
     </div>
   </div>
+  {{if gt (len $d.Endpoints) 1}}
+  <div class="row mt-16"><span class="faint">Server:</span>
+    <div class="tabs">{{range $i, $e := $d.Endpoints}}<a href="?ep={{$i}}#connect" class="{{if eq $i $d.EP}}active{{end}}">{{if $e.Label}}{{$e.Label}}{{else}}{{$e.Host}}{{end}}</a>{{end}}</div>
+  </div>
+  <p class="faint mt-8">Instructions and profiles below use <code>{{$d.Host}}</code>. The OpenVPN profile lists every server and switches to the next one when a server is unreachable.</p>
+  {{end}}
   {{if $d.Enabled.anyconnect}}
   <div class="tab-panel" id="p-anyconnect" data-tab-group="proto">
     {{if eq $.Lang "ru"}}{{template "ru-anyconnect" $d}}{{else}}{{template "en-anyconnect" $d}}{{end}}

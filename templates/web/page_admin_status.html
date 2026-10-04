@@ -44,6 +44,8 @@
       {{if .Error}}<dt>Error</dt><dd><span class="pill bad">{{.Error}}</span></dd>{{end}}
     </dl>
     {{end}}
+    <dl class="kv mt-16"><dt>VPN endpoints</dt><dd>{{range $d.Endpoints}}<div><span class="mono">{{.Host}}</span>{{if .Label}} <span class="faint">{{.Label}}</span>{{end}}</div>{{end}}</dd></dl>
+    {{if $d.Uncovered}}<div class="alert warn mt-8">Not covered by the certificate: {{join $d.Uncovered ", "}}. AnyConnect and IKEv2 clients cannot use these addresses (OpenVPN can).</div>{{end}}
     <details class="mt-16"><summary>Upload certificate</summary>
       <form method="post" action="/admin/certificate" class="mt-8">
         <input type="hidden" name="csrf" value="{{$.CSRF}}">

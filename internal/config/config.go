@@ -42,6 +42,7 @@ type Def struct {
 // Defs lists all settings. The key doubles as the environment variable name.
 var Defs = []Def{
 	{Key: "VPN_HOSTNAME", Required: true, Group: "General", Help: "Public DNS name of the VPN endpoint (certificate name, IKEv2 identity).", Restart: true},
+	{Key: "VPN_ENDPOINTS", Group: "General", Help: "More addresses clients may connect to, comma separated, optionally labelled: Riga=vpn-riga.example.com, vpn2.example.com. VPN_HOSTNAME is always first. The certificate must cover them for AnyConnect and IKEv2."},
 	{Key: "PORTAL_HOSTNAME", Required: true, Group: "General", Help: "DNS name of the user portal. If equal to VPN_HOSTNAME the portal listens on PORTAL_PORT.", Restart: true},
 	{Key: "PORTAL_PORT", Default: "8443", Kind: Int, Group: "General", Help: "Portal HTTPS port used when portal and VPN share one hostname.", Restart: true},
 	{Key: "DATA_DIR", Default: "/data", Group: "General", Help: "State directory (database, keys, generated configs).", Restart: true},
@@ -232,6 +233,10 @@ func Validate(d *Def, v string) error {
 		_, err := ParsePools(v)
 		return err
 	}
+	if d.Key == "VPN_ENDPOINTS" {
+		_, err := ParseEndpoints(v)
+		return err
+	}
 	return nil
 }
 
@@ -394,6 +399,75 @@ func (c *Config) PortalURL() string {
 		return fmt.Sprintf("https://%s:%d", h, c.Int("PORTAL_PORT"))
 	}
 	return "https://" + h
+}
+
+// Endpoint is an address clients connect to.
+type Endpoint struct {
+	Label string
+	Host  string
+}
+
+// ParseEndpoints parses VPN_ENDPOINTS ("label=host" or "host" items).
+func ParseEndpoints(s string) ([]Endpoint, error) {
+	var out []Endpoint
+	for _, item := range strings.Split(s, ",") {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		label, host, ok := strings.Cut(item, "=")
+		if !ok {
+			label, host = "", item
+		}
+		host = strings.ToLower(strings.TrimSpace(host))
+		if !validHost(host) {
+			return nil, fmt.Errorf("endpoint %q: not a host name or IPv4 address", host)
+		}
+		out = append(out, Endpoint{Label: strings.TrimSpace(label), Host: host})
+	}
+	return out, nil
+}
+
+func validHost(h string) bool {
+	if h == "" || len(h) > 253 {
+		return false
+	}
+	if a, err := netip.ParseAddr(h); err == nil {
+		return a.Is4()
+	}
+	for _, part := range strings.Split(h, ".") {
+		if part == "" || len(part) > 63 {
+			return false
+		}
+		for _, r := range part {
+			if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// Endpoints returns VPN_HOSTNAME followed by the extra endpoints, without duplicates.
+func (c *Config) Endpoints() []Endpoint {
+	out := []Endpoint{{Host: strings.ToLower(c.Str("VPN_HOSTNAME"))}}
+	extra, _ := ParseEndpoints(c.Str("VPN_ENDPOINTS"))
+	for _, e := range extra {
+		if e.Host == out[0].Host {
+			if e.Label != "" {
+				out[0].Label = e.Label
+			}
+			continue
+		}
+		dup := false
+		for _, o := range out {
+			dup = dup || o.Host == e.Host
+		}
+		if !dup {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 // DNS returns the default DNS servers.

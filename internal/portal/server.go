@@ -36,8 +36,8 @@ type Deps struct {
 	TLS       *tlsmgr.Manager
 	Configs   *backend.Configs
 	Processes []*supervisor.Process
-	// OVPNProfile renders an .ovpn profile for (username, tls metadata).
-	OVPNProfile func(username, meta string) (string, error)
+	// OVPNProfile renders an .ovpn profile for (username, tls metadata, remotes).
+	OVPNProfile func(username, meta string, remotes []string) (string, error)
 	Version     string
 }
 

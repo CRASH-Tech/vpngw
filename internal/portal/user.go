@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -34,7 +35,9 @@ type portalData struct {
 	LastCheckErr   string
 	NextCheck      time.Time
 	RoutesWidened  bool
-	Host           string
+	Host           string // the selected endpoint
+	Endpoints      []config.Endpoint
+	EP             int // index of the selected endpoint
 	IKEID          string
 	OpenVPNPort    int
 	OVPNDownload   string
@@ -57,10 +60,17 @@ func (s *Server) newDownload(userID int64, kind string) string {
 
 func (s *Server) handlePortal(w http.ResponseWriter, r *http.Request) {
 	sess := s.CurrentSession(r)
+	eps := s.Cfg.Endpoints()
+	ep, _ := strconv.Atoi(r.URL.Query().Get("ep"))
+	if ep < 0 || ep >= len(eps) {
+		ep = 0
+	}
 	d := &portalData{
 		Emergency:    sess.Emergency,
 		Username:     sess.Username,
-		Host:         s.Cfg.Str("VPN_HOSTNAME"),
+		Host:         eps[ep].Host,
+		Endpoints:    eps,
+		EP:           ep,
 		IKEID:        s.TLS.IKEIdentity(),
 		OpenVPNPort:  s.Cfg.Int("OPENVPN_PORT"),
 		SelfSigned:   s.TLS.IsSelfSigned(),
@@ -88,7 +98,7 @@ func (s *Server) handlePortal(w http.ResponseWriter, r *http.Request) {
 			}
 			opts = append(opts, o)
 		}
-		d.Logins = s.loginViews(0, opts)
+		d.Logins = s.loginViews(0, opts, d.Host)
 	} else {
 		u := sess.User
 		uid = u.ID
@@ -102,7 +112,7 @@ func (s *Server) handlePortal(w http.ResponseWriter, r *http.Request) {
 			d.NextCheck = u.LastCheckAt.Add(s.Cfg.Dur("OIDC_REVALIDATE_INTERVAL"))
 		}
 		d.Sessions = s.Core.UserSessions(u.ID, false)
-		d.Logins = s.loginViews(u.ID, s.Core.AvailableLogins(u))
+		d.Logins = s.loginViews(u.ID, s.Core.AvailableLogins(u), d.Host)
 		d.NoRoutes = len(d.Logins) == 0
 	}
 	for _, x := range d.Sessions {
@@ -111,18 +121,18 @@ func (s *Server) handlePortal(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if d.Enabled[config.OpenVPN] {
-		d.OVPNDownload = s.newDownload(uid, "ovpn|")
+		d.OVPNDownload = s.newDownload(uid, "ovpn||"+d.Host)
 	}
 	s.Render(w, r, http.StatusOK, "portal", &Page{Title: "My VPN", Nav: "portal", Data: d})
 }
 
-func (s *Server) loginViews(uid int64, opts []core.LoginOption) []LoginView {
+func (s *Server) loginViews(uid int64, opts []core.LoginOption, host string) []LoginView {
 	out := make([]LoginView, 0, len(opts))
 	for _, o := range opts {
 		v := LoginView{LoginOption: o, Downloads: map[string]string{}}
 		if o.Profile != nil && s.Cfg.Bool("ENABLE_IKEV2") {
 			for _, kind := range []string{"ps1", "mobileconfig", "sswan", "swanctl"} {
-				v.Downloads[kind] = s.newDownload(uid, kind+"|"+o.Login)
+				v.Downloads[kind] = s.newDownload(uid, kind+"|"+o.Login+"|"+host)
 			}
 		}
 		out = append(out, v)
@@ -173,8 +183,23 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 		s.Error(w, r, http.StatusForbidden, "This download link belongs to another user.")
 		return
 	}
-	what, login, _ := strings.Cut(kind, "|")
-	host := s.Cfg.Str("VPN_HOSTNAME")
+	parts := strings.SplitN(kind+"||", "|", 4)
+	what, login := parts[0], parts[1]
+	// The endpoint chosen on the portal; only configured endpoints are accepted.
+	eps := s.Cfg.Endpoints()
+	host := eps[0].Host
+	var remotes []string
+	for _, e := range eps {
+		if e.Host == parts[2] {
+			host = e.Host
+		}
+	}
+	remotes = append(remotes, host)
+	for _, e := range eps {
+		if e.Host != host {
+			remotes = append(remotes, e.Host)
+		}
+	}
 	var u *store.User
 	if !sess.Emergency {
 		u = sess.User
@@ -193,6 +218,9 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	safe := strings.NewReplacer("@", "-", "/", "-", "\\", "-", " ", "-").Replace(login)
+	if len(eps) > 1 {
+		safe += "-" + strings.Split(host, ".")[0]
+	}
 	var body []byte
 	var ctype, fname string
 	switch what {
@@ -201,7 +229,7 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 		if u != nil {
 			meta = core.TLSMeta(u.ID, u.TLSKeySerial)
 		}
-		txt, err := s.OVPNProfile(sess.Username, meta)
+		txt, err := s.OVPNProfile(sess.Username, meta, remotes)
 		if err != nil {
 			slog.Error("ovpn profile", "err", err)
 			s.Error(w, r, http.StatusInternalServerError, "Cannot generate the profile.")

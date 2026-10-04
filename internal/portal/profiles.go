@@ -102,7 +102,7 @@ func SSwan(host, remoteID, login string, p *policy.Profile) []byte {
 		"uuid":         strings.ToLower(uuidFrom("sswan", host, login)),
 		"name":         "VPN " + host + " " + login,
 		"type":         "ikev2-eap",
-		"remote":       map[string]any{"addr": host, "id": host},
+		"remote":       map[string]any{"addr": host, "id": remoteID},
 		"local":        map[string]any{"eap_id": login},
 		"ike-proposal": "aes256gcm16-prfsha384-ecp384",
 		"esp-proposal": "aes256gcm16-ecp384",

@@ -79,6 +79,7 @@ environment until it is reset. Defaults:
 
 | Variable | Default | Meaning |
 |---|---|---|
+| `VPN_ENDPOINTS` | | more addresses clients may use, e.g. `Riga=vpn-riga.example.com, vpn2.example.com`; the portal lists them all, `.ovpn` profiles fail over between them; the certificate must cover them for AnyConnect/IKEv2 |
 | `OIDC_SCOPES_EXTRA` | | extra scopes |
 | `OIDC_USERNAME_CLAIM` / `OIDC_GROUPS_CLAIM` / `OIDC_ROUTES_CLAIM` | `preferred_username` / `groups` / `vpn` | claim names |
 | `OIDC_REVALIDATE_INTERVAL` / `OIDC_GRACE_PERIOD` | `5m` / `15m` | session checks |

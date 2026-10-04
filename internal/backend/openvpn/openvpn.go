@@ -460,15 +460,25 @@ func (b *Backend) ClientKey(meta string) (string, error) {
 	return string(k), err
 }
 
-// Profile renders a .ovpn client profile.
-func (b *Backend) Profile(username, meta string) (string, error) {
+// Profile renders a .ovpn client profile. Remotes are tried in order
+// (the first is the preferred server); empty means VPN_HOSTNAME.
+func (b *Backend) Profile(username, meta string, remotes []string) (string, error) {
 	key, err := b.ClientKey(meta)
 	if err != nil {
 		return "", err
 	}
 	var s strings.Builder
 	fmt.Fprintf(&s, "# vpngw OpenVPN profile for %s\n", username)
-	fmt.Fprintf(&s, "client\ndev tun\nproto udp\nremote %s %d\n", b.Cfg.Str("VPN_HOSTNAME"), b.Cfg.Int("OPENVPN_PORT"))
+	if len(remotes) == 0 {
+		remotes = []string{b.Cfg.Str("VPN_HOSTNAME")}
+	}
+	s.WriteString("client\ndev tun\nproto udp\n")
+	for _, r := range remotes {
+		fmt.Fprintf(&s, "remote %s %d\n", r, b.Cfg.Int("OPENVPN_PORT"))
+	}
+	if len(remotes) > 1 {
+		s.WriteString("server-poll-timeout 10\n")
+	}
 	s.WriteString("resolv-retry infinite\nnobind\npersist-key\npersist-tun\n")
 	s.WriteString("remote-cert-tls server\n")
 	fmt.Fprintf(&s, "verify-x509-name %s name\n", b.Cfg.Str("VPN_HOSTNAME"))

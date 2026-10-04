@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/big"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -167,6 +168,31 @@ func (m *Manager) ChainPEM() []byte {
 	return append([]byte(nil), m.chainPEM...)
 }
 
+// Uncovered returns VPN endpoints the certificate is not valid for.
+func (m *Manager) Uncovered() []string {
+	m.mu.RLock()
+	leaf := m.leaf
+	m.mu.RUnlock()
+	var out []string
+	for _, e := range m.cfg.Endpoints() {
+		if leaf == nil || leaf.VerifyHostname(e.Host) != nil {
+			out = append(out, e.Host)
+		}
+	}
+	return out
+}
+
+// certNames are the DNS names a generated certificate must carry.
+func (m *Manager) certNames() []string {
+	names := []string{m.cfg.Str("VPN_HOSTNAME"), m.cfg.Str("PORTAL_HOSTNAME")}
+	for _, e := range m.cfg.Endpoints() {
+		if net.ParseIP(e.Host) == nil {
+			names = append(names, e.Host)
+		}
+	}
+	return uniq(names)
+}
+
 // IKEIdentity returns the IKEv2 identity of the server. strongSwan (and
 // Apple) clients match it exactly against a certificate SAN, and strongSwan
 // does not match wildcard SANs, so with a wildcard certificate a concrete
@@ -213,9 +239,10 @@ func (m *Manager) install(chainPEM, keyPEM []byte, source string) error {
 		return err
 	}
 	cert.Leaf = leaf
-	host := m.cfg.Str("VPN_HOSTNAME")
-	if host != "" && leaf.VerifyHostname(host) != nil {
-		slog.Warn("certificate does not cover VPN_HOSTNAME", "host", host, "names", leaf.DNSNames)
+	for _, e := range m.cfg.Endpoints() {
+		if e.Host != "" && leaf.VerifyHostname(e.Host) != nil {
+			slog.Warn("certificate does not cover a VPN endpoint", "host", e.Host, "names", leaf.DNSNames)
+		}
 	}
 	if time.Now().After(leaf.NotAfter) {
 		slog.Warn("certificate has expired", "not_after", leaf.NotAfter)
@@ -368,7 +395,7 @@ func (m *Manager) acmeEnabled() bool {
 func (m *Manager) selfSigned() error {
 	certPath := filepath.Join(m.dataDir, "tls", "selfsigned.crt")
 	keyPath := filepath.Join(m.dataDir, "tls", "selfsigned.key")
-	names := uniq([]string{m.cfg.Str("VPN_HOSTNAME"), m.cfg.Str("PORTAL_HOSTNAME")})
+	names := m.certNames()
 	if c, err := os.ReadFile(certPath); err == nil {
 		if k, err := os.ReadFile(keyPath); err == nil {
 			if cert, err := tls.X509KeyPair(c, k); err == nil {
@@ -505,7 +532,7 @@ func (m *Manager) acmeRenewIfNeeded(ctx context.Context) error {
 	m.mu.RLock()
 	src, leaf := m.source, m.leaf
 	m.mu.RUnlock()
-	names := uniq([]string{m.cfg.Str("VPN_HOSTNAME"), m.cfg.Str("PORTAL_HOSTNAME")})
+	names := m.certNames()
 	if src == SourceACME && leaf != nil && time.Until(leaf.NotAfter) > 30*24*time.Hour && sameNames(leaf.DNSNames, names) {
 		return nil
 	}
