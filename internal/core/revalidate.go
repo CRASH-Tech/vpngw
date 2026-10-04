@@ -219,3 +219,6 @@ func (c *Core) BackchannelLogout(lc *oidc.LogoutClaims) int {
 	}
 	return len(users)
 }
+
+// RevalidateUser checks one user against the IdP immediately.
+func (c *Core) RevalidateUser(ctx context.Context, userID int64) { c.revalidateUser(ctx, userID) }

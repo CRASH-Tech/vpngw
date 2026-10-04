@@ -83,6 +83,7 @@ p { margin: 0 0 10px; }
 }
 .card { padding: 22px; }
 .card + .card { margin-top: 18px; }
+.grid > .card + .card { margin-top: 0; }
 .section { margin-top: 22px; }
 
 /* top bar */

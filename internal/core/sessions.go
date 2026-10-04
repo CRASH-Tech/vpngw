@@ -60,8 +60,9 @@ func (c *Core) SessionStopped(ip netip.Addr, reason string, in, out uint64) {
 		if out > s.BytesOut {
 			s.BytesOut = out
 		}
-		if s.disconnecting && reason == "" {
-			reason = "disconnected by gateway"
+		if s.disconnecting {
+			// The backend reports its own cause; keep the gateway's reason.
+			reason = s.disconnectReason
 		}
 	}
 	c.mu.Unlock()
@@ -110,6 +111,7 @@ func (c *Core) Disconnect(ip netip.Addr, reason, actor string) error {
 		return errors.New("session not found")
 	}
 	s.disconnecting = true
+	s.disconnectReason = reason
 	snap := s.Snapshot()
 	b := c.backends[s.Protocol]
 	c.mu.Unlock()

@@ -79,7 +79,7 @@
     <tbody>
     {{range $d.Logins}}
       <tr>
-        <td class="mono">{{.Login}}</td>
+        <td class="mono nowrap">{{.Login}}</td>
         {{if .Profile}}
         <td>{{range .Profile.Allow}}<span class="tag">{{.}}</span>{{end}}</td>
         <td>{{range .Profile.DNS}}<span class="tag">{{.}}</span>{{else}}<span class="faint">—</span>{{end}}{{if .Profile.Domain}} <span class="faint">{{.Profile.Domain}}</span>{{end}}</td>

@@ -83,6 +83,7 @@ type Session struct {
 	missingPolls      int
 	RoutesWidened     bool // profile grew; new routes after reconnect
 	disconnecting     bool
+	disconnectReason  string
 }
 
 // Snapshot returns a copy safe to read without the core lock.

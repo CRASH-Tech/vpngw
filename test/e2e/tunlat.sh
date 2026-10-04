@@ -15,6 +15,7 @@ up)
   ip -n lat link set lat0 up
   ip -n lat link set lo up
   ip -n lat addr replace 10.4.0.1/16 dev lo
+  ip -n lat addr replace 10.4.5.1/32 dev lo
   ip -n lat route replace default via 169.254.44.1
   ;;
 down)

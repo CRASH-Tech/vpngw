@@ -4,10 +4,8 @@
 package radius
 
 import (
-	"bytes"
 	"context"
 	"crypto/hmac"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"log"
@@ -94,12 +92,13 @@ func (s *Server) Start(ctx context.Context) error {
 	s.acct = &radius.PacketServer{SecretSource: src, Handler: radius.HandlerFunc(s.handleAcct), ErrorLog: quiet}
 	for _, x := range []struct {
 		srv  *radius.PacketServer
-		addr string
-	}{{s.auth, s.AuthAddr}, {s.acct, s.AcctAddr}} {
-		conn, err := net.ListenPacket("udp", x.addr)
+		addr *string
+	}{{s.auth, &s.AuthAddr}, {s.acct, &s.AcctAddr}} {
+		conn, err := net.ListenPacket("udp", *x.addr)
 		if err != nil {
-			return fmt.Errorf("radius listen %s: %w", x.addr, err)
+			return fmt.Errorf("radius listen %s: %w", *x.addr, err)
 		}
+		*x.addr = conn.LocalAddr().String()
 		go func(srv *radius.PacketServer, conn net.PacketConn) {
 			if err := srv.Serve(conn); err != nil && !errors.Is(err, radius.ErrServerShutdown) {
 				slog.Error("radius server stopped", "err", err)
@@ -517,7 +516,3 @@ func terminateCause(c rfc2866.AcctTerminateCause) string {
 	}
 	return fmt.Sprintf("terminate cause %d", c)
 }
-
-// Ensure binary is referenced (used by tests building packets).
-var _ = binary.BigEndian
-var _ = bytes.Equal

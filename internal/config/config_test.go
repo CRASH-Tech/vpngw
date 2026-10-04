@@ -1,0 +1,59 @@
+package config
+
+import (
+	"testing"
+	"time"
+)
+
+func TestResolveOrder(t *testing.T) {
+	c := NewFromMap(map[string]string{"SESSION_LIMIT": "5"})
+	if v, src := c.Resolve("SESSION_LIMIT"); v != "5" || src != SourceEnv {
+		t.Fatalf("env: %s %s", v, src)
+	}
+	if v, src := c.Resolve("OIDC_GRACE_PERIOD"); v != "15m" || src != SourceDefault {
+		t.Fatalf("default: %s %s", v, src)
+	}
+	var changed []string
+	c.OnChange(func(k []string) { changed = k })
+	v := "7"
+	if err := c.Apply(map[string]*string{"SESSION_LIMIT": &v}); err != nil {
+		t.Fatal(err)
+	}
+	if c.Int("SESSION_LIMIT") != 7 || len(changed) != 1 {
+		t.Fatal("admin override must win")
+	}
+	if err := c.Apply(map[string]*string{"SESSION_LIMIT": nil}); err != nil || c.Int("SESSION_LIMIT") != 5 {
+		t.Fatal("reset must return to env")
+	}
+	bad := "abc"
+	if err := c.Apply(map[string]*string{"SESSION_LIMIT": &bad}); err == nil {
+		t.Fatal("invalid int must be rejected")
+	}
+	if c.Dur("OIDC_REVALIDATE_INTERVAL") != 5*time.Minute {
+		t.Fatal("duration default")
+	}
+}
+
+func TestPools(t *testing.T) {
+	p, err := ParsePools("openvpn=10.99.0.0/24")
+	if err != nil || p[OpenVPN].String() != "10.99.0.0/24" || p[AnyConnect].String() != "10.250.0.0/20" {
+		t.Fatalf("%v %v", p, err)
+	}
+	if _, err := ParsePools("openvpn=10.250.0.0/24"); err == nil {
+		t.Fatal("overlapping pools must be rejected")
+	}
+	if _, err := ParsePools("ftp=10.1.0.0/24"); err == nil {
+		t.Fatal("unknown protocol must be rejected")
+	}
+}
+
+func TestPortalURL(t *testing.T) {
+	c := NewFromMap(map[string]string{"VPN_HOSTNAME": "vpn.x", "PORTAL_HOSTNAME": "vpn.x"})
+	if c.PortalURL() != "https://vpn.x:8443" {
+		t.Fatal(c.PortalURL())
+	}
+	c = NewFromMap(map[string]string{"VPN_HOSTNAME": "vpn.x", "PORTAL_HOSTNAME": "portal.x"})
+	if c.PortalURL() != "https://portal.x" {
+		t.Fatal(c.PortalURL())
+	}
+}
