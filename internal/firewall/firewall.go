@@ -1,0 +1,526 @@
+// Package firewall enforces route profiles with nftables and steers
+// traffic of profiles with a vpnGateway through policy routing.
+//
+// Everything lives in the table "inet vpngw"; other host rules are not
+// touched (except optional ACCEPT rules in Docker's DOCKER-USER chain, which
+// otherwise drops forwarded traffic). Every change is one nft transaction.
+package firewall
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net/netip"
+	"os"
+	"os/exec"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	table    = "vpngw"
+	markBase = 0x76670000 // "vg"
+	ruleBase = 15000
+	rtBase   = 15000
+)
+
+// Options configure the firewall.
+type Options struct {
+	Pools          []netip.Prefix
+	EgressIface    string // empty: interface of the default route
+	ClientToClient bool
+	DockerCompat   bool
+	DryRun         bool // print scripts instead of running nft/ip (tests)
+}
+
+type profileState struct {
+	allow   []netip.Prefix
+	gateway string
+}
+
+// Manager owns the vpngw table.
+type Manager struct {
+	mu       sync.Mutex
+	opt      Options
+	egress   string
+	profiles map[string]*profileState
+	sessions map[netip.Addr]string // client IP → profile id
+	gateways map[string]int        // gateway → index
+	run      func(ctx context.Context, name string, stdin string, args ...string) (string, error)
+	Log      []string // executed scripts in DryRun mode
+}
+
+// New creates a manager; call Init before use.
+func New(opt Options) *Manager {
+	m := &Manager{opt: opt, profiles: map[string]*profileState{}, sessions: map[netip.Addr]string{}, gateways: map[string]int{}}
+	m.run = m.exec
+	return m
+}
+
+func (m *Manager) exec(ctx context.Context, name, stdin string, args ...string) (string, error) {
+	if m.opt.DryRun {
+		m.Log = append(m.Log, name+" "+strings.Join(args, " ")+"\n"+stdin)
+		return "", nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	if stdin != "" {
+		cmd.Stdin = strings.NewReader(stdin)
+	}
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	if err := cmd.Run(); err != nil {
+		return out.String(), fmt.Errorf("%s %s: %v: %s", name, strings.Join(args, " "), err, strings.TrimSpace(errb.String()))
+	}
+	return out.String(), nil
+}
+
+func (m *Manager) nft(script string) error {
+	_, err := m.run(context.Background(), "nft", script, "-f", "-")
+	if err != nil {
+		slog.Error("nft transaction failed", "err", err, "script", script)
+	}
+	return err
+}
+
+// EgressIface returns the interface used for NAT.
+func (m *Manager) EgressIface() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.egress
+}
+
+// DefaultRouteIface returns the interface of the IPv4 default route.
+func DefaultRouteIface() string {
+	out, err := exec.Command("ip", "-j", "-4", "route", "show", "default").Output()
+	if err != nil {
+		return ""
+	}
+	var routes []struct {
+		Dev string `json:"dev"`
+	}
+	if json.Unmarshal(out, &routes) != nil || len(routes) == 0 {
+		return ""
+	}
+	return routes[0].Dev
+}
+
+func setElems(ps []netip.Prefix) string {
+	s := make([]string, len(ps))
+	for i, p := range ps {
+		s[i] = p.String()
+	}
+	return strings.Join(s, ", ")
+}
+
+func chainName(id string) string { return "p_" + strings.TrimPrefix(id, "rp-") }
+func allowSet(id string) string  { return "a_" + strings.TrimPrefix(id, "rp-") }
+
+// Init (re)creates the table atomically and enables forwarding.
+func (m *Manager) Init() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.opt.DryRun {
+		if b, err := os.ReadFile("/proc/sys/net/ipv4/ip_forward"); err != nil || strings.TrimSpace(string(b)) != "1" {
+			if _, err := m.run(context.Background(), "sysctl", "", "-q", "-w", "net.ipv4.ip_forward=1"); err != nil {
+				slog.Error("IPv4 forwarding is disabled and cannot be enabled from the container; set net.ipv4.ip_forward=1 on the host", "err", err)
+			}
+		}
+	}
+	m.egress = m.opt.EgressIface
+	if m.egress == "" && !m.opt.DryRun {
+		m.egress = DefaultRouteIface()
+	}
+	m.profiles = map[string]*profileState{}
+	m.sessions = map[netip.Addr]string{}
+	if err := m.nft(m.baseScript()); err != nil {
+		return err
+	}
+	m.cleanupRules()
+	if m.opt.DockerCompat {
+		m.dockerCompat()
+	}
+	return nil
+}
+
+func (m *Manager) natIfaces() []string {
+	set := map[string]bool{}
+	if m.egress != "" {
+		set[m.egress] = true
+	}
+	for g := range m.gateways {
+		if _, err := netip.ParseAddr(g); err != nil {
+			set[g] = true
+		}
+	}
+	out := make([]string, 0, len(set))
+	for k := range set {
+		out = append(out, fmt.Sprintf("%q", k))
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (m *Manager) postroutingRule() string {
+	ifs := m.natIfaces()
+	if len(ifs) == 0 {
+		return "ip saddr @pools ip daddr != @pools counter masquerade"
+	}
+	return fmt.Sprintf("ip saddr @pools ip daddr != @pools oifname { %s } counter masquerade", strings.Join(ifs, ", "))
+}
+
+func (m *Manager) baseScript() string {
+	c2c := "ip saddr @pools ip daddr @pools counter name c2c_dropped drop"
+	if m.opt.ClientToClient {
+		c2c = "ip saddr @pools ip daddr @pools accept"
+	}
+	return fmt.Sprintf(`add table inet %[1]s
+delete table inet %[1]s
+table inet %[1]s {
+	counter dropped { }
+	counter c2c_dropped { }
+	counter inbound_dropped { }
+	set pools { type ipv4_addr; flags interval; elements = { %[2]s } }
+	map sess { type ipv4_addr : verdict; }
+	map sessmark { type ipv4_addr : mark; }
+	chain forward {
+		type filter hook forward priority filter - 10; policy accept;
+		%[3]s
+		ip daddr @pools ct state established,related accept
+		ip daddr @pools counter name inbound_dropped drop
+		ip saddr @pools ip saddr vmap @sess
+		ip saddr @pools counter name dropped drop
+	}
+	chain steer {
+		type filter hook prerouting priority mangle; policy accept;
+		ip saddr @pools meta mark set ip saddr map @sessmark
+	}
+	chain postrouting {
+		type nat hook postrouting priority srcnat; policy accept;
+		%[4]s
+	}
+}
+`, table, setElems(m.opt.Pools), c2c, m.postroutingRule())
+}
+
+// Reconfigure updates NAT and client-to-client settings without touching sessions.
+func (m *Manager) Reconfigure(egress string, c2c bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.opt.EgressIface, m.opt.ClientToClient = egress, c2c
+	m.egress = egress
+	if m.egress == "" && !m.opt.DryRun {
+		m.egress = DefaultRouteIface()
+	}
+	return m.nft(m.rebuildChainsScript())
+}
+
+func (m *Manager) rebuildChainsScript() string {
+	c2c := "ip saddr @pools ip daddr @pools counter name c2c_dropped drop"
+	if m.opt.ClientToClient {
+		c2c = "ip saddr @pools ip daddr @pools accept"
+	}
+	return fmt.Sprintf(`flush chain inet %[1]s forward
+add rule inet %[1]s forward %[2]s
+add rule inet %[1]s forward ip daddr @pools ct state established,related accept
+add rule inet %[1]s forward ip daddr @pools counter name inbound_dropped drop
+add rule inet %[1]s forward ip saddr @pools ip saddr vmap @sess
+add rule inet %[1]s forward ip saddr @pools counter name dropped drop
+flush chain inet %[1]s postrouting
+add rule inet %[1]s postrouting %[3]s
+`, table, c2c, m.postroutingRule())
+}
+
+// Session describes one client address in the firewall.
+type Session struct {
+	IP      netip.Addr
+	Profile string
+	Allow   []netip.Prefix
+	Gateway string
+}
+
+// AddSession allows traffic from ip according to its profile.
+func (m *Manager) AddSession(s Session) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var b strings.Builder
+	m.ensureProfile(&b, s.Profile, s.Allow, s.Gateway)
+	if _, ok := m.sessions[s.IP]; ok {
+		fmt.Fprintf(&b, "delete element inet %s sess { %s }\n", table, s.IP)
+		fmt.Fprintf(&b, "delete element inet %s sessmark { %s }\n", table, s.IP)
+	}
+	fmt.Fprintf(&b, "add element inet %s sess { %s : jump %s }\n", table, s.IP, chainName(s.Profile))
+	if mark, ok := m.gatewayMark(s.Gateway); ok {
+		fmt.Fprintf(&b, "add element inet %s sessmark { %s : 0x%x }\n", table, s.IP, mark)
+	}
+	if err := m.nft(b.String()); err != nil {
+		return err
+	}
+	m.sessions[s.IP] = s.Profile
+	return nil
+}
+
+// Deleting a missing element fails the whole transaction, so every session
+// gets a sessmark element; markBase has no routing rule (main table).
+func (m *Manager) gatewayMark(gw string) (uint32, bool) {
+	if gw == "" {
+		return markBase, true // mark without routing rule: main table
+	}
+	idx, ok := m.gateways[gw]
+	if !ok {
+		return markBase, true
+	}
+	return markBase + uint32(idx), true
+}
+
+// RemoveSession revokes access of ip.
+func (m *Manager) RemoveSession(ip netip.Addr) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.sessions[ip]; !ok {
+		return nil
+	}
+	script := fmt.Sprintf("delete element inet %[1]s sess { %[2]s }\ndelete element inet %[1]s sessmark { %[2]s }\n", table, ip)
+	if err := m.nft(script); err != nil {
+		return err
+	}
+	delete(m.sessions, ip)
+	m.gcProfiles()
+	return nil
+}
+
+// HasSession reports whether ip is allowed.
+func (m *Manager) HasSession(ip netip.Addr) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.sessions[ip]
+	return ok
+}
+
+func (m *Manager) ensureProfile(b *strings.Builder, id string, allow []netip.Prefix, gw string) {
+	if gw != "" {
+		m.ensureGateway(gw)
+	}
+	st, ok := m.profiles[id]
+	if ok && equalPrefixes(st.allow, allow) && st.gateway == gw {
+		return
+	}
+	set, chain := allowSet(id), chainName(id)
+	if !ok {
+		fmt.Fprintf(b, "add set inet %s %s { type ipv4_addr; flags interval; }\n", table, set)
+		fmt.Fprintf(b, "add chain inet %s %s\n", table, chain)
+		fmt.Fprintf(b, "add rule inet %s %s ip daddr @%s counter accept\n", table, chain, set)
+	} else {
+		fmt.Fprintf(b, "flush set inet %s %s\n", table, set)
+	}
+	if len(allow) > 0 {
+		fmt.Fprintf(b, "add element inet %s %s { %s }\n", table, set, setElems(allow))
+	}
+	m.profiles[id] = &profileState{allow: append([]netip.Prefix{}, allow...), gateway: gw}
+}
+
+// UpdateProfile changes the allowed networks of a profile in place.
+func (m *Manager) UpdateProfile(id string, allow []netip.Prefix, gw string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.profiles[id]; !ok {
+		return nil
+	}
+	var b strings.Builder
+	m.ensureProfile(&b, id, allow, gw)
+	if b.Len() == 0 {
+		return nil
+	}
+	return m.nft(b.String())
+}
+
+func (m *Manager) gcProfiles() {
+	used := map[string]bool{}
+	for _, p := range m.sessions {
+		used[p] = true
+	}
+	var b strings.Builder
+	for id := range m.profiles {
+		if !used[id] {
+			fmt.Fprintf(&b, "delete chain inet %s %s\n", table, chainName(id))
+			fmt.Fprintf(&b, "delete set inet %s %s\n", table, allowSet(id))
+			delete(m.profiles, id)
+		}
+	}
+	if b.Len() > 0 {
+		_ = m.nft(b.String())
+	}
+}
+
+func equalPrefixes(a, b []netip.Prefix) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// --- policy routing for vpnGateway ---
+
+func (m *Manager) ensureGateway(gw string) {
+	if _, ok := m.gateways[gw]; ok {
+		return
+	}
+	idx := len(m.gateways) + 1
+	m.gateways[gw] = idx
+	if err := m.applyGateway(gw, idx); err != nil {
+		slog.Warn("gateway routing not ready, will retry", "gateway", gw, "err", err)
+	}
+	// NAT for traffic leaving through the gateway interface.
+	_ = m.nft(fmt.Sprintf("flush chain inet %[1]s postrouting\nadd rule inet %[1]s postrouting %[2]s\n", table, m.postroutingRule()))
+}
+
+func (m *Manager) applyGateway(gw string, idx int) error {
+	mark := fmt.Sprintf("0x%x", markBase+uint32(idx))
+	tbl := fmt.Sprint(rtBase + idx)
+	prio := fmt.Sprint(ruleBase + idx)
+	ctx := context.Background()
+	// Rule first (idempotent: delete then add).
+	_, _ = m.run(ctx, "ip", "", "-4", "rule", "del", "priority", prio)
+	if _, err := m.run(ctx, "ip", "", "-4", "rule", "add", "priority", prio, "fwmark", mark, "lookup", tbl); err != nil {
+		return err
+	}
+	var args []string
+	if a, err := netip.ParseAddr(gw); err == nil {
+		args = []string{"-4", "route", "replace", "default", "via", a.String(), "table", tbl}
+	} else {
+		args = []string{"-4", "route", "replace", "default", "dev", gw, "table", tbl}
+	}
+	if _, err := m.run(ctx, "ip", "", args...); err != nil {
+		// Without a route the table is empty and lookups fall through to
+		// main; add an unreachable default so traffic is not leaked via the
+		// default gateway while the tunnel is down.
+		_, _ = m.run(ctx, "ip", "", "-4", "route", "replace", "unreachable", "default", "table", tbl)
+		return err
+	}
+	return nil
+}
+
+// ReconcileGateways re-applies routing for all gateways (e.g. after an
+// interface came up). Call periodically.
+func (m *Manager) ReconcileGateways() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for gw, idx := range m.gateways {
+		if err := m.applyGateway(gw, idx); err != nil {
+			slog.Debug("gateway routing still not ready", "gateway", gw, "err", err)
+		}
+	}
+}
+
+// GatewayStatus returns gateways and whether their route is installed.
+func (m *Manager) GatewayStatus() map[string]bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := map[string]bool{}
+	for gw, idx := range m.gateways {
+		o, err := m.run(context.Background(), "ip", "", "-4", "route", "show", "table", fmt.Sprint(rtBase+idx))
+		out[gw] = err == nil && strings.Contains(o, "default") && !strings.Contains(o, "unreachable")
+	}
+	return out
+}
+
+func (m *Manager) cleanupRules() {
+	if m.opt.DryRun {
+		return
+	}
+	out, err := m.run(context.Background(), "ip", "", "-4", "-j", "rule", "show")
+	if err != nil {
+		return
+	}
+	var rules []struct {
+		Priority int `json:"priority"`
+	}
+	if json.Unmarshal([]byte(out), &rules) != nil {
+		return
+	}
+	for _, r := range rules {
+		if r.Priority > ruleBase && r.Priority < ruleBase+1000 {
+			_, _ = m.run(context.Background(), "ip", "", "-4", "rule", "del", "priority", fmt.Sprint(r.Priority))
+		}
+	}
+	m.gateways = map[string]int{}
+}
+
+// dockerCompat inserts ACCEPT rules for VPN pools into DOCKER-USER, which
+// Docker evaluates before its FORWARD chain with policy DROP.
+func (m *Manager) dockerCompat() {
+	ctx := context.Background()
+	if _, err := m.run(ctx, "iptables", "", "-w", "-n", "-L", "DOCKER-USER"); err != nil {
+		return
+	}
+	for _, p := range m.opt.Pools {
+		for _, dir := range []string{"-s", "-d"} {
+			rule := []string{dir, p.String(), "-m", "comment", "--comment", "vpngw", "-j", "ACCEPT"}
+			if _, err := m.run(ctx, "iptables", "", append([]string{"-w", "-C", "DOCKER-USER"}, rule...)...); err == nil {
+				continue
+			}
+			if _, err := m.run(ctx, "iptables", "", append([]string{"-w", "-I", "DOCKER-USER", "1"}, rule...)...); err != nil {
+				slog.Warn("cannot add DOCKER-USER rule", "err", err)
+			} else {
+				slog.Info("added DOCKER-USER accept rule for VPN pool", "pool", p.String(), "dir", dir)
+			}
+		}
+	}
+}
+
+// Counters returns named counter values (packets, bytes).
+func (m *Manager) Counters() map[string][2]uint64 {
+	out := map[string][2]uint64{}
+	s, err := m.run(context.Background(), "nft", "", "-j", "list", "counters", "table", "inet", table)
+	if err != nil {
+		return out
+	}
+	var doc struct {
+		Nftables []map[string]json.RawMessage `json:"nftables"`
+	}
+	if json.Unmarshal([]byte(s), &doc) != nil {
+		return out
+	}
+	for _, item := range doc.Nftables {
+		raw, ok := item["counter"]
+		if !ok {
+			continue
+		}
+		var c struct {
+			Name    string `json:"name"`
+			Packets uint64 `json:"packets"`
+			Bytes   uint64 `json:"bytes"`
+		}
+		if json.Unmarshal(raw, &c) == nil {
+			out[c.Name] = [2]uint64{c.Packets, c.Bytes}
+		}
+	}
+	return out
+}
+
+// Ruleset returns the current table as text (admin panel).
+func (m *Manager) Ruleset() string {
+	s, err := m.run(context.Background(), "nft", "", "list", "table", "inet", table)
+	if err != nil {
+		return err.Error()
+	}
+	return s
+}
+
+// Shutdown removes the table and routing rules.
+func (m *Manager) Shutdown() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_ = m.nft(fmt.Sprintf("add table inet %[1]s\ndelete table inet %[1]s\n", table))
+	m.cleanupRules()
+}

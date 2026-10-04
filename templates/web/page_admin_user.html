@@ -1,0 +1,64 @@
+{{define "content"}}{{$d := .Data}}{{$u := $d.User}}
+<div class="row between">
+  <div><h1>{{$u.Username}}</h1><p class="muted">{{$u.Name}} {{if $u.Email}}· {{$u.Email}}{{end}}</p></div>
+  <div class="row">
+    {{if eq $u.Status "active"}}<span class="pill ok">password active</span>{{else if eq $u.Status "revoked"}}<span class="pill bad">revoked</span>{{else}}<span class="pill">no password</span>{{end}}
+    {{if $u.IsAdmin}}<span class="pill">admin</span>{{end}}
+    {{if eq $u.Status "active"}}<form method="post" action="/admin/users/{{$u.ID}}/revoke" class="inline-form" data-confirm="Disconnect {{$u.Username}} and revoke the VPN password?"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn danger">Disconnect user</button></form>{{end}}
+  </div>
+</div>
+<div class="grid grid-2 section">
+  <section class="card glass">
+    <h2>Identity</h2>
+    <dl class="kv">
+      <dt>Subject</dt><dd class="mono">{{$u.Sub}}</dd>
+      <dt>Groups</dt><dd>{{range $u.Groups}}<span class="tag">{{.}}</span>{{else}}—{{end}}</dd>
+      <dt>Portal sign-in</dt><dd>{{ts $u.LastLoginAt}}</dd>
+      <dt>IdP auth time</dt><dd>{{ts $u.AuthTime}}</dd>
+      <dt>Password issued</dt><dd>{{ts $u.PwIssuedAt}}</dd>
+      <dt>Last IdP check</dt><dd>{{ts $u.LastCheckAt}}</dd>
+      <dt>Last successful</dt><dd>{{ts $u.LastCheckOKAt}}</dd>
+      {{if $u.LastCheckError}}<dt>Last error</dt><dd><span class="pill warn">{{$u.LastCheckError}}</span></dd>{{end}}
+      {{if not (isZero $u.IdPFailSince)}}<dt>IdP failing since</dt><dd>{{ts $u.IdPFailSince}}</dd>{{end}}
+    </dl>
+  </section>
+  <section class="card glass">
+    <h2>Route profiles</h2>
+    {{range $d.Logins}}
+      <div class="mt-8"><b class="mono">{{.Login}}</b>{{if .Profile}} <span class="tag">{{.Profile.ID}}</span>{{if .Profile.Gateway}} <span class="faint">via {{.Profile.Gateway}}</span>{{end}}
+        <div>{{range .Profile.Allow}}<span class="tag">{{.}}</span>{{end}}</div>{{else}} <span class="pill bad">{{.Error}}</span>{{end}}</div>
+    {{else}}<p class="muted">No routes.</p>{{end}}
+    {{if $u.VPNClaim}}<details class="mt-16"><summary>Raw routes claim</summary><pre class="cmd">{{claim $u.VPNClaim}}</pre></details>{{end}}
+  </section>
+</div>
+
+<section class="card glass section">
+  <div class="row between"><h2>Traffic, last 48 hours</h2>
+    <div class="legend"><span><i class="rx-i"></i>received {{bytes (uint (index $d.HourChart.Total 0))}}</span><span><i class="tx-i"></i>sent {{bytes (uint (index $d.HourChart.Total 1))}}</span></div></div>
+  {{template "chart" $d.HourChart}}
+</section>
+<section class="card glass section">
+  <div class="row between"><h2>Traffic, last 30 days</h2>
+    <div class="legend"><span><i class="rx-i"></i>received {{bytes (uint (index $d.DayChart.Total 0))}}</span><span><i class="tx-i"></i>sent {{bytes (uint (index $d.DayChart.Total 1))}}</span></div></div>
+  {{template "chart" $d.DayChart}}
+</section>
+
+<section class="card glass section">
+  <h2>Sessions</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Protocol</th><th>Login</th><th>Client IP</th><th>VPN IP</th><th>Start</th><th>End</th><th class="num">Received</th><th class="num">Sent</th><th>Reason</th></tr></thead>
+    <tbody>
+    {{range $d.History}}<tr><td>{{proto .Protocol}}</td><td class="mono">{{.Login}}</td><td class="mono">{{.ClientIP}}</td><td class="mono">{{.VPNIP}}</td>
+      <td>{{ts .StartedAt}}</td><td>{{if isZero .EndedAt}}<span class="pill ok">active</span>{{else}}{{ts .EndedAt}}{{end}}</td>
+      <td class="num">{{bytes (uint .BytesIn)}}</td><td class="num">{{bytes (uint .BytesOut)}}</td><td class="faint">{{.EndReason}}</td></tr>
+    {{else}}<tr><td colspan="9" class="muted">No sessions.</td></tr>{{end}}
+    </tbody></table></div>
+</section>
+
+<section class="card glass section">
+  <div class="row between"><h2>Journal</h2><a class="btn small" href="/admin/audit?user={{$u.Username}}">Full journal</a></div>
+  <div class="table-wrap"><table><tbody>
+  {{range $d.Journal}}<tr><td class="nowrap">{{ts .TS}}</td><td><span class="pill {{if eq .Level "warn"}}warn{{else if eq .Level "error"}}bad{{end}}">{{.Event}}</span></td><td>{{.Message}}</td></tr>{{end}}
+  </tbody></table></div>
+</section>
+{{end}}

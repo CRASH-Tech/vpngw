@@ -1,0 +1,12 @@
+{{define "content"}}
+<div class="hero">
+  <div class="card glass">
+    <div class="logo"></div>
+    <h1>VPN Gateway</h1>
+    <p class="muted">Sign in with your company account to get your VPN password, connection profiles and setup instructions.</p>
+    {{if .Data.IdPError}}<div class="alert warn">The identity provider did not respond recently. Sign-in may fail.</div>{{end}}
+    <p class="mt-22"><a class="btn primary big" href="/login">Sign in with SSO</a></p>
+    <p class="faint mt-22"><a href="/login/local">Emergency administrator</a></p>
+  </div>
+</div>
+{{end}}

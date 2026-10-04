@@ -1,0 +1,354 @@
+// Package policy turns IdP claims and admin mappings into route profiles.
+package policy
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/netip"
+	"sort"
+	"strings"
+)
+
+// GroupRoutes is the routing information attached to one group.
+type GroupRoutes struct {
+	Routes  []string `json:"vpnRoutes"`
+	Gateway string   `json:"vpnGateway,omitempty"`
+	DNS     []string `json:"vpnDNS,omitempty"`
+	Domain  string   `json:"vpnDomain,omitempty"`
+}
+
+// Claim is the parsed routes claim.
+type Claim struct {
+	// Groups maps group name to routes (object format).
+	Groups map[string]GroupRoutes
+	// Default holds routes from the plain array format; used when the
+	// login has no @group suffix.
+	Default *GroupRoutes
+}
+
+// ParseClaim accepts:
+//
+//	{"vpn-lat": {"vpnRoutes": ["10.4.0.0/16"], "vpnGateway": "tunlat"}}
+//	["10.1.0.0/16", "!10.1.5.0/24"]
+//	{"vpnRoutes": [...], "vpnGateway": "..."}           (single, ungrouped)
+//
+// Route values may be arrays or comma/space separated strings.
+func ParseClaim(raw json.RawMessage) (Claim, error) {
+	c := Claim{Groups: map[string]GroupRoutes{}}
+	s := strings.TrimSpace(string(raw))
+	if s == "" || s == "null" {
+		return c, nil
+	}
+	var v any
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return c, fmt.Errorf("routes claim: %w", err)
+	}
+	switch t := v.(type) {
+	case []any, string:
+		c.Default = &GroupRoutes{Routes: stringList(t)}
+	case map[string]any:
+		if _, ok := t["vpnRoutes"]; ok {
+			gr := groupFromMap(t)
+			c.Default = &gr
+			break
+		}
+		for name, val := range t {
+			switch gv := val.(type) {
+			case map[string]any:
+				c.Groups[name] = groupFromMap(gv)
+			case []any, string:
+				c.Groups[name] = GroupRoutes{Routes: stringList(gv)}
+			}
+		}
+	default:
+		return c, errors.New("routes claim: unsupported format")
+	}
+	return c, nil
+}
+
+func groupFromMap(m map[string]any) GroupRoutes {
+	var g GroupRoutes
+	g.Routes = stringList(m["vpnRoutes"])
+	if s, ok := m["vpnGateway"].(string); ok {
+		g.Gateway = strings.TrimSpace(s)
+	}
+	g.DNS = stringList(m["vpnDNS"])
+	if s, ok := m["vpnDomain"].(string); ok {
+		g.Domain = strings.TrimSpace(s)
+	}
+	return g
+}
+
+func stringList(v any) []string {
+	var out []string
+	switch t := v.(type) {
+	case string:
+		out = append(out, strings.FieldsFunc(t, func(r rune) bool { return r == ',' || r == ' ' || r == ';' || r == '\n' })...)
+	case []any:
+		for _, x := range t {
+			if s, ok := x.(string); ok {
+				out = append(out, stringList(s)...)
+			}
+		}
+	}
+	return out
+}
+
+// Profile is the resolved routing policy for one VPN login.
+type Profile struct {
+	ID         string         `json:"id"`
+	Group      string         `json:"group"`
+	Allow      []netip.Prefix `json:"allow"` // enforced by the firewall
+	Gateway    string         `json:"gateway,omitempty"`
+	DNS        []netip.Addr   `json:"dns,omitempty"`
+	Domain     string         `json:"domain,omitempty"`
+	FullTunnel bool           `json:"fullTunnel"`
+	Warnings   []string       `json:"warnings,omitempty"`
+}
+
+// Routes returns the routes to push to clients (empty for full tunnel).
+func (p *Profile) Routes() []netip.Prefix {
+	if p.FullTunnel {
+		return nil
+	}
+	return p.Allow
+}
+
+// AllowStrings returns allowed networks as strings.
+func (p *Profile) AllowStrings() []string {
+	out := make([]string, len(p.Allow))
+	for i, a := range p.Allow {
+		out[i] = a.String()
+	}
+	return out
+}
+
+// DNSStrings returns DNS servers as strings.
+func (p *Profile) DNSStrings() []string {
+	out := make([]string, len(p.DNS))
+	for i, a := range p.DNS {
+		out[i] = a.String()
+	}
+	return out
+}
+
+// Build creates a profile from raw route strings.
+func Build(group string, sources []GroupRoutes, defaultDNS []netip.Addr, defaultDomain string) (*Profile, error) {
+	var inc, exc []netip.Prefix
+	var dns []netip.Addr
+	p := &Profile{Group: group}
+	gateways := map[string]bool{}
+	for _, src := range sources {
+		for _, r := range src.Routes {
+			r = strings.TrimSpace(r)
+			if r == "" {
+				continue
+			}
+			neg := strings.HasPrefix(r, "!")
+			r = strings.TrimSpace(strings.TrimPrefix(r, "!"))
+			pfx, err := parsePrefix(r)
+			if err != nil {
+				p.Warnings = append(p.Warnings, fmt.Sprintf("ignored invalid route %q", r))
+				continue
+			}
+			if !pfx.Addr().Is4() {
+				p.Warnings = append(p.Warnings, fmt.Sprintf("ignored IPv6 route %s", pfx))
+				continue
+			}
+			if neg {
+				exc = append(exc, pfx)
+			} else {
+				inc = append(inc, pfx)
+			}
+		}
+		for _, d := range src.DNS {
+			if a, err := netip.ParseAddr(strings.TrimSpace(d)); err == nil && a.Is4() {
+				dns = append(dns, a)
+			}
+		}
+		if src.Gateway != "" {
+			gateways[src.Gateway] = true
+		}
+		if src.Domain != "" && p.Domain == "" {
+			p.Domain = src.Domain
+		}
+	}
+	if len(gateways) > 1 {
+		names := make([]string, 0, len(gateways))
+		for g := range gateways {
+			names = append(names, g)
+		}
+		sort.Strings(names)
+		p.Warnings = append(p.Warnings, fmt.Sprintf("conflicting gateways %v, using %s", names, names[0]))
+		p.Gateway = names[0]
+	} else {
+		for g := range gateways {
+			p.Gateway = g
+		}
+	}
+	if err := ValidGateway(p.Gateway); err != nil {
+		return nil, err
+	}
+	p.Allow = Subtract(inc, exc)
+	if len(p.Allow) == 0 {
+		return nil, errors.New("no routes")
+	}
+	p.FullTunnel = len(p.Allow) == 1 && p.Allow[0].Bits() == 0
+	if len(dns) == 0 {
+		dns = defaultDNS
+	}
+	p.DNS = uniqAddrs(dns)
+	if p.Domain == "" {
+		p.Domain = defaultDomain
+	}
+	p.ID = p.hash()
+	return p, nil
+}
+
+// ValidGateway checks a vpnGateway value: interface name or IPv4 address.
+func ValidGateway(g string) error {
+	if g == "" {
+		return nil
+	}
+	if a, err := netip.ParseAddr(g); err == nil {
+		if !a.Is4() {
+			return fmt.Errorf("gateway %q: only IPv4 is supported", g)
+		}
+		return nil
+	}
+	if len(g) > 15 {
+		return fmt.Errorf("gateway %q: interface name too long", g)
+	}
+	for _, r := range g {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.') {
+			return fmt.Errorf("gateway %q: invalid interface name", g)
+		}
+	}
+	return nil
+}
+
+func parsePrefix(s string) (netip.Prefix, error) {
+	if strings.Contains(s, "/") {
+		p, err := netip.ParsePrefix(s)
+		if err != nil {
+			return p, err
+		}
+		return p.Masked(), nil
+	}
+	a, err := netip.ParseAddr(s)
+	if err != nil {
+		return netip.Prefix{}, err
+	}
+	return netip.PrefixFrom(a, a.BitLen()), nil
+}
+
+func uniqAddrs(in []netip.Addr) []netip.Addr {
+	seen := map[netip.Addr]bool{}
+	var out []netip.Addr
+	for _, a := range in {
+		if !seen[a] {
+			seen[a] = true
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+func (p *Profile) hash() string {
+	h := sha256.New()
+	for _, a := range p.Allow {
+		fmt.Fprintf(h, "r:%s\n", a)
+	}
+	dns := append([]netip.Addr{}, p.DNS...)
+	sort.Slice(dns, func(i, j int) bool { return dns[i].Less(dns[j]) })
+	for _, d := range dns {
+		fmt.Fprintf(h, "d:%s\n", d)
+	}
+	fmt.Fprintf(h, "g:%s\nn:%s\n", p.Gateway, p.Domain)
+	return "rp-" + hex.EncodeToString(h.Sum(nil))[:16]
+}
+
+// SplitLogin splits "user@group" into its parts. Only the last '@' counts,
+// so logins that are e-mail addresses still work with a group suffix.
+func SplitLogin(login string) (user, group string) {
+	login = strings.TrimSpace(login)
+	if i := strings.LastIndex(login, "@"); i >= 0 {
+		return login[:i], login[i+1:]
+	}
+	return login, ""
+}
+
+// Mapping is an admin-configured fallback for a group.
+type Mapping struct {
+	Group   string
+	Routes  []string
+	DNS     []string
+	Gateway string
+	Domain  string
+}
+
+// Available lists the groups a user can connect with and their sources.
+func Available(claim Claim, userGroups []string, maps []Mapping) map[string][]GroupRoutes {
+	out := map[string][]GroupRoutes{}
+	member := map[string]bool{}
+	for _, g := range userGroups {
+		member[strings.ToLower(g)] = true
+	}
+	for name, gr := range claim.Groups {
+		out[name] = append(out[name], gr)
+	}
+	for _, m := range maps {
+		if !member[strings.ToLower(m.Group)] {
+			continue
+		}
+		name := m.Group
+		for existing := range out {
+			if strings.EqualFold(existing, m.Group) {
+				name = existing
+			}
+		}
+		out[name] = append(out[name], GroupRoutes{Routes: m.Routes, DNS: m.DNS, Gateway: m.Gateway, Domain: m.Domain})
+	}
+	return out
+}
+
+// ErrNoGroup is returned when the login lacks a group and several are possible.
+var ErrNoGroup = errors.New("login must specify a group as user@group")
+
+// Resolve picks the profile for a login group.
+func Resolve(group string, claim Claim, userGroups []string, maps []Mapping, defDNS []netip.Addr, defDomain string) (*Profile, error) {
+	avail := Available(claim, userGroups, maps)
+	if group == "" {
+		if claim.Default != nil {
+			return Build("", []GroupRoutes{*claim.Default}, defDNS, defDomain)
+		}
+		if len(avail) == 1 {
+			for name, src := range avail {
+				return Build(name, src, defDNS, defDomain)
+			}
+		}
+		if len(avail) == 0 {
+			return nil, errors.New("no VPN routes for this user")
+		}
+		return nil, ErrNoGroup
+	}
+	for name, src := range avail {
+		if strings.EqualFold(name, group) {
+			return Build(name, src, defDNS, defDomain)
+		}
+	}
+	return nil, fmt.Errorf("group %q is not available for this user", group)
+}
+
+// GroupNames returns sorted names of available groups.
+func GroupNames(avail map[string][]GroupRoutes) []string {
+	out := make([]string, 0, len(avail))
+	for k := range avail {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}

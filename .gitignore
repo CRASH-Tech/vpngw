@@ -1,0 +1,15 @@
+# Secrets and certificates supplied for development
+doc/secrets.md
+doc/tls.key
+doc/tls.crt
+
+/data/
+/bin/
+/dist/
+*.test
+coverage.out
+test/e2e/.state/
+
+# Dev deployment state and secrets
+deploy/dev/.env
+deploy/dev/_data/

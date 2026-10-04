@@ -1,0 +1,42 @@
+{{define "layout"}}<!doctype html>
+<html lang="{{.Lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#07090f">
+{{if .CSRF}}<meta name="csrf-token" content="{{.CSRF}}">{{end}}
+<title>{{.Title}} · VPN Gateway</title>
+<link rel="stylesheet" href="/static/app.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%235ea8ff'/%3E%3Cstop offset='1' stop-color='%238f7bff'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='9' fill='url(%23g)'/%3E%3C/svg%3E">
+<script src="/static/htmx.min.js" defer></script>
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+{{if .Session}}
+<header class="topbar glass">
+  <a class="brand" href="/"><span class="logo"></span><span>VPN Gateway</span></a>
+  <nav class="nav">
+    <a href="/" class="{{if eq .Nav "portal"}}active{{end}}">My VPN</a>
+    {{if .Session.IsAdmin}}
+    <a href="/admin" class="{{if eq .Nav "sessions"}}active{{end}}">Sessions</a>
+    <a href="/admin/users" class="{{if eq .Nav "users"}}active{{end}}">Users</a>
+    <a href="/admin/audit" class="{{if eq .Nav "audit"}}active{{end}}">Journal</a>
+    <a href="/admin/routes" class="{{if eq .Nav "routes"}}active{{end}}">Routes</a>
+    <a href="/admin/status" class="{{if eq .Nav "status"}}active{{end}}">Status</a>
+    <a href="/admin/settings" class="{{if eq .Nav "settings"}}active{{end}}">Settings</a>
+    <a href="/admin/configs" class="{{if eq .Nav "configs"}}active{{end}}">Configs</a>
+    {{end}}
+  </nav>
+  <span class="spacer"></span>
+  <span class="faint">{{.Session.Username}}{{if .Session.Emergency}} · emergency{{end}}</span>
+  <form method="post" action="/logout" class="inline-form"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn small">Sign out</button></form>
+</header>
+{{end}}
+<main class="wrap">
+  {{if .Flash}}<div class="alert {{.FlashKind}}">{{.Flash}}</div>{{end}}
+  {{template "content" .}}
+  <div class="footer">vpngw {{.Version}}</div>
+</main>
+</body>
+</html>{{end}}

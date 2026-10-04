@@ -1,0 +1,49 @@
+{{define "content"}}{{$d := .Data}}
+<h1>Routes</h1>
+<p class="muted">Routes normally come from the IdP claim (group attributes <code>vpnRoutes</code>, <code>vpnGateway</code>). Mappings below are a fallback for groups without the claim; when both exist, the union is used.</p>
+<section class="card glass section">
+  <h2>Group mappings</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Group</th><th>Routes</th><th>DNS</th><th>Gateway</th><th>Domain</th><th></th></tr></thead>
+    <tbody>
+    {{range $d.Maps}}<tr>
+      <td class="mono">{{.Group}}</td><td>{{range .Routes}}<span class="tag">{{.}}</span>{{end}}</td>
+      <td>{{range .DNS}}<span class="tag">{{.}}</span>{{end}}</td><td class="mono">{{.Gateway}}</td><td>{{.Domain}}</td>
+      <td><form method="post" action="/admin/routes/delete" class="inline-form" data-confirm="Delete mapping {{.Group}}?"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="group" value="{{.Group}}"><button class="btn small danger">Delete</button></form></td>
+    </tr>{{else}}<tr><td colspan="6" class="muted">No mappings.</td></tr>{{end}}
+    </tbody></table></div>
+  <h3 class="mt-22">Add or replace</h3>
+  <form method="post" action="/admin/routes" class="grid grid-2">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+    <div><label for="r-g">Group</label><input id="r-g" name="group" required placeholder="vpn-riga"></div>
+    <div><label for="r-gw">Gateway (interface or IPv4, optional)</label><input id="r-gw" name="gateway" placeholder="tunlat"></div>
+    <div><label for="r-r">Routes (CIDR, "!" excludes)</label><input id="r-r" name="routes" required placeholder="10.1.0.0/16, !10.1.5.0/24"></div>
+    <div><label for="r-d">DNS servers</label><input id="r-d" name="dns" placeholder="10.1.0.53"></div>
+    <div><label for="r-dom">DNS domain</label><input id="r-dom" name="domain" placeholder="corp.lan"></div>
+    <div class="row"><button class="btn primary">Save mapping</button></div>
+  </form>
+</section>
+
+<section class="card glass section">
+  <h2>Profile preview</h2>
+  <form method="get" action="/admin/routes" class="filters">
+    <div><label for="p-u">Login (user or user@group)</label><input id="p-u" name="user" value="{{$d.PreviewLogin}}" placeholder="v.pupkin@vpn-riga"></div>
+    <div><button class="btn">Preview</button></div>
+  </form>
+  {{if $d.PreviewError}}<div class="alert bad mt-16">{{$d.PreviewError}}</div>{{end}}
+  {{with $d.Preview}}
+  <dl class="kv mt-16">
+    <dt>Profile</dt><dd><span class="tag">{{.ID}}</span>{{if .FullTunnel}} <span class="pill">full tunnel</span>{{end}}</dd>
+    <dt>Group</dt><dd>{{.Group}}</dd>
+    <dt>Allowed networks</dt><dd>{{range .Allow}}<span class="tag">{{.}}</span>{{end}}</dd>
+    <dt>DNS</dt><dd>{{range .DNS}}<span class="tag">{{.}}</span>{{else}}—{{end}} {{.Domain}}</dd>
+    <dt>Gateway</dt><dd>{{if .Gateway}}{{.Gateway}}{{else}}default route{{end}}</dd>
+    {{range .Warnings}}<dt>Warning</dt><dd><span class="pill warn">{{.}}</span></dd>{{end}}
+  </dl>
+  {{end}}
+  {{if $d.Widened}}<div class="alert warn mt-16">AnyConnect receives {{len $d.Widened}} widened routes (limit exceeded); the firewall still enforces the exact networks.</div>{{end}}
+  {{if $d.PreviewGroups}}<p class="mt-16 faint">User groups: {{range $d.PreviewGroups}}<span class="tag">{{.}}</span>{{end}}</p>{{end}}
+  {{if $d.PreviewLogins}}<p class="faint">Available logins: {{range $d.PreviewLogins}}<span class="tag">{{.Login}}</span>{{end}}</p>{{end}}
+  {{if $d.PreviewClaim}}<details><summary>Raw routes claim</summary><pre class="cmd">{{claim $d.PreviewClaim}}</pre></details>{{end}}
+</section>
+{{end}}

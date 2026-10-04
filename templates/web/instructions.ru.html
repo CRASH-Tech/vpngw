@@ -1,0 +1,119 @@
+{{define "ru-anyconnect"}}
+<p class="muted">Cisco Secure Client (AnyConnect) или OpenConnect. Сервер: <code>{{.Host}}</code></p>
+{{template "platform-tabs" (dict "Group" "pf-ac" "Prefix" "ac-")}}
+<div class="tab-panel" id="ac-windows" data-tab-group="pf-ac">
+  <ol class="steps">
+    <li>Установите <b>Cisco Secure Client</b> (модуль AnyConnect VPN), который выдаёт ИТ-отдел.</li>
+    <li>Введите <code>{{.Host}}</code> в поле адреса и нажмите <b>Connect</b>.</li>
+    <li>Укажите VPN-логин (например, <code>{{template "first-login" .}}</code>) и пароль с этой страницы.</li>
+  </ol>
+</div>
+<div class="tab-panel" id="ac-macos" data-tab-group="pf-ac">
+  <ol class="steps">
+    <li>Установите <b>Cisco Secure Client</b> для macOS и разрешите системное расширение в <i>Системные настройки → Конфиденциальность и безопасность</i>.</li>
+    <li>Подключитесь к <code>{{.Host}}</code> с VPN-логином и паролем.</li>
+  </ol>
+</div>
+<div class="tab-panel" id="ac-linux" data-tab-group="pf-ac">
+  <p>Используйте OpenConnect (пакеты <code>openconnect</code>, <code>network-manager-openconnect-gnome</code>):</p>
+  <pre class="cmd">sudo openconnect --protocol=anyconnect --user={{template "first-login" .}} {{.Host}}</pre>
+  <p class="faint">Введите пароль с этой страницы, когда клиент его запросит.</p>
+</div>
+<div class="tab-panel" id="ac-ios" data-tab-group="pf-ac">
+  <ol class="steps">
+    <li>Установите <b>Cisco Secure Client</b> из App Store.</li>
+    <li><i>Connections → Add VPN Connection</i>: сервер <code>{{.Host}}</code>.</li>
+    <li>Включите VPN и войдите с VPN-логином и паролем.</li>
+  </ol>
+</div>
+<div class="tab-panel" id="ac-android" data-tab-group="pf-ac">
+  <ol class="steps">
+    <li>Установите <b>Cisco Secure Client</b> (или <b>OpenConnect</b>) из Google Play.</li>
+    <li>Добавьте подключение с сервером <code>{{.Host}}</code>.</li>
+    <li>Подключитесь с VPN-логином и паролем.</li>
+  </ol>
+</div>
+{{end}}
+
+{{define "ru-openvpn"}}
+<p class="muted">OpenVPN Connect или OpenVPN 2.6. Профиль содержит ваш личный ключ; пароль вводится в клиенте.</p>
+<p><a class="btn primary" href="{{.OVPNDownload}}">Скачать {{.Host}}.ovpn</a> <span class="faint">ссылка действует 10 минут, один раз</span></p>
+{{template "platform-tabs" (dict "Group" "pf-ovpn" "Prefix" "ovpn-")}}
+<div class="tab-panel" id="ovpn-windows" data-tab-group="pf-ovpn">
+  <ol class="steps">
+    <li>Установите <a href="https://openvpn.net/client/" rel="noopener">OpenVPN Connect</a>.</li>
+    <li>Импортируйте скачанный файл <code>.ovpn</code> (<i>Upload file</i>).</li>
+    <li>Подключитесь с VPN-логином (например, <code>{{template "first-login" .}}</code>) и паролем.</li>
+  </ol>
+</div>
+<div class="tab-panel" id="ovpn-macos" data-tab-group="pf-ovpn">
+  <ol class="steps">
+    <li>Установите <a href="https://openvpn.net/client/" rel="noopener">OpenVPN Connect</a> (или Tunnelblick).</li>
+    <li>Откройте скачанный файл <code>.ovpn</code> и импортируйте его.</li>
+    <li>Подключитесь с VPN-логином и паролем.</li>
+  </ol>
+</div>
+<div class="tab-panel" id="ovpn-linux" data-tab-group="pf-ovpn">
+  <p>Нужен OpenVPN 2.6 или новее (tls-crypt-v2):</p>
+  <pre class="cmd">sudo openvpn --config {{.Host}}.ovpn</pre>
+  <p class="faint">Или импорт в NetworkManager: <code>nmcli connection import type openvpn file {{.Host}}.ovpn</code></p>
+</div>
+<div class="tab-panel" id="ovpn-ios" data-tab-group="pf-ovpn">
+  <ol class="steps">
+    <li>Установите <b>OpenVPN Connect</b> из App Store.</li>
+    <li>Откройте скачанный файл <code>.ovpn</code> и выберите <i>Открыть в OpenVPN</i>.</li>
+    <li>Подключитесь с VPN-логином и паролем.</li>
+  </ol>
+</div>
+<div class="tab-panel" id="ovpn-android" data-tab-group="pf-ovpn">
+  <ol class="steps">
+    <li>Установите <b>OpenVPN Connect</b> из Google Play.</li>
+    <li>Импортируйте скачанный файл <code>.ovpn</code>.</li>
+    <li>Подключитесь с VPN-логином и паролем.</li>
+  </ol>
+</div>
+{{end}}
+
+{{define "ru-ikev2"}}
+<p class="muted">Встроенные IKEv2-клиенты (EAP-MSCHAPv2). Сервер <code>{{.Host}}</code>, удалённый ID <code>{{.IKEID}}</code>. Обязательно проверяйте сертификат и имя сервера.</p>
+{{template "platform-tabs" (dict "Group" "pf-ike" "Prefix" "ike-")}}
+<div class="tab-panel" id="ike-windows" data-tab-group="pf-ike">
+  <ol class="steps"><li>Скачайте скрипт настройки для нужной сети:</li></ol>
+  {{template "ikev2-downloads" (dict "Logins" .Logins "Kind" "ps1" "Label" "Скрипт PowerShell")}}
+  <ol class="steps" start="2">
+    <li>Запустите его в PowerShell: <code>powershell -ExecutionPolicy Bypass -File .\vpn-setup-….ps1</code></li>
+    <li>Откройте <i>Параметры → Сеть → VPN</i>, подключитесь и введите VPN-логин и пароль.</li>
+    <li>Если портал сообщает об изменении маршрутов, запустите скрипт ещё раз.</li>
+  </ol>
+</div>
+<div class="tab-panel" id="ike-macos" data-tab-group="pf-ike">
+  <ol class="steps"><li>Скачайте профиль:</li></ol>
+  {{template "ikev2-downloads" (dict "Logins" .Logins "Kind" "mobileconfig" "Label" "Профиль macOS")}}
+  <ol class="steps" start="2">
+    <li>Откройте его и установите в <i>Системные настройки → Конфиденциальность и безопасность → Профили</i>.</li>
+    <li>Подключитесь в <i>Системные настройки → VPN</i>; введите VPN-пароль по запросу.</li>
+  </ol>
+</div>
+<div class="tab-panel" id="ike-linux" data-tab-group="pf-ike">
+  <p>NetworkManager: установите <code>network-manager-strongswan</code>, добавьте VPN типа <i>IPsec/IKEv2 (strongswan)</i>:
+  сервер <code>{{.Host}}</code>, аутентификация <i>EAP (Username/Password)</i>, ваш VPN-логин, включите <i>Request an inner IP address</i>; сертификат оставьте пустым (системные CA).</p>
+  <p>Или через swanctl:</p>
+  {{template "ikev2-downloads" (dict "Logins" .Logins "Kind" "swanctl" "Label" "swanctl.conf")}}
+</div>
+<div class="tab-panel" id="ike-ios" data-tab-group="pf-ike">
+  <ol class="steps"><li>Откройте эту страницу на iPhone/iPad и скачайте профиль:</li></ol>
+  {{template "ikev2-downloads" (dict "Logins" .Logins "Kind" "mobileconfig" "Label" "Профиль iOS")}}
+  <ol class="steps" start="2">
+    <li><i>Настройки → Профиль загружен → Установить</i>.</li>
+    <li>Включите VPN в <i>Настройки → VPN</i>; введите VPN-пароль по запросу.</li>
+  </ol>
+</div>
+<div class="tab-panel" id="ike-android" data-tab-group="pf-ike">
+  <ol class="steps"><li>Установите <b>strongSwan VPN Client</b> из Google Play и скачайте профиль:</li></ol>
+  {{template "ikev2-downloads" (dict "Logins" .Logins "Kind" "sswan" "Label" "Профиль strongSwan")}}
+  <ol class="steps" start="2">
+    <li>Откройте файл в strongSwan (<i>Импорт VPN-профиля</i>).</li>
+    <li>Подключитесь и введите VPN-пароль.</li>
+  </ol>
+</div>
+{{end}}

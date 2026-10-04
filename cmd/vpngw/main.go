@@ -1,0 +1,400 @@
+// Command vpngw is the VPN gateway: it configures and supervises ocserv,
+// OpenVPN and strongSwan, authenticates users via OIDC, assigns addresses,
+// enforces routes with nftables and serves the user portal and admin panel.
+package main
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"vpngw/internal/admin"
+	"vpngw/internal/backend"
+	"vpngw/internal/backend/ocserv"
+	"vpngw/internal/backend/openvpn"
+	"vpngw/internal/backend/strongswan"
+	"vpngw/internal/config"
+	"vpngw/internal/core"
+	"vpngw/internal/firewall"
+	"vpngw/internal/logx"
+	"vpngw/internal/oidc"
+	"vpngw/internal/pki"
+	"vpngw/internal/portal"
+	"vpngw/internal/radius"
+	"vpngw/internal/secret"
+	"vpngw/internal/sni"
+	"vpngw/internal/store"
+	"vpngw/internal/supervisor"
+	"vpngw/internal/tlsmgr"
+)
+
+// version is set at build time.
+var version = "dev"
+
+const runDir = "/run/vpngw"
+
+func main() {
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "tls-verify":
+			os.Exit(tlsVerify())
+		case "healthcheck":
+			os.Exit(healthcheck())
+		case "version":
+			fmt.Println(version)
+			return
+		}
+	}
+	if err := run(); err != nil {
+		slog.Error("fatal", "err", err)
+		os.Exit(1)
+	}
+}
+
+func ctlClient() *http.Client {
+	return &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", filepath.Join(runDir, "ctl.sock"))
+		},
+	}}
+}
+
+// tlsVerify is invoked by OpenVPN (tls-crypt-v2-verify) before the TLS
+// handshake; exit status 0 accepts the client key.
+func tlsVerify() int {
+	if os.Getenv("metadata_type") != "0" {
+		return 1
+	}
+	meta, err := os.ReadFile(os.Getenv("metadata_file"))
+	if err != nil {
+		return 1
+	}
+	resp, err := ctlClient().Post("http://ctl/tls-verify", "text/plain", strings.NewReader(string(meta)))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "tls-verify:", err)
+		return 1
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(resp.Body)
+		fmt.Fprintln(os.Stderr, "tls-verify: rejected:", strings.TrimSpace(string(b)))
+		return 1
+	}
+	return 0
+}
+
+func healthcheck() int {
+	resp, err := ctlClient().Get("http://ctl/healthz")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	fmt.Println(strings.TrimSpace(string(b)))
+	if resp.StatusCode != http.StatusOK {
+		return 1
+	}
+	return 0
+}
+
+func run() error {
+	cfg := config.New()
+	logx.Setup(os.Stdout, cfg.Str("LOG_LEVEL"))
+	if missing := cfg.CheckRequired(); len(missing) > 0 {
+		return fmt.Errorf("missing required settings: %s", strings.Join(missing, ", "))
+	}
+	for _, k := range []string{"OIDC_CLIENT_SECRET", "EMERGENCY_PASS", "MASTER_KEY", "METRICS_TOKEN"} {
+		logx.AddRedaction(cfg.Str(k))
+	}
+	slog.Info("starting vpngw", "version", version)
+
+	// 1. Database and keys.
+	dataDir := cfg.Str("DATA_DIR")
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		return err
+	}
+	_ = os.Chmod(dataDir, 0o700)
+	if err := os.MkdirAll(runDir, 0o755); err != nil {
+		return err
+	}
+	master, err := secret.LoadMasterKey(dataDir, cfg.Str("MASTER_KEY"))
+	if err != nil {
+		return err
+	}
+	box, err := secret.NewBox(master)
+	if err != nil {
+		return err
+	}
+	st, err := store.Open(filepath.Join(dataDir, "vpngw.db"))
+	if err != nil {
+		return fmt.Errorf("database: %w", err)
+	}
+	defer st.Close()
+	_ = os.Chmod(filepath.Join(dataDir, "vpngw.db"), 0o600)
+	if ov, err := st.Settings(); err == nil {
+		cfg.SetOverrides(ov)
+		logx.SetLevel(cfg.Str("LOG_LEVEL"))
+	}
+	_ = st.CloseOrphanSessions("gateway restarted")
+
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer cancel()
+
+	// 2. Certificate.
+	tlsm := tlsmgr.New(cfg)
+	if err := tlsm.Init(); err != nil {
+		return fmt.Errorf("certificate: %w", err)
+	}
+
+	// 3. Firewall.
+	fw := firewall.New(firewall.Options{Pools: prefixes(cfg), EgressIface: cfg.Str("VPN_EGRESS_IFACE"),
+		ClientToClient: cfg.Bool("CLIENT_TO_CLIENT"), DockerCompat: cfg.Bool("DOCKER_COMPAT")})
+	if err := fw.Init(); err != nil {
+		return fmt.Errorf("firewall: %w", err)
+	}
+	defer fw.Shutdown()
+	slog.Info("firewall ready", "egress", fw.EgressIface())
+
+	oc := oidc.New(oidc.Config{
+		Issuer: cfg.Str("OIDC_ISSUER"), ClientID: cfg.Str("OIDC_CLIENT_ID"), ClientSecret: cfg.Str("OIDC_CLIENT_SECRET"),
+		RedirectURL: cfg.PortalURL() + "/oidc/callback", ExtraScopes: cfg.List("OIDC_SCOPES_EXTRA"),
+		UsernameClaim: cfg.Str("OIDC_USERNAME_CLAIM"), GroupsClaim: cfg.Str("OIDC_GROUPS_CLAIM"), RoutesClaim: cfg.Str("OIDC_ROUTES_CLAIM"),
+		DecryptionKey: cfg.Str("OIDC_ID_TOKEN_DECRYPTION_KEY"),
+	})
+	go func() {
+		if err := oc.Ready(ctx); err != nil {
+			slog.Warn("identity provider discovery failed, will retry on demand", "err", err)
+		}
+	}()
+
+	c := core.New(cfg, st, master, box, oc, fw)
+
+	// 4. Backends.
+	rad := radius.New(c)
+	rad.ServerName = cfg.Str("VPN_HOSTNAME")
+	if err := rad.Start(ctx); err != nil {
+		return err
+	}
+	configs := backend.NewConfigs(st)
+	var procs []*supervisor.Process
+	byProto := map[string]*supervisor.Process{}
+
+	ca, err := pki.LoadOrCreate(st, box)
+	if err != nil {
+		return fmt.Errorf("pki: %w", err)
+	}
+	self, _ := os.Executable()
+	ovpn := &openvpn.Backend{Core: c, Cfg: cfg, Configs: configs, CA: ca, Dir: filepath.Join(dataDir, "openvpn"), RunDir: runDir, SelfBin: self}
+	if err := ovpn.Setup(); err != nil {
+		return fmt.Errorf("openvpn: %w", err)
+	}
+	ocs := &ocserv.Backend{Core: c, Cfg: cfg, Configs: configs, Radius: rad, Dir: filepath.Join(dataDir, "run", "ocserv"),
+		RunDir: filepath.Join(runDir, "ocserv"), CertFile: tlsm.RuntimeCert(), KeyFile: tlsm.RuntimeKey()}
+	if err := ocs.Setup(); err != nil {
+		return fmt.Errorf("ocserv: %w", err)
+	}
+	sw := &strongswan.Backend{Core: c, Cfg: cfg, Configs: configs, Radius: rad, Dir: filepath.Join(dataDir, "run", "strongswan"),
+		RunDir: runDir, CertFile: tlsm.RuntimeCert(), KeyFile: tlsm.RuntimeKey(), Identity: tlsm.IKEIdentity}
+	if err := sw.Setup(); err != nil {
+		return fmt.Errorf("strongswan: %w", err)
+	}
+	c.RegisterBackend(ocs)
+	c.RegisterBackend(ovpn)
+	c.RegisterBackend(sw)
+	if cfg.Bool("ENABLE_ANYCONNECT") {
+		p := ocs.Process()
+		procs = append(procs, p)
+		byProto[config.AnyConnect] = p
+	}
+	if cfg.Bool("ENABLE_OPENVPN") {
+		p := ovpn.Process()
+		procs = append(procs, p)
+		byProto[config.OpenVPN] = p
+		go ovpn.Run(ctx)
+	}
+	if cfg.Bool("ENABLE_IKEV2") {
+		p := sw.Process()
+		procs = append(procs, p)
+		byProto[config.IKEv2] = p
+		go sw.Run(ctx)
+	}
+	for _, p := range procs {
+		go p.Run(ctx)
+	}
+	restartBackend := func(proto string) {
+		if p, ok := byProto[proto]; ok {
+			p.Restart()
+		}
+	}
+	tlsm.OnChange(func() {
+		if err := ocs.Reload(context.Background()); err != nil {
+			slog.Warn("ocserv reload failed", "err", err)
+		}
+		sw.ReloadCertificate()
+	})
+	cfg.OnChange(func(keys []string) {
+		restart := map[string]bool{}
+		for _, k := range keys {
+			switch k {
+			case "LOG_LEVEL":
+				logx.SetLevel(cfg.Str("LOG_LEVEL"))
+			case "CLIENT_TO_CLIENT", "VPN_EGRESS_IFACE":
+				if err := fw.Reconfigure(cfg.Str("VPN_EGRESS_IFACE"), cfg.Bool("CLIENT_TO_CLIENT")); err != nil {
+					slog.Error("firewall reconfigure", "err", err)
+				}
+			case "OPENVPN_PORT":
+				restart[config.OpenVPN] = true
+			case "VPN_DNS", "VPN_DNS_DOMAIN":
+				restart[config.AnyConnect] = true
+			case "IKEV2_KERNEL_LIBIPSEC":
+				restart[config.IKEv2] = true
+			case "IKEV2_LOCAL_ID":
+				sw.ReloadCertificate()
+			case "TLS_CERT_FILE", "TLS_KEY_FILE":
+				_ = tlsm.Init()
+			}
+		}
+		for p := range restart {
+			restartBackend(p)
+		}
+	})
+
+	// 5. Portal and admin panel.
+	srv, err := portal.New(portal.Deps{Core: c, Cfg: cfg, Store: st, OIDC: oc, TLS: tlsm, Configs: configs, Processes: procs,
+		OVPNProfile: ovpn.Profile, Version: version})
+	if err != nil {
+		return err
+	}
+	admin.Register(srv, admin.Hooks{
+		RestartBackend:   restartBackend,
+		FirewallCounters: fw.Counters,
+		FirewallRuleset:  fw.Ruleset,
+		Gateways:         fw.GatewayStatus,
+		EgressIface:      fw.EgressIface,
+		StrongswanConns:  sw.LoadedProfiles,
+	})
+	health := &healthHandler{st: st, procs: procs, oc: oc, core: c, tls: tlsm}
+	srv.Mux.Handle("GET /healthz", health)
+	srv.Mux.Handle("GET /metrics", metricsAuth(cfg, health.metrics))
+	handler := srv.SecurityHeaders(srv.Mux)
+
+	tlsCfg := &tls.Config{GetCertificate: tlsm.GetCertificate, MinVersion: tls.VersionTLS12, NextProtos: []string{"h2", "http/1.1"}}
+	httpSrv := &http.Server{Handler: handler, TLSConfig: tlsCfg, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second,
+		ErrorLog: slogLogger()}
+
+	l443, err := net.Listen("tcp", ":443")
+	if err != nil {
+		return err
+	}
+	router := &sni.Router{Backend: fmt.Sprintf("127.0.0.1:%d", ocserv.TCPPort)}
+	if cfg.PortalSeparatePort() {
+		lp, err := net.Listen("tcp", fmt.Sprintf(":%d", cfg.Int("PORTAL_PORT")))
+		if err != nil {
+			return err
+		}
+		go serveTLS(httpSrv, lp)
+		slog.Info("portal listening", "url", cfg.PortalURL())
+	} else {
+		portalL := sni.NewChanListener(l443.Addr())
+		router.Portal = portalL
+		router.PortalHost = func() string { return cfg.Str("PORTAL_HOSTNAME") }
+		go serveTLS(httpSrv, portalL)
+		slog.Info("portal listening via SNI router", "url", cfg.PortalURL())
+	}
+	go func() {
+		if err := router.Serve(l443); err != nil && !errors.Is(err, net.ErrClosed) {
+			slog.Error("sni router stopped", "err", err)
+		}
+	}()
+	go func() {
+		h80 := &http.Server{Addr: ":80", ReadHeaderTimeout: 10 * time.Second, Handler: tlsm.HTTPHandler(func(r *http.Request) string {
+			return cfg.PortalURL() + r.URL.RequestURI()
+		})}
+		if err := h80.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			slog.Warn("port 80 unavailable (ACME HTTP-01 disabled)", "err", err)
+		}
+	}()
+	ctl, err := startCtl(c, health)
+	if err != nil {
+		return err
+	}
+	defer ctl.Close()
+
+	c.Start(ctx)
+	go tlsm.Watch(ctx)
+	slog.Info("vpngw ready", "vpn_hostname", cfg.Str("VPN_HOSTNAME"), "portal", cfg.PortalURL())
+
+	<-ctx.Done()
+	slog.Info("shutting down")
+	sctx, scancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer scancel()
+	_ = httpSrv.Shutdown(sctx)
+	l443.Close()
+	c.Shutdown()
+	time.Sleep(500 * time.Millisecond)
+	return nil
+}
+
+func serveTLS(s *http.Server, l net.Listener) {
+	if err := s.ServeTLS(l, "", ""); err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
+		slog.Error("portal server stopped", "err", err)
+	}
+}
+
+func prefixes(cfg *config.Config) []netipPrefix {
+	var out []netipPrefix
+	for _, proto := range config.Protocols {
+		out = append(out, cfg.Pools()[proto])
+	}
+	return out
+}
+
+// startCtl serves the local control socket used by helper commands.
+func startCtl(c *core.Core, health *healthHandler) (net.Listener, error) {
+	path := filepath.Join(runDir, "ctl.sock")
+	_ = os.Remove(path)
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, err
+	}
+	_ = os.Chmod(path, 0o600)
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /tls-verify", func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(io.LimitReader(r.Body, 4096))
+		if err := c.VerifyTLSMeta(string(b)); err != nil {
+			slog.Info("openvpn tls-crypt-v2 key rejected", "reason", err.Error())
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+	mux.Handle("GET /healthz", health)
+	go func() { _ = http.Serve(l, mux) }()
+	return l, nil
+}
+
+type slogWriter struct{}
+
+func (slogWriter) Write(p []byte) (int, error) {
+	msg := strings.TrimSpace(string(p))
+	// TLS handshake noise from scanners and clients without SNI.
+	if strings.Contains(msg, "TLS handshake error") {
+		slog.Debug(msg, "component", "http")
+	} else {
+		slog.Warn(msg, "component", "http")
+	}
+	return len(p), nil
+}
