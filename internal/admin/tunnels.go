@@ -77,18 +77,23 @@ func (a *Admin) tunnelsPage(w http.ResponseWriter, r *http.Request) {
 	a.Render(w, r, http.StatusOK, "admin_tunnels", &portal.Page{Title: "Tunnels", Nav: "tunnels", Data: data})
 }
 
-// gatewayUsage lists vpnGateway values in use by sessions and route mappings.
+// gatewayUsage lists vpnGateway values used by IdP groups (of users with a
+// password) and the emergency admin, with what they resolve to.
 func (a *Admin) gatewayUsage() map[string]string {
 	out := map[string]string{}
-	for _, s := range a.Core.Sessions() {
-		if s.Profile != nil && s.Profile.Gateway != "" {
-			out[s.Profile.Gateway] = a.describeGateway(s.Profile.Gateway)
+	add := func(gw string) {
+		if gw != "" {
+			out[gw] = a.describeGateway(gw)
 		}
 	}
-	maps, _ := a.Store.RouteMaps()
-	for _, m := range maps {
-		if m.Gateway != "" {
-			out[m.Gateway] = a.describeGateway(m.Gateway)
+	add(a.Cfg.Str("EMERGENCY_GATEWAY"))
+	if users, err := a.Store.UsersWithPassword(); err == nil {
+		for _, u := range users {
+			for _, o := range a.Core.AvailableLogins(u) {
+				if o.Profile != nil {
+					add(o.Profile.Gateway)
+				}
+			}
 		}
 	}
 	return out
@@ -153,7 +158,6 @@ func (a *Admin) tunnelSave(w http.ResponseWriter, r *http.Request) {
 	} else {
 		a.Core.Audit("info", "admin.tunnels", a.actor(r), "", "", portal.ClientIP(r),
 			fmt.Sprintf("tunnel peer %s saved: endpoint %q, subnets %s, exit %v", p.Name, p.Endpoint, prefixesString(p.Subnets), p.Exit))
-		a.Core.RouteMapsChanged()
 		portal.Flash(w, "ok", "Peer "+p.Name+" saved and applied.")
 	}
 	http.Redirect(w, r, "/admin/tunnels", http.StatusSeeOther)

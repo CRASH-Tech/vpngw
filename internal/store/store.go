@@ -148,6 +148,8 @@ var migrations = []string{
 		keepalive INTEGER NOT NULL DEFAULT 0,
 		updated_at INTEGER NOT NULL
 	);`,
+	// Routing comes from tunnel peers; admin group → routes mappings are gone.
+	`DROP TABLE IF EXISTS route_maps;`,
 }
 
 // Open opens (and migrates) the database at path.

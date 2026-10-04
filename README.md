@@ -27,7 +27,7 @@ application generates it, starts the servers and reloads them.
   sends a group's internet through a chosen site — see [docs/tunnels.md](docs/tunnels.md).
 - Emergency administrator that works for portal and all protocols without the IdP.
 - Admin panel: live sessions with traffic and rates (SSE), users and traffic
-  history, journal with CSV export, route mappings with profile preview,
+  history with each login's networks and tunnels, journal with CSV export,
   status, settings, manual config overrides, certificate upload.
 - Certificates: operator file (reloaded on change), upload in the panel,
   Let's Encrypt (HTTP-01) or a temporary self-signed certificate.

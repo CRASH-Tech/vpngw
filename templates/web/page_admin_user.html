@@ -23,11 +23,21 @@
     </dl>
   </section>
   <section class="card glass">
-    <h2>Route profiles</h2>
+    <h2>Networks and routing</h2>
     {{range $d.Logins}}
-      <div class="mt-8"><b class="mono">{{.Login}}</b>{{if .Profile}} <span class="tag">{{.Profile.ID}}</span>{{if .Profile.Gateway}} <span class="faint">via {{.Profile.Gateway}}</span>{{end}}
-        <div>{{range .Profile.Allow}}<span class="tag">{{.}}</span>{{end}}</div>{{else}} <span class="pill bad">{{.Error}}</span>{{end}}</div>
-    {{else}}<p class="muted">No routes.</p>{{end}}
+      <div class="mt-16"><b class="mono">{{.Login}}</b>{{if .Profile}} <span class="tag">{{.Profile.ID}}</span>{{end}}
+      {{if .Profile}}
+        <dl class="kv mt-8">
+          <dt>Allowed</dt><dd>{{range .Profile.Allow}}<span class="tag">{{.}}</span>{{end}}{{if .Profile.FullTunnel}} <span class="pill">all traffic</span>{{end}}</dd>
+          <dt>Tunnels</dt><dd>{{range .Via}}<div class="mono">{{.}}</div>{{else}}<span class="faint">none of its networks is behind a tunnel peer</span>{{end}}</dd>
+          <dt>Other traffic</dt><dd>{{.Default}}</dd>
+          {{if .Profile.DNS}}<dt>DNS</dt><dd>{{range .Profile.DNS}}<span class="tag">{{.}}</span>{{end}} {{.Profile.Domain}}</dd>{{end}}
+          {{if .Widened}}<dt>AnyConnect</dt><dd><span class="pill warn">{{.Widened}} widened routes (limit exceeded); the firewall enforces the exact networks</span></dd>{{end}}
+          {{range .Profile.Warnings}}<dt>Warning</dt><dd><span class="pill warn">{{.}}</span></dd>{{end}}
+        </dl>
+      {{else}} <span class="pill bad">{{.Error}}</span>{{end}}
+      </div>
+    {{else}}<p class="muted">No routes in the IdP claim.</p>{{end}}
     {{if $u.VPNClaim}}<details class="mt-16"><summary>Raw routes claim</summary><pre class="cmd">{{claim $u.VPNClaim}}</pre></details>{{end}}
   </section>
 </div>

@@ -42,6 +42,9 @@ Status of the stages from the specification (doc/plan.md).
 - ocserv cannot combine RADIUS with `config-per-group`, so `tunnel-all-dns`
   per profile is not used; full-tunnel profiles route DNS through the tunnel
   anyway.
+- No admin "group → routes" fallback mappings: access comes only from the
+  IdP routes claim, routing from tunnel peers. The emergency admin uses
+  `EMERGENCY_ROUTES` and `EMERGENCY_GATEWAY`.
 - When the IdP is unreachable beyond the grace period, sessions are
   terminated and new connections refused, but the password is kept: it works
   again after the next successful check. `invalid_grant` revokes the password.

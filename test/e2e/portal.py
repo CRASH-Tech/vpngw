@@ -6,7 +6,6 @@
 then commands (chainable):
   password                                print the VPN password
   download KIND [LOGIN] OUT               save a profile (ovpn|ps1|mobileconfig|sswan|swanctl)
-  route GROUP ROUTES [GATEWAY]            admin: save a fallback route mapping
   kill IP                                 admin: disconnect a session
   revoke USERID                           admin: disconnect user + revoke password
   reissue                                 reissue own password (prints the new one)
@@ -91,10 +90,6 @@ def main():
             kind = args.pop(0)
             login = args.pop(0) if kind != "ovpn" else ""
             p.download(kind, login, args.pop(0))
-        elif cmd == "route":
-            group, routes = args.pop(0), args.pop(0)
-            gw = args.pop(0) if args and not args[0] in ("password", "download", "route", "kill", "revoke", "reissue", "sessions") else ""
-            print(p.post("/admin/routes", {"group": group, "routes": routes, "gateway": gw}))
         elif cmd == "kill":
             print(p.post("/admin/sessions/disconnect", {"ip": args.pop(0)}))
         elif cmd == "revoke":

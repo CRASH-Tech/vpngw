@@ -89,15 +89,6 @@ func (s *Server) handlePortal(w http.ResponseWriter, r *http.Request) {
 		if p, err := s.Core.ProfileFor(nil, ""); err == nil {
 			opts = append(opts, core.LoginOption{Login: sess.Username, Profile: p})
 		}
-		maps, _ := s.Store.RouteMaps()
-		for _, m := range maps {
-			p, err := s.Core.ProfileFor(nil, m.Group)
-			o := core.LoginOption{Login: sess.Username + "@" + m.Group, Group: m.Group, Profile: p}
-			if err != nil {
-				o.Error = err.Error()
-			}
-			opts = append(opts, o)
-		}
 		d.Logins = s.loginViews(0, opts, d.Host)
 	} else {
 		u := sess.User

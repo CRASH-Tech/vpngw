@@ -1,5 +1,5 @@
 // Package admin implements the admin panel: live sessions, users,
-// journal, route mappings, status, settings and backend configs.
+// journal, tunnels, status, settings and backend configs.
 package admin
 
 import (
@@ -58,9 +58,6 @@ func Register(s *portal.Server, h Hooks) *Admin {
 	m.HandleFunc("POST /admin/users/{id}/revalidate", s.RequireAdmin(a.revalidate))
 	m.HandleFunc("GET /admin/audit", s.RequireAdmin(a.audit))
 	m.HandleFunc("GET /admin/audit.csv", s.RequireAdmin(a.auditCSV))
-	m.HandleFunc("GET /admin/routes", s.RequireAdmin(a.routes))
-	m.HandleFunc("POST /admin/routes", s.RequireAdmin(a.routeSave))
-	m.HandleFunc("POST /admin/routes/delete", s.RequireAdmin(a.routeDelete))
 	m.HandleFunc("GET /admin/status", s.RequireAdmin(a.status))
 	m.HandleFunc("POST /admin/processes/{name}/restart", s.RequireAdmin(a.restartProcess))
 	m.HandleFunc("POST /admin/blocks/unblock", s.RequireAdmin(a.unblock))
@@ -240,10 +237,29 @@ func (a *Admin) user(w http.ResponseWriter, r *http.Request) {
 	days, _ := a.Store.Traffic(id, "day", time.Now().AddDate(0, 0, -30))
 	hist, _ := a.Store.RecentSessions(id, 30)
 	journal, _ := a.Store.Audit(store.AuditFilter{Username: u.Username, Limit: 50})
+	var logins []loginRouting
+	for _, o := range a.Core.AvailableLogins(u) {
+		lr := loginRouting{LoginOption: o}
+		if o.Profile != nil {
+			lr.Via, lr.Default = a.profileTunnels(o.Profile)
+			if routes, widened := policy.Widen(o.Profile.Routes(), a.Cfg.Int("ANYCONNECT_ROUTE_LIMIT")); widened {
+				lr.Widened = len(routes)
+			}
+		}
+		logins = append(logins, lr)
+	}
 	a.Render(w, r, http.StatusOK, "admin_user", &portal.Page{Title: u.Username, Nav: "users", Data: map[string]any{
-		"User": u, "Logins": a.Core.AvailableLogins(u), "Sessions": a.Core.UserSessions(id, false),
+		"User": u, "Logins": logins, "Sessions": a.Core.UserSessions(id, false),
 		"HourChart": chart(hours, 48, time.Hour), "DayChart": chart(days, 30, 24*time.Hour), "History": hist, "Journal": journal,
 	}})
+}
+
+// loginRouting is a VPN login with where its traffic goes.
+type loginRouting struct {
+	core.LoginOption
+	Via     []string // allowed networks behind tunnel peers
+	Default string   // where everything else goes
+	Widened int      // AnyConnect routes after widening (0 = not needed)
 }
 
 // --- audit ---
@@ -299,84 +315,6 @@ func (a *Admin) auditCSV(w http.ResponseWriter, r *http.Request) {
 		_ = cw.Write([]string{e.TS.UTC().Format(time.RFC3339), e.Level, e.Event, e.Actor, e.Username, e.Protocol, e.IP, e.Message})
 	}
 	cw.Flush()
-}
-
-// --- routes ---
-
-func (a *Admin) routes(w http.ResponseWriter, r *http.Request) {
-	maps, _ := a.Store.RouteMaps()
-	data := map[string]any{"Maps": maps}
-	if user := strings.TrimSpace(r.URL.Query().Get("user")); user != "" {
-		name, group := policy.SplitLogin(user)
-		data["PreviewLogin"] = user
-		var u *store.User
-		var err error
-		if !a.Core.IsEmergency(name) {
-			u, err = a.Store.UserByUsername(name)
-		}
-		if err != nil {
-			data["PreviewError"] = "unknown user " + name
-		} else {
-			p, err := a.Core.ProfileFor(u, group)
-			if err != nil {
-				data["PreviewError"] = err.Error()
-			} else {
-				data["Preview"] = p
-				data["PreviewVia"], data["PreviewDefault"] = a.profileTunnels(p)
-				lim := a.Cfg.Int("ANYCONNECT_ROUTE_LIMIT")
-				if widened, ok := policy.Widen(p.Routes(), lim); ok {
-					data["Widened"] = widened
-				}
-			}
-			if u != nil {
-				data["PreviewLogins"] = a.Core.AvailableLogins(u)
-				data["PreviewClaim"] = u.VPNClaim
-				data["PreviewGroups"] = u.Groups
-			}
-		}
-	}
-	a.Render(w, r, http.StatusOK, "admin_routes", &portal.Page{Title: "Routes", Nav: "routes", Data: data})
-}
-
-func (a *Admin) routeSave(w http.ResponseWriter, r *http.Request) {
-	rm := &store.RouteMap{
-		Group:   strings.TrimSpace(r.FormValue("group")),
-		Routes:  config.SplitList(r.FormValue("routes")),
-		DNS:     config.SplitList(r.FormValue("dns")),
-		Gateway: strings.TrimSpace(r.FormValue("gateway")),
-		Domain:  strings.TrimSpace(r.FormValue("domain")),
-	}
-	if rm.Group == "" || len(rm.Routes) == 0 {
-		portal.Flash(w, "bad", "Group and at least one route are required.")
-		back(w, r, "/admin/routes")
-		return
-	}
-	if _, err := policy.Build(rm.Group, []policy.GroupRoutes{{Routes: rm.Routes, DNS: rm.DNS, Gateway: rm.Gateway, Domain: rm.Domain}}, nil, ""); err != nil {
-		portal.Flash(w, "bad", "Invalid mapping: "+err.Error())
-		back(w, r, "/admin/routes")
-		return
-	}
-	if err := a.Store.SaveRouteMap(rm); err != nil {
-		portal.Flash(w, "bad", err.Error())
-	} else {
-		a.Core.Audit("info", "admin.routes", a.actor(r), "", "", portal.ClientIP(r),
-			fmt.Sprintf("route mapping %s saved: %s", rm.Group, strings.Join(rm.Routes, " ")))
-		a.Core.RouteMapsChanged()
-		portal.Flash(w, "ok", "Mapping for "+rm.Group+" saved.")
-	}
-	http.Redirect(w, r, "/admin/routes", http.StatusSeeOther)
-}
-
-func (a *Admin) routeDelete(w http.ResponseWriter, r *http.Request) {
-	g := r.FormValue("group")
-	if err := a.Store.DeleteRouteMap(g); err != nil {
-		portal.Flash(w, "bad", err.Error())
-	} else {
-		a.Core.Audit("info", "admin.routes", a.actor(r), "", "", portal.ClientIP(r), "route mapping "+g+" deleted")
-		a.Core.RouteMapsChanged()
-		portal.Flash(w, "ok", "Mapping for "+g+" deleted.")
-	}
-	http.Redirect(w, r, "/admin/routes", http.StatusSeeOther)
 }
 
 // --- status ---

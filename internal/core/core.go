@@ -104,10 +104,9 @@ type Core struct {
 
 	limiter *Limiter
 
-	mu        sync.Mutex
-	backends  map[string]Backend
-	sessions  map[netip.Addr]*Session
-	routeMaps []policy.Mapping
+	mu       sync.Mutex
+	backends map[string]Backend
+	sessions map[netip.Addr]*Session
 
 	emergencyNT []byte
 
@@ -132,7 +131,6 @@ func New(cfg *config.Config, st *store.Store, master []byte, box *secret.Box, oc
 		func() time.Duration { return cfg.Dur("AUTH_FAIL_WINDOW") },
 		func() time.Duration { return cfg.Dur("AUTH_BLOCK_DURATION") })
 	c.emergencyNT = secret.NTHash(cfg.Str("EMERGENCY_PASS"))
-	_ = c.ReloadRouteMaps()
 	return c
 }
 
@@ -151,28 +149,6 @@ func (c *Core) Backend(proto string) Backend {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.backends[proto]
-}
-
-// ReloadRouteMaps refreshes cached admin mappings.
-func (c *Core) ReloadRouteMaps() error {
-	rms, err := c.Store.RouteMaps()
-	if err != nil {
-		return err
-	}
-	maps := make([]policy.Mapping, 0, len(rms))
-	for _, r := range rms {
-		maps = append(maps, policy.Mapping{Group: r.Group, Routes: r.Routes, DNS: r.DNS, Gateway: r.Gateway, Domain: r.Domain})
-	}
-	c.mu.Lock()
-	c.routeMaps = maps
-	c.mu.Unlock()
-	return nil
-}
-
-func (c *Core) maps() []policy.Mapping {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.routeMaps
 }
 
 // Audit writes a journal entry and a log line.
@@ -217,26 +193,21 @@ func (c *Core) ProfileFor(u *store.User, group string) (*policy.Profile, error) 
 	domain := c.Cfg.Str("VPN_DNS_DOMAIN")
 	if u == nil {
 		if group != "" {
-			for _, m := range c.maps() {
-				if strings.EqualFold(m.Group, group) {
-					return policy.Build(m.Group, []policy.GroupRoutes{{Routes: m.Routes, DNS: m.DNS, Gateway: m.Gateway, Domain: m.Domain}}, dns, domain)
-				}
-			}
-			return nil, fmt.Errorf("group %q has no route mapping", group)
+			return nil, fmt.Errorf("the emergency administrator has no groups; log in as %s", c.Cfg.Str("EMERGENCY_USER"))
 		}
-		return policy.Build("", []policy.GroupRoutes{{Routes: c.Cfg.List("EMERGENCY_ROUTES")}}, dns, domain)
+		return policy.Build("", []policy.GroupRoutes{{Routes: c.Cfg.List("EMERGENCY_ROUTES"), Gateway: c.Cfg.Str("EMERGENCY_GATEWAY")}}, dns, domain)
 	}
 	claim, err := policy.ParseClaim(json.RawMessage(u.VPNClaim))
 	if err != nil {
 		slog.Warn("invalid routes claim", "user", u.Username, "err", err)
 	}
-	return policy.Resolve(group, claim, u.Groups, c.maps(), dns, domain)
+	return policy.Resolve(group, claim, dns, domain)
 }
 
 // AvailableLogins lists the VPN logins (user@group) of a user with profiles.
 func (c *Core) AvailableLogins(u *store.User) []LoginOption {
 	claim, _ := policy.ParseClaim(json.RawMessage(u.VPNClaim))
-	avail := policy.Available(claim, u.Groups, c.maps())
+	avail := policy.Available(claim)
 	var out []LoginOption
 	if claim.Default != nil {
 		if p, err := c.ProfileFor(u, ""); err == nil {
@@ -344,11 +315,6 @@ func (c *Core) WantedProfiles(proto string) map[string]*policy.Profile {
 	}
 	if p, err := c.ProfileFor(nil, ""); err == nil {
 		out[p.ID] = p
-	}
-	for _, m := range c.maps() {
-		if p, err := c.ProfileFor(nil, m.Group); err == nil {
-			out[p.ID] = p
-		}
 	}
 	return out
 }

@@ -66,7 +66,8 @@ var Defs = []Def{
 
 	{Key: "EMERGENCY_USER", Required: true, Group: "Emergency admin", Help: "Local administrator that works without the IdP (portal and all VPN protocols).", Restart: true},
 	{Key: "EMERGENCY_PASS", Required: true, Kind: Secret, Group: "Emergency admin", Restart: true},
-	{Key: "EMERGENCY_ROUTES", Default: "0.0.0.0/0", Group: "Emergency admin", Help: "Routes for the emergency admin when no @group is given."},
+	{Key: "EMERGENCY_ROUTES", Default: "0.0.0.0/0", Group: "Emergency admin", Help: "Networks the emergency admin may reach."},
+	{Key: "EMERGENCY_GATEWAY", Group: "Emergency admin", Help: "vpnGateway of the emergency admin: a tunnel peer for its internet. Empty: the host's default gateway."},
 
 	{Key: "VPN_POOLS", Default: "anyconnect=10.250.0.0/20,openvpn=10.250.16.0/20,ikev2=10.250.32.0/20", Group: "Network", Help: "Client address pool per protocol.", Restart: true},
 	{Key: "VPN_EGRESS_IFACE", Group: "Network", Help: "Interface for NAT of tunnel traffic. Empty: interface of the default route."},

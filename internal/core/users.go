@@ -306,18 +306,16 @@ func (c *Core) updateSessionProfile(ip netip.Addr, p *policy.Profile) error {
 	return c.FW.AddSession(firewall.Session{IP: ip, Profile: p.ID, Allow: p.Allow, Gateway: p.Gateway})
 }
 
-// RouteMapsChanged re-evaluates all sessions after admin mapping changes.
-func (c *Core) RouteMapsChanged() {
-	_ = c.ReloadRouteMaps()
+// EmergencyPolicyChanged re-evaluates sessions of the emergency admin
+// after EMERGENCY_ROUTES or EMERGENCY_GATEWAY changed.
+func (c *Core) EmergencyPolicyChanged() {
 	defer c.SyncProfiles()
-	seen := map[int64]bool{}
-	for _, s := range c.Sessions() {
-		if s.Emergency || seen[s.UserID] {
-			continue
-		}
-		seen[s.UserID] = true
-		if u, err := c.Store.UserByID(s.UserID); err == nil {
-			c.applyPolicyChange(u)
+	p, err := c.ProfileFor(nil, "")
+	for _, s := range c.UserSessions(0, true) {
+		if err != nil || !policy.Covers(p.Allow, s.Profile.Allow) || p.Gateway != s.Profile.Gateway {
+			_ = c.Disconnect(s.VPNIP, "emergency routes changed", "")
+		} else if p.ID != s.Profile.ID {
+			_ = c.updateSessionProfile(s.VPNIP, p)
 		}
 	}
 }

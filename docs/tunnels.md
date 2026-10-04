@@ -52,6 +52,11 @@ TUNNEL_PEER_LAT_EXIT=true         # may carry internet traffic
 TUNNEL_PEER_LAT_NAT=true          # default: clients appear as this node at the site
 ```
 
+What a user may reach comes from the IdP (`vpnRoutes` of the group); where it
+goes comes from the tunnels. The user's page in the admin panel shows, for
+each login, the allowed networks, the tunnel each of them uses and where the
+rest goes. The emergency admin uses `EMERGENCY_ROUTES` and `EMERGENCY_GATEWAY`.
+
 In the IdP, a group whose internet should leave through that site gets
 `vpnGateway: lat` (the peer name, case-insensitive). Groups that only need the
 site's networks need no `vpnGateway` — e.g. `vpnRoutes: [10.6.0.0/16]`.

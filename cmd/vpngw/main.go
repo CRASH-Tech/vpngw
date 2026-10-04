@@ -284,6 +284,8 @@ func run() error {
 				restart[config.IKEv2] = true
 			case "IKEV2_LOCAL_ID":
 				sw.ReloadCertificate()
+			case "EMERGENCY_ROUTES", "EMERGENCY_GATEWAY":
+				c.EmergencyPolicyChanged()
 			case "TLS_CERT_FILE", "TLS_KEY_FILE":
 				_ = tlsm.Init()
 			default:

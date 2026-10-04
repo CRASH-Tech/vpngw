@@ -109,27 +109,21 @@ func TestBuildProfile(t *testing.T) {
 
 func TestResolve(t *testing.T) {
 	claim, _ := ParseClaim(json.RawMessage(`{"vpn-lat":{"vpnRoutes":["10.4.0.0/16"]},"vpn-inet":{"vpnRoutes":["0.0.0.0/0"]}}`))
-	maps := []Mapping{{Group: "VPN-LAT", Routes: []string{"10.9.0.0/16"}}, {Group: "vpn-riga", Routes: []string{"10.20.0.0/16"}}, {Group: "not-member", Routes: []string{"10.30.0.0/16"}}}
-	groups := []string{"vpn-lat", "vpn-inet", "vpn-riga"}
-
-	p, err := Resolve("vpn-lat", claim, groups, maps, nil, "")
-	if err != nil || !reflect.DeepEqual(strs(p.Allow), []string{"10.4.0.0/16", "10.9.0.0/16"}) {
-		t.Fatalf("union of claim and mapping: %v %v", p, err)
+	p, err := Resolve("VPN-LAT", claim, nil, "")
+	if err != nil || p.Group != "vpn-lat" || !reflect.DeepEqual(strs(p.Allow), []string{"10.4.0.0/16"}) {
+		t.Fatalf("group lookup is case-insensitive: %v %v", p, err)
 	}
-	if p, err = Resolve("vpn-riga", claim, groups, maps, nil, ""); err != nil || strs(p.Allow)[0] != "10.20.0.0/16" {
-		t.Fatalf("mapping only: %v %v", p, err)
+	if _, err = Resolve("vpn-riga", claim, nil, ""); err == nil {
+		t.Fatal("a group without routes in the claim must not be available")
 	}
-	if _, err = Resolve("not-member", claim, groups, maps, nil, ""); err == nil {
-		t.Fatal("mapping of a group the user is not in must not apply")
-	}
-	if _, err = Resolve("", claim, groups, maps, nil, ""); !errors.Is(err, ErrNoGroup) {
+	if _, err = Resolve("", claim, nil, ""); !errors.Is(err, ErrNoGroup) {
 		t.Fatalf("several groups without suffix: %v", err)
 	}
 	single, _ := ParseClaim(json.RawMessage(`{"vpn-lat":{"vpnRoutes":["10.4.0.0/16"]}}`))
-	if p, err = Resolve("", single, []string{"vpn-lat"}, nil, nil, ""); err != nil || p.Group != "vpn-lat" {
+	if p, err = Resolve("", single, nil, ""); err != nil || p.Group != "vpn-lat" {
 		t.Fatalf("single group default: %v %v", p, err)
 	}
-	if _, err = Resolve("", Claim{}, nil, nil, nil, ""); err == nil {
+	if _, err = Resolve("", Claim{}, nil, ""); err == nil {
 		t.Fatal("user without routes must be refused")
 	}
 }

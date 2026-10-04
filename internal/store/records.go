@@ -2,7 +2,6 @@ package store
 
 import (
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -249,63 +248,6 @@ func (s *Store) TrafficTotals(since time.Time) (map[int64][2]int64, error) {
 		out[id] = [2]int64{rx, tx}
 	}
 	return out, rows.Err()
-}
-
-// --- route maps ---
-
-// RouteMap is a fallback group → routes mapping configured by an admin.
-type RouteMap struct {
-	Group     string
-	Routes    []string
-	DNS       []string
-	Gateway   string
-	Domain    string
-	UpdatedAt time.Time
-}
-
-// RouteMaps returns all mappings.
-func (s *Store) RouteMaps() ([]RouteMap, error) {
-	rows, err := s.db.Query(`SELECT group_name, routes, dns, gateway, domain, updated_at FROM route_maps ORDER BY group_name`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []RouteMap
-	for rows.Next() {
-		var r RouteMap
-		var routes, dns string
-		var ua int64
-		if err := rows.Scan(&r.Group, &routes, &dns, &r.Gateway, &r.Domain, &ua); err != nil {
-			return nil, err
-		}
-		_ = json.Unmarshal([]byte(routes), &r.Routes)
-		_ = json.Unmarshal([]byte(dns), &r.DNS)
-		r.UpdatedAt = tm(ua)
-		out = append(out, r)
-	}
-	return out, rows.Err()
-}
-
-// SaveRouteMap upserts a mapping.
-func (s *Store) SaveRouteMap(r *RouteMap) error {
-	routes, _ := json.Marshal(nonNil(r.Routes))
-	dns, _ := json.Marshal(nonNil(r.DNS))
-	_, err := s.db.Exec(`INSERT INTO route_maps(group_name, routes, dns, gateway, domain, updated_at) VALUES (?,?,?,?,?,?)
-		ON CONFLICT(group_name) DO UPDATE SET routes=excluded.routes, dns=excluded.dns, gateway=excluded.gateway, domain=excluded.domain,
-		updated_at=excluded.updated_at`, r.Group, string(routes), string(dns), r.Gateway, r.Domain, now())
-	return err
-}
-
-// DeleteRouteMap removes a mapping.
-func (s *Store) DeleteRouteMap(group string) error {
-	res, err := s.db.Exec(`DELETE FROM route_maps WHERE group_name=?`, group)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
-	}
-	return nil
 }
 
 func nonNil(s []string) []string {

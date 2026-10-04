@@ -282,36 +282,11 @@ func SplitLogin(login string) (user, group string) {
 	return login, ""
 }
 
-// Mapping is an admin-configured fallback for a group.
-type Mapping struct {
-	Group   string
-	Routes  []string
-	DNS     []string
-	Gateway string
-	Domain  string
-}
-
-// Available lists the groups a user can connect with and their sources.
-func Available(claim Claim, userGroups []string, maps []Mapping) map[string][]GroupRoutes {
+// Available lists the groups a user can connect with (from the routes claim).
+func Available(claim Claim) map[string][]GroupRoutes {
 	out := map[string][]GroupRoutes{}
-	member := map[string]bool{}
-	for _, g := range userGroups {
-		member[strings.ToLower(g)] = true
-	}
 	for name, gr := range claim.Groups {
 		out[name] = append(out[name], gr)
-	}
-	for _, m := range maps {
-		if !member[strings.ToLower(m.Group)] {
-			continue
-		}
-		name := m.Group
-		for existing := range out {
-			if strings.EqualFold(existing, m.Group) {
-				name = existing
-			}
-		}
-		out[name] = append(out[name], GroupRoutes{Routes: m.Routes, DNS: m.DNS, Gateway: m.Gateway, Domain: m.Domain})
 	}
 	return out
 }
@@ -320,8 +295,8 @@ func Available(claim Claim, userGroups []string, maps []Mapping) map[string][]Gr
 var ErrNoGroup = errors.New("login must specify a group as user@group")
 
 // Resolve picks the profile for a login group.
-func Resolve(group string, claim Claim, userGroups []string, maps []Mapping, defDNS []netip.Addr, defDomain string) (*Profile, error) {
-	avail := Available(claim, userGroups, maps)
+func Resolve(group string, claim Claim, defDNS []netip.Addr, defDomain string) (*Profile, error) {
+	avail := Available(claim)
 	if group == "" {
 		if claim.Default != nil {
 			return Build("", []GroupRoutes{*claim.Default}, defDNS, defDomain)

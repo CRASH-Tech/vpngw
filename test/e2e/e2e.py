@@ -214,15 +214,15 @@ def main():
         c.ex("ip", "route", "replace", REMOTE + "/32", "dev", "tun0")
         step("tunnels: a peer subnet outside the profile is blocked", ip is not None and not c.ping(REMOTE))
         disconnect(c)
-    a.post("/admin/routes", {"group": "e2e-exit", "routes": "0.0.0.0/0", "gateway": "fakedc"})
+    a.post("/admin/settings", {"v_EMERGENCY_GATEWAY": "fakedc"})
     before = sh("docker exec vpngw-fakedc iptables -t nat -vnxL POSTROUTING", check=False).stdout
-    ip = connect(c, "openvpn", "%s@e2e-exit" % ADMIN, APASS)
+    ip = connect(c, "openvpn", ADMIN, APASS)
     out = c.ex("curl", "-s", "-m", "20", "-o", "/dev/null", "-w", "%{http_code}", "https://speed.cloudflare.com/__down?bytes=100000").stdout
     after = sh("docker exec vpngw-fakedc iptables -t nat -vnxL POSTROUTING", check=False).stdout
     step("tunnels: vpnGateway=<peer> sends the internet through that site", ip is not None and out == "200" and before != after, out)
     disconnect(c)
     c.stop()
-    a.post("/admin/routes/delete", {"group": "e2e-exit"})
+    a.post("/admin/settings", {"reset_EMERGENCY_GATEWAY": "1"})
     # Scenario 6: session limit.
     limit = 3
     cs = [Client("limit%d" % i) for i in range(limit + 1)]
