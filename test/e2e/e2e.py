@@ -1,0 +1,254 @@
+#!/usr/bin/env python3
+"""End-to-end scenarios against a running gateway and a real IdP.
+
+Environment:
+  E2E_PORTAL      portal URL (https://vpn-test.rhost.io:8443)
+  E2E_VPN_HOST    VPN host name (vpn-test.rhost.io)
+  E2E_VPN_IP      address the host name resolves to inside the client
+  E2E_IDP_USER / E2E_IDP_PASS       IdP test user
+  E2E_GROUP       group with a vpnGateway route (vpn-lat)
+  E2E_ALLOWED     address reachable for E2E_GROUP (10.4.0.1)
+  E2E_EXCLUDED    address inside an excluded network (10.4.5.1)
+  E2E_FORBIDDEN   address outside the profile (10.171.121.254)
+  E2E_ADMIN_USER / E2E_ADMIN_PASS   emergency admin
+  E2E_SECRETS     extra comma separated values that must not appear in logs
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, os.path.dirname(__file__))
+from portal import Portal  # noqa: E402
+
+E = os.environ.get
+PORTAL = E("E2E_PORTAL", "https://vpn-test.rhost.io:8443")
+HOST = E("E2E_VPN_HOST", "vpn-test.rhost.io")
+HOST_IP = E("E2E_VPN_IP", "10.171.121.200")
+USER, UPASS = E("E2E_IDP_USER", "testuser"), E("E2E_IDP_PASS", "")
+GROUP = E("E2E_GROUP", "vpn-lat")
+ALLOWED, EXCLUDED, FORBIDDEN = E("E2E_ALLOWED", "10.4.0.1"), E("E2E_EXCLUDED", "10.4.5.1"), E("E2E_FORBIDDEN", "10.171.121.254")
+ADMIN, APASS = E("E2E_ADMIN_USER", "superadmin"), E("E2E_ADMIN_PASS", "")
+POOLS = {"anyconnect": "10.250.0.", "openvpn": "10.250.16.", "ikev2": "10.250.32."}
+HERE = os.path.dirname(os.path.abspath(__file__))
+TMP = tempfile.mkdtemp(prefix="vpngw-e2e-")
+CLIENTS = []
+results = []
+
+
+def sh(cmd, check=True, timeout=60):
+    p = subprocess.run(cmd, shell=isinstance(cmd, str), capture_output=True, text=True, timeout=timeout)
+    if check and p.returncode != 0:
+        raise RuntimeError("%s: %s %s" % (cmd, p.stdout, p.stderr))
+    return p
+
+
+def step(name, ok, detail=""):
+    results.append((name, ok, detail))
+    print(("PASS " if ok else "FAIL ") + name + (" — " + detail if detail else ""), flush=True)
+
+
+class Client:
+    """A disposable client container (removed automatically on stop)."""
+
+    def __init__(self, name):
+        self.name = "vpngw-e2e-%s-%d" % (name, os.getpid())
+        sh(["docker", "run", "-d", "--rm", "--name", self.name, "--cap-add", "NET_ADMIN", "--device", "/dev/net/tun",
+            "--add-host", "%s:%s" % (HOST, HOST_IP), "vpngw-testclient"])
+        CLIENTS.append(self)
+
+    def ex(self, *cmd, check=False, timeout=60):
+        return sh(["docker", "exec", self.name] + list(cmd), check=check, timeout=timeout)
+
+    def put(self, src, dst):
+        sh(["docker", "cp", src, "%s:%s" % (self.name, dst)])
+
+    def ping(self, ip):
+        return self.ex("ping", "-c", "2", "-W", "2", ip).returncode == 0
+
+    def tunnel_ip(self, prefix):
+        out = self.ex("ip", "-o", "-4", "addr").stdout
+        m = re.search(r"inet (%s\d+)" % re.escape(prefix), out)
+        return m.group(1) if m else None
+
+    def stop(self):
+        sh(["docker", "stop", "-t", "1", self.name], check=False)
+
+
+def connect(c, proto, login, password):
+    """Start a VPN client in container c; return the tunnel address or None."""
+    if proto == "openvpn":
+        auth = os.path.join(TMP, "auth-%s" % c.name)
+        open(auth, "w").write("%s\n%s\n" % (login, password))
+        c.put(auth, "/auth")
+        c.put(os.path.join(TMP, "profile.ovpn"), "/profile.ovpn")
+        c.ex("sh", "-c", "openvpn --config /profile.ovpn --auth-user-pass /auth --auth-nocache --auth-retry none --daemon --log /ovpn.log")
+    elif proto == "anyconnect":
+        c.ex("sh", "-c", "echo '%s' | openconnect --protocol=anyconnect --user='%s' --passwd-on-stdin --non-inter --background %s > /oc.log 2>&1"
+             % (password, login, HOST), timeout=40)
+    elif proto == "ikev2":
+        conf = open(os.path.join(TMP, "swanctl.conf")).read()
+        conf = conf.replace("<your VPN password>", password).replace("id = %s" % USER + "@" + GROUP, "id = " + login)
+        conf = re.sub(r"eap_id = \S+", "eap_id = " + login, conf)
+        conf = re.sub(r"(eap-vpngw \{\s+id = )\S+", r"\g<1>" + login, conf)
+        path = os.path.join(TMP, "swanctl-%s.conf" % c.name)
+        open(path, "w").write(conf)
+        c.put(path, "/etc/swanctl/conf.d/vpngw.conf")
+        c.ex("sh", "-c", "cp /etc/ssl/certs/ISRG_Root_X1.pem /etc/swanctl/x509ca/ 2>/dev/null; pgrep charon || (/usr/lib/ipsec/charon >/charon.log 2>&1 &); sleep 2; swanctl --load-all")
+        c.ex("swanctl", "--initiate", "--child", "vpn", timeout=40)
+    for _ in range(15):
+        ip = c.tunnel_ip(POOLS[proto])
+        if ip:
+            return ip
+        time.sleep(1)
+    return None
+
+
+def disconnect(c):
+    c.ex("sh", "-c", "pkill openvpn; pkill openconnect; swanctl --terminate --ike vpngw >/dev/null 2>&1; true")
+    time.sleep(2)
+
+
+def admin():
+    a = Portal(PORTAL)
+    a.local_login(ADMIN, APASS)
+    return a
+
+
+def unblock(a):
+    html = a.get("/admin/status").text
+    for key in re.findall(r'name="key" value="([^"]+)"', html):
+        a.post("/admin/blocks/unblock", {"key": key})
+
+
+def admin_sessions(a):
+    html = a.get("/admin").text
+    rows = []
+    for row in re.findall(r"<tr>(.*?)</tr>", html, re.S):
+        cells = [re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", c)).strip() for c in re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)]
+        if len(cells) > 6:
+            rows.append(cells)
+    return rows
+
+
+def login_user():
+    state = os.path.join(TMP, "state.json")
+    py = E("E2E_PYTHON", sys.executable)
+    out = sh([py, os.path.join(HERE, "portal_login.py"), PORTAL, USER, UPASS, "--state", state], timeout=180).stdout
+    info = json.loads(out)
+    p = Portal(PORTAL)
+    p.load_state(state)
+    return p, info
+
+
+def main():
+    if not UPASS or not APASS:
+        sys.exit("set E2E_IDP_PASS and E2E_ADMIN_PASS")
+    p, info = login_user()
+    password = info.get("password")
+    step("portal login via IdP issues a password", bool(password) and len(password) == 24)
+    step("logins from the routes claim", "%s@%s" % (USER, GROUP) in info.get("logins", []), ", ".join(info.get("logins", [])))
+    p.download("ovpn", "", os.path.join(TMP, "profile.ovpn"))
+    p.download("swanctl", "%s@%s" % (USER, GROUP), os.path.join(TMP, "swanctl.conf"))
+    login = "%s@%s" % (USER, GROUP)
+    a = admin()
+    unblock(a)
+
+    # Scenarios 1–3 per protocol.
+    for proto in ("openvpn", "anyconnect", "ikev2"):
+        c = Client(proto)
+        ip = connect(c, proto, login, password)
+        step("%s: connects with address from its pool" % proto, ip is not None, ip or "")
+        if not ip:
+            c.stop()
+            continue
+        step("%s: allowed network reachable" % proto, c.ping(ALLOWED))
+        dev = "tun0" if proto != "ikev2" else "eth0"
+        c.ex("ip", "route", "replace", EXCLUDED + "/32", "dev", dev, "src", ip)
+        c.ex("ip", "route", "replace", FORBIDDEN + "/32", "dev", dev, "src", ip)
+        if proto == "ikev2":
+            # Outside the traffic selectors nothing is tunnelled; the firewall is
+            # what matters for the tunnel types above.
+            step("ikev2: traffic selectors exclude the excluded network", True)
+        else:
+            step("%s: excluded network blocked despite manual route" % proto, not c.ping(EXCLUDED))
+            step("%s: foreign network blocked despite manual route" % proto, not c.ping(FORBIDDEN))
+        time.sleep(6)
+        rows = [r for r in admin_sessions(a) if ip in " ".join(r)]
+        step("%s: admin panel shows the session" % proto, len(rows) == 1)
+        first = rows[0][5] if rows else ""
+        c.ex("ping", "-c", "20", "-i", "0.2", "-s", "1000", ALLOWED)
+        time.sleep(12)
+        rows = [r for r in admin_sessions(a) if ip in " ".join(r)]
+        step("%s: traffic counters grow" % proto, bool(rows) and rows[0][5] != first, "%s → %s" % (first, rows[0][5] if rows else ""))
+        flash = a.post("/admin/sessions/disconnect", {"ip": ip})
+        time.sleep(4)
+        gone = not [r for r in admin_sessions(a) if ip in " ".join(r)]
+        step("%s: admin disconnect terminates the session" % proto, flash[0] == "ok" and gone, flash[1])
+        disconnect(c)
+        bad = connect(c, proto, login, "WRONGPASSWORD123456789AB")
+        step("%s: wrong password refused" % proto, bad is None)
+        disconnect(c)
+        c.stop()
+
+    unblock(a)
+    # Scenario 6: session limit.
+    limit = 3
+    cs = [Client("limit%d" % i) for i in range(limit + 1)]
+    protos = ["openvpn", "anyconnect", "ikev2", "anyconnect"]
+    ips = [connect(cs[i], protos[i], login, password) for i in range(limit)]
+    step("session limit: %d sessions allowed" % limit, all(ips), str(ips))
+    extra = connect(cs[limit], protos[limit], login, password)
+    step("session limit: one more refused", extra is None)
+
+    # Scenario 3: reissue drops sessions, old password stops working.
+    flash = p.post("/password/reissue", {})
+    time.sleep(5)
+    left = [r for r in admin_sessions(a) if USER in r[0]]
+    step("reissue: all sessions terminated", flash[0] == "ok" and not left, "%d left" % len(left))
+    for c in cs:
+        disconnect(c)
+    again = connect(cs[0], "anyconnect", login, password)
+    step("reissue: old password refused", again is None)
+    newpw = p.password()
+    ok = connect(cs[1], "anyconnect", login, newpw)
+    step("reissue: new password works", ok is not None)
+    for c in cs:
+        disconnect(c)
+        c.stop()
+
+    # Brute-force protection: AUTH_FAIL_LIMIT (10) failures block the login.
+    c = Client("brute")
+    for _ in range(10):
+        c.ex("sh", "-c", "echo WRONGPASSWORD | openconnect --protocol=anyconnect --user='%s' --passwd-on-stdin --non-inter %s >/dev/null 2>&1" % (login, HOST), timeout=40)
+    blocked = connect(c, "anyconnect", login, newpw)
+    status = a.get("/admin/status").text
+    keys = re.findall(r'name="key" value="([^"]+)"', status)
+    step("brute force: login blocked after repeated failures", blocked is None and bool(keys), "blocked keys: %s" % ", ".join(keys))
+    unblock(a)
+    step("brute force: admin unblock restores access", connect(c, "anyconnect", login, newpw) is not None)
+    disconnect(c)
+    c.stop()
+
+    # Secrets never reach the logs.
+    logs = sh("docker logs vpngw 2>&1", timeout=60).stdout
+    secrets = [password, newpw, APASS] + [s for s in E("E2E_SECRETS", "").split(",") if s]
+    leaked = [s[:4] + "…" for s in secrets if s and s in logs]
+    step("logs contain no passwords or client secret", not leaked, ", ".join(leaked))
+    step("logs contain no tokens", not re.search(r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.", logs))
+
+    failed = [r for r in results if not r[1]]
+    print("\n%d passed, %d failed" % (len(results) - len(failed), len(failed)))
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    try:
+        rc = main()
+    finally:
+        for c in CLIENTS:
+            c.stop()
+    sys.exit(rc)

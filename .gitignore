@@ -13,3 +13,4 @@ test/e2e/.state/
 # Dev deployment state and secrets
 deploy/dev/.env
 deploy/dev/_data/
+test/e2e/e2e.env

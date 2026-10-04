@@ -1,0 +1,138 @@
+# vpngw — VPN gateway with OIDC sign-in
+
+One Docker image that turns a host into a VPN gateway for **Cisco AnyConnect
+(ocserv)**, **OpenVPN 2.6** and **IKEv2 (strongSwan, EAP-MSCHAPv2)**. Users sign
+in to the portal with their company account (OIDC), get a VPN password and
+ready-made profiles, and connect with any of the three protocols. Routes and
+access come from the user's IdP groups and are enforced with nftables.
+
+The operator never edits ocserv, OpenVPN or strongSwan configuration: the
+application generates it, starts the servers and reloads them.
+
+## Features
+
+- Portal sign-in through OIDC (tested with Authentik); VPN password derived
+  from the IdP session, shown on the portal, valid while the IdP session lives.
+- Logins `user@group` choose the network: routes (`vpnRoutes`), exclusions
+  (`!cidr`), DNS and an optional egress tunnel (`vpnGateway`) per group.
+- Built-in RADIUS server: PAP for ocserv, EAP-MSCHAPv2 (RFC 2759/3079/2548/3579)
+  for strongSwan.
+- Addresses from per-protocol pools; firewall table `inet vpngw` allows each
+  client only its networks, regardless of the routes on the client.
+- Session revalidation against the IdP every 5 minutes, grace period when the
+  IdP is down (fail closed afterwards), back-channel logout, immediate
+  firewall updates when groups change.
+- Emergency administrator that works for portal and all protocols without the IdP.
+- Admin panel: live sessions with traffic and rates (SSE), users and traffic
+  history, journal with CSV export, route mappings with profile preview,
+  status, settings, manual config overrides, certificate upload.
+- Certificates: operator file (reloaded on change), upload in the panel,
+  Let's Encrypt (HTTP-01) or a temporary self-signed certificate.
+
+## Quick start
+
+1. Configure the IdP — for Authentik follow [docs/authentik.md](docs/authentik.md)
+   (scope mapping `vpn`, `offline_access`, refresh token validity, back-channel logout).
+2. Point DNS for `VPN_HOSTNAME` (and `PORTAL_HOSTNAME`) to the host and open
+   TCP 80/443, UDP 443/500/4500/1194.
+3. Create `docker-compose.yml`:
+
+```yaml
+services:
+  vpngw:
+    image: vpngw:latest
+    network_mode: host
+    cap_add: [NET_ADMIN]
+    devices: [/dev/net/tun]
+    volumes: [./data:/data]
+    restart: unless-stopped
+    environment:
+      VPN_HOSTNAME: vpn.example.com
+      PORTAL_HOSTNAME: portal.example.com      # same as VPN_HOSTNAME → portal on :8443
+      OIDC_ISSUER: https://auth.example.com/application/o/vpn/
+      OIDC_CLIENT_ID: vpngw
+      OIDC_CLIENT_SECRET: change-me
+      ADMIN_GROUP: vpn-admins
+      EMERGENCY_USER: superadmin
+      EMERGENCY_PASS: change-me-too
+      ACME_EMAIL: admin@example.com              # optional, for Let's Encrypt
+```
+
+4. `docker compose up -d`, open the portal and sign in.
+
+To use your own certificate, put `tls.crt` (full chain) and `tls.key` into
+`./data/tls/` — replacing the files later reloads all services without
+dropping sessions.
+
+The host must have IPv4 forwarding enabled (`net.ipv4.ip_forward=1`; Docker
+usually enables it). If Docker is installed, vpngw adds ACCEPT rules for the
+VPN pools to the `DOCKER-USER` chain because Docker's `FORWARD` policy is DROP.
+
+## Configuration
+
+Every setting can be given as an environment variable and changed in the
+admin panel (*Settings*); a value saved in the panel wins over the
+environment until it is reset. Defaults:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `OIDC_SCOPES_EXTRA` | | extra scopes |
+| `OIDC_USERNAME_CLAIM` / `OIDC_GROUPS_CLAIM` / `OIDC_ROUTES_CLAIM` | `preferred_username` / `groups` / `vpn` | claim names |
+| `OIDC_REVALIDATE_INTERVAL` / `OIDC_GRACE_PERIOD` | `5m` / `15m` | session checks |
+| `OIDC_MAX_CONCURRENCY` | `10` | parallel refreshes |
+| `OIDC_INTROSPECTION` | `false` | also check access tokens (RFC 7662) |
+| `VPN_POOLS` | `anyconnect=10.250.0.0/20,openvpn=10.250.16.0/20,ikev2=10.250.32.0/20` | address pools |
+| `VPN_EGRESS_IFACE` | default route | NAT interface |
+| `VPN_DNS`, `VPN_DNS_DOMAIN` | | defaults when a group has no DNS |
+| `SESSION_LIMIT` | `3` | sessions per user |
+| `CLIENT_TO_CLIENT` | `false` | traffic between VPN clients |
+| `OPENVPN_PORT` / `PORTAL_PORT` | `1194` / `8443` | ports |
+| `ENABLE_ANYCONNECT` / `ENABLE_OPENVPN` / `ENABLE_IKEV2` | `true` | protocols |
+| `IKEV2_LOCAL_ID` | `auto` | IKE identity (see below) |
+| `IKEV2_KERNEL_LIBIPSEC` | `false` | userspace IPsec instead of XFRM |
+| `ACME_ENABLED` / `ACME_STAGING` / `ACME_EMAIL` | `auto` / `false` | Let's Encrypt |
+| `TLS_CERT_FILE` / `TLS_KEY_FILE` | `/data/tls/tls.{crt,key}` | operator certificate |
+| `MASTER_KEY` | generated in `/data/master.key` | encryption of secrets |
+| `AUTH_FAIL_LIMIT` / `AUTH_FAIL_WINDOW` / `AUTH_BLOCK_DURATION` | `10` / `5m` / `15m` | brute-force protection |
+| `AUDIT_RETENTION_DAYS` | `90` | journal retention |
+| `METRICS_TOKEN` | | bearer token for `/metrics` from non-local addresses |
+| `LOG_LEVEL` | `info` | |
+
+The full list with descriptions is in the admin panel and in
+[internal/config/config.go](internal/config/config.go).
+
+**Wildcard certificates and IKEv2.** strongSwan-based clients do not match
+wildcard certificate names. With `IKEV2_LOCAL_ID=auto` the gateway uses
+`VPN_HOSTNAME` when the certificate names it exactly, otherwise another
+(non-wildcard) name from the certificate; the generated client profiles use
+the same identity.
+
+## How it works
+
+```
+                 ┌──────────────────────── container (host network) ───────────────────────┐
+ TCP 443 ──► SNI router ──► portal (Go)            ┌─► ocserv  ─┐
+             └─(PROXY v2)──► ocserv :4443           │            │  RADIUS 127.0.0.1:1812/1813
+ UDP 443 ─────────────────► ocserv DTLS             │            ▼
+ UDP 1194 ────────────────► OpenVPN ── management ──┼──────► vpngw core ◄── OIDC (refresh, logout)
+ UDP 500/4500 ────────────► charon ─── VICI ────────┘            │
+                                                   nftables table inet vpngw + policy routing
+```
+
+- `cmd/vpngw` — entry point, process supervision, listeners.
+- `internal/core` — users, passwords, authorization, sessions, revalidation.
+- `internal/oidc`, `internal/radius`, `internal/eap`, `internal/policy`,
+  `internal/ipam`, `internal/firewall`, `internal/backend/{ocserv,openvpn,strongswan}`,
+  `internal/portal`, `internal/admin`, `internal/store`, `internal/tlsmgr`, `internal/supervisor`.
+- `templates/` — backend config templates, HTML pages and static assets.
+
+## Development
+
+```sh
+make test     # unit tests (EAP vectors, policy, RADIUS, revalidation with a mock IdP, golden configs)
+make image    # build the image
+make run-dev  # run deploy/dev (needs deploy/dev/.env)
+make e2e      # end-to-end scenarios against deploy/dev and the test IdP
+```
+
+See [docs/progress.md](docs/progress.md) and [docs/manual-testing.md](docs/manual-testing.md).
