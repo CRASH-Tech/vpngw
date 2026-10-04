@@ -80,22 +80,46 @@ func New(d Deps) (*Server, error) {
 }
 
 var funcs = template.FuncMap{
-	"bytes":    humanBytes,
-	"rate":     func(v float64) string { return humanBytes(uint64(v)) + "/s" },
-	"ago":      ago,
-	"dur":      humanDuration,
-	"ts":       func(t time.Time) string { return fmtTS(t) },
-	"proto":    config.ProtocolTitle,
-	"join":     strings.Join,
-	"lower":    strings.ToLower,
-	"add":      func(a, b int) int { return a + b },
-	"add2":     func(a, b float64) float64 { return a + b },
-	"pct":      func(a, b int) int { return pct(a, b) },
-	"claim":    core.ClaimJSON,
-	"contains": strings.Contains,
-	"until":    func(t time.Time) string { return humanDuration(time.Until(t)) },
-	"isZero":   func(t time.Time) bool { return t.IsZero() },
-	"uint":     func(v int64) uint64 { return uint64(max(v, 0)) },
+	"bytes":       humanBytes,
+	"rate":        func(v float64) string { return humanBytes(uint64(v)) + "/s" },
+	"ago":         ago,
+	"dur":         humanDuration,
+	"ts":          func(t time.Time) string { return fmtTS(t) },
+	"proto":       config.ProtocolTitle,
+	"join":        strings.Join,
+	"lower":       strings.ToLower,
+	"add":         func(a, b int) int { return a + b },
+	"add2":        func(a, b float64) float64 { return a + b },
+	"pct":         func(a, b int) int { return pct(a, b) },
+	"claim":       core.ClaimJSON,
+	"contains":    strings.Contains,
+	"until":       func(t time.Time) string { return humanDuration(time.Until(t)) },
+	"isZero":      func(t time.Time) bool { return t.IsZero() },
+	"uint":        func(v int64) uint64 { return uint64(max(v, 0)) },
+	"list":        func(items ...any) []any { return items },
+	"choice":      func(s string) bool { return strings.HasPrefix(s, "!") },
+	"choiceText":  func(s string) string { return strings.TrimPrefix(s, "!") },
+	"profileName": ProfileName,
+	"profileNames": func(host string, logins []string) []string {
+		out := make([]string, len(logins))
+		for i, l := range logins {
+			out[i] = ProfileName(host, l)
+		}
+		return out
+	},
+	// field is a row of a settings table: the client's field label and the
+	// value(s) to enter; a value starting with "!" is an instruction, not
+	// something to type.
+	"field": func(label string, value any, note string) map[string]any {
+		var vals []string
+		switch v := value.(type) {
+		case string:
+			vals = []string{v}
+		case []string:
+			vals = v
+		}
+		return map[string]any{"Label": label, "Values": vals, "Note": note}
+	},
 	"dict": func(kv ...any) map[string]any {
 		m := map[string]any{}
 		for i := 0; i+1 < len(kv); i += 2 {

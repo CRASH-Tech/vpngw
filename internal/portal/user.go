@@ -30,6 +30,7 @@ type portalData struct {
 	Password       string
 	PasswordIssued time.Time
 	Logins         []LoginView
+	LoginNames     []string
 	Sessions       []core.Session
 	LastCheckOK    time.Time
 	LastCheckErr   string
@@ -105,6 +106,14 @@ func (s *Server) handlePortal(w http.ResponseWriter, r *http.Request) {
 		d.Sessions = s.Core.UserSessions(u.ID, false)
 		d.Logins = s.loginViews(u.ID, s.Core.AvailableLogins(u), d.Host)
 		d.NoRoutes = len(d.Logins) == 0
+	}
+	for _, l := range d.Logins {
+		if !l.Implicit {
+			d.LoginNames = append(d.LoginNames, l.Login)
+		}
+	}
+	if len(d.LoginNames) == 0 {
+		d.LoginNames = []string{d.Username}
 	}
 	for _, x := range d.Sessions {
 		if x.RoutesWidened {
