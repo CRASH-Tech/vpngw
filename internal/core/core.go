@@ -395,7 +395,7 @@ func (c *Core) housekeepingLoop(ctx context.Context) {
 		c.expirePending()
 		c.SyncProfiles()
 		c.limiter.GC()
-		c.FW.ReconcileGateways()
+		c.FW.Reconcile()
 		if time.Since(last) > time.Hour {
 			last = time.Now()
 			days := c.Cfg.Int("AUDIT_RETENTION_DAYS")

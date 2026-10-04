@@ -15,13 +15,17 @@ vpngw reads routes from **group attributes**. Open
 vpnRoutes:            # list of CIDRs; "!" prefix excludes a network
   - 10.4.0.0/16
   - "!10.4.5.0/24"
-vpnGateway: tunlat    # optional: egress interface (or next-hop IP) on the gateway
+vpnGateway: lat       # optional: tunnel peer for the internet (see docs/tunnels.md)
 vpnDNS:               # optional: DNS servers pushed to clients
   - 10.4.0.53
 vpnDomain: corp.lan   # optional: DNS search domain
 ```
 
-`vpnRoutes: [0.0.0.0/0]` means full tunnel. A single string (`vpnRoutes: 10.4.0.0/16`)
+`vpnRoutes: [0.0.0.0/0]` means full tunnel. Subnets behind tunnel peers
+(remote sites) are reached through their tunnels without any `vpnGateway`;
+`vpnGateway` names the peer that carries the group's *other* traffic, e.g.
+the internet through another data center. Without it that traffic leaves via
+the gateway's default route. A single string (`vpnRoutes: 10.4.0.0/16`)
 or a comma separated string is accepted as well.
 
 Users pick the group when connecting: the VPN login is `username@group`

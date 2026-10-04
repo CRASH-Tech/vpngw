@@ -208,7 +208,8 @@ func Build(group string, sources []GroupRoutes, defaultDNS []netip.Addr, default
 	return p, nil
 }
 
-// ValidGateway checks a vpnGateway value: interface name or IPv4 address.
+// ValidGateway checks a vpnGateway value: a tunnel peer name, an interface
+// name or an IPv4 next hop.
 func ValidGateway(g string) error {
 	if g == "" {
 		return nil
@@ -219,8 +220,8 @@ func ValidGateway(g string) error {
 		}
 		return nil
 	}
-	if len(g) > 15 {
-		return fmt.Errorf("gateway %q: interface name too long", g)
+	if len(g) > 32 {
+		return fmt.Errorf("gateway %q: name too long", g)
 	}
 	for _, r := range g {
 		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.') {

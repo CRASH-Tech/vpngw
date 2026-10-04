@@ -83,6 +83,16 @@ var Defs = []Def{
 	{Key: "IKEV2_LOCAL_ID", Default: "auto", Group: "Protocols", Help: "IKEv2 server identity. auto: VPN_HOSTNAME if the certificate names it exactly, otherwise a non-wildcard name from the certificate."},
 	{Key: "IKEV2_KERNEL_LIBIPSEC", Default: "false", Kind: Bool, Group: "Protocols", Help: "Use userspace IPsec (kernel-libipsec) instead of the host XFRM.", Restart: true},
 
+	{Key: "TUNNEL_PRIVATE_KEY", Kind: Secret, Group: "Tunnels", Help: "X25519 key of this goproxy node (base64). Empty: generated and kept encrypted in the database.", Restart: true},
+	{Key: "TUNNEL_ADDRESS", Default: "10.255.250.1/32", Group: "Tunnels", Help: "Address of the node TUN; remote sites see VPN clients behind it when a peer has NAT.", Restart: true},
+	{Key: "TUNNEL_LISTEN", Group: "Tunnels", Help: "Accept remote sites on this address (e.g. 0.0.0.0:444). Empty: only connect to peers with an endpoint.", Restart: true},
+	{Key: "TUNNEL_TRANSPORT", Default: "udp", Group: "Tunnels", Help: "udp, aead or tls: listener transport and default for peers.", Restart: true},
+	{Key: "TUNNEL_PSK", Kind: Secret, Group: "Tunnels", Help: "Default pre-shared key for peers.", Restart: true},
+	{Key: "TUNNEL_MTU", Default: "1320", Kind: Int, Group: "Tunnels", Restart: true},
+	{Key: "TUNNEL_IFNAME", Default: "gp0", Group: "Tunnels", Help: "Name of the node TUN (peers get gp-<name> each).", Restart: true},
+	{Key: "TUNNEL_TLS_INSECURE", Default: "true", Kind: Bool, Group: "Tunnels", Help: "Accept self-signed certificates of tls peers.", Restart: true},
+	{Key: "TUNNEL_LOG_CONNECTIONS", Default: "false", Kind: Bool, Group: "Tunnels", Help: "Log every new connection through the tunnels.", Restart: true},
+
 	{Key: "TLS_CERT_FILE", Group: "Certificates", Help: "PEM certificate chain. Empty: <DATA_DIR>/tls/tls.crt. Watched for changes."},
 	{Key: "TLS_KEY_FILE", Group: "Certificates", Help: "PEM private key. Empty: <DATA_DIR>/tls/tls.key."},
 	{Key: "ACME_ENABLED", Default: "auto", Group: "Certificates", Help: "auto: use Let's Encrypt when no certificate file is present; true/false to force."},

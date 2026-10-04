@@ -37,6 +37,7 @@ import (
 	"vpngw/internal/store"
 	"vpngw/internal/supervisor"
 	"vpngw/internal/tlsmgr"
+	"vpngw/internal/tunnels"
 )
 
 // version is set at build time.
@@ -159,9 +160,28 @@ func run() error {
 		return fmt.Errorf("certificate: %w", err)
 	}
 
-	// 3. Firewall.
+	// 3. Tunnels to remote sites and the firewall that routes into them.
+	tun := &tunnels.Manager{Cfg: cfg, Store: st, Box: box, Dir: filepath.Join(dataDir, "tunnels")}
 	fw := firewall.New(firewall.Options{Pools: prefixes(cfg), EgressIface: cfg.Str("VPN_EGRESS_IFACE"),
-		ClientToClient: cfg.Bool("CLIENT_TO_CLIENT"), DockerCompat: cfg.Bool("DOCKER_COMPAT")})
+		ClientToClient: cfg.Bool("CLIENT_TO_CLIENT"), DockerCompat: cfg.Bool("DOCKER_COMPAT"),
+		Resolve: func(gw string) firewall.Target {
+			if p, ok := tun.Find(gw); ok {
+				return firewall.Target{Dev: p.Interface(), Tunnel: true}
+			}
+			return firewall.Target{}
+		},
+		PeerRoutes: func() []firewall.PeerRoute {
+			var out []firewall.PeerRoute
+			for _, r := range tun.Routes() {
+				out = append(out, firewall.PeerRoute{Prefix: r.Prefix, Dev: r.Dev})
+			}
+			return out
+		},
+	})
+	tun.OnChange = func() {
+		tun.EnsureAddresses()
+		fw.Reconcile()
+	}
 	if err := fw.Init(); err != nil {
 		return fmt.Errorf("firewall: %w", err)
 	}
@@ -247,6 +267,7 @@ func run() error {
 	})
 	cfg.OnChange(func(keys []string) {
 		restart := map[string]bool{}
+		restartTunnels := false
 		for _, k := range keys {
 			switch k {
 			case "LOG_LEVEL":
@@ -265,10 +286,17 @@ func run() error {
 				sw.ReloadCertificate()
 			case "TLS_CERT_FILE", "TLS_KEY_FILE":
 				_ = tlsm.Init()
+			default:
+				if strings.HasPrefix(k, "TUNNEL_") {
+					restartTunnels = true
+				}
 			}
 		}
 		for p := range restart {
 			restartBackend(p)
+		}
+		if restartTunnels {
+			tun.Restart()
 		}
 	})
 
@@ -285,6 +313,8 @@ func run() error {
 		Gateways:         fw.GatewayStatus,
 		EgressIface:      fw.EgressIface,
 		StrongswanConns:  sw.LoadedProfiles,
+		Tunnels:          tun,
+		PeerRoutes:       fw.PeerRoutesStatus,
 	})
 	health := &healthHandler{st: st, procs: procs, oc: oc, core: c, tls: tlsm}
 	srv.Mux.Handle("GET /healthz", health)
@@ -335,6 +365,7 @@ func run() error {
 
 	c.Start(ctx)
 	go tlsm.Watch(ctx)
+	go tun.Run(ctx)
 	slog.Info("vpngw ready", "vpn_hostname", cfg.Str("VPN_HOSTNAME"), "portal", cfg.PortalURL())
 
 	<-ctx.Done()

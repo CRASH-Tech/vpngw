@@ -13,6 +13,8 @@ Status of the stages from the specification (doc/plan.md).
 | 7 | Admin panel | done | live sessions (SSE), users, traffic history, journal + CSV, routes, status, settings, configs |
 | 8 | Polishing | done | brute-force protection, security headers, metrics, README, Authentik guide, manual checklist |
 
+| — | Tunnels to remote sites | done | goproxy embedded; peers in the panel or env; peer subnets for all clients; `vpnGateway` = peer for internet; tested with a local goproxy site and the real site 89.218.33.238 |
+
 ## Verification
 
 - `go test ./...` — EAP-MSCHAPv2/MPPE on RFC 2759/3079 vectors, CIDR logic,
@@ -25,8 +27,9 @@ Status of the stages from the specification (doc/plan.md).
   connection and pool address, allowed/excluded/foreign networks (with a
   manual route on the client), traffic counters and admin disconnect, wrong
   password, session limit, password reissue, brute-force block, no secrets in
-  logs. Routing into `vpnGateway` is tested with a simulated `tunlat`
-  interface (`test/e2e/tunlat.sh`).
+  logs, tunnels: peer subnets per profile, internet via the host or via a
+  site (`vpnGateway`). A local goproxy node (`test/e2e/fakedc.sh`) plays a
+  remote site with 10.4.0.0/16 and an internet exit; the real site adds 10.6.0.0/16.
 
 ## Deviations from the specification
 

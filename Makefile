@@ -7,11 +7,11 @@ build:
 	CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/vpngw ./cmd/vpngw
 
 test:
-	go test ./...
+	go test ./cmd/... ./internal/... ./templates/...
 
 lint:
-	gofmt -l cmd internal templates | tee /dev/stderr | (! read)
-	go vet ./...
+	gofmt -l cmd internal templates | grep -v '^internal/goproxy/' | tee /dev/stderr | (! read)
+	go vet ./cmd/... ./internal/... ./templates/...
 
 image:
 	docker build --build-arg VERSION=$(VERSION) -t $(IMAGE) .

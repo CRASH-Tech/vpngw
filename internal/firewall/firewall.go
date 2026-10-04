@@ -24,8 +24,6 @@ import (
 const (
 	table    = "vpngw"
 	markBase = 0x76670000 // "vg"
-	ruleBase = 15000
-	rtBase   = 15000
 )
 
 // Options configure the firewall.
@@ -35,6 +33,12 @@ type Options struct {
 	ClientToClient bool
 	DockerCompat   bool
 	DryRun         bool // print scripts instead of running nft/ip (tests)
+	// Resolve maps a vpnGateway value to a next hop (tunnel peer names);
+	// nil: the value is an interface name or an IPv4 next hop.
+	Resolve func(gw string) Target
+	// PeerRoutes returns the subnets behind tunnel peers, routed for every
+	// VPN client.
+	PeerRoutes func() []PeerRoute
 }
 
 type profileState struct {
@@ -142,6 +146,7 @@ func (m *Manager) Init() error {
 		return err
 	}
 	m.cleanupRules()
+	m.syncPeerRoutes()
 	if m.opt.DockerCompat {
 		m.dockerCompat()
 	}
@@ -154,8 +159,10 @@ func (m *Manager) natIfaces() []string {
 		set[m.egress] = true
 	}
 	for g := range m.gateways {
-		if _, err := netip.ParseAddr(g); err != nil {
-			set[g] = true
+		// Tunnel peers translate clients themselves; next hops by IP leave
+		// through an interface that is NATed anyway or routes the pools.
+		if t := m.resolve(g); !t.Tunnel && t.Dev != "" {
+			set[t.Dev] = true
 		}
 	}
 	out := make([]string, 0, len(set))
@@ -367,93 +374,6 @@ func equalPrefixes(a, b []netip.Prefix) bool {
 		}
 	}
 	return true
-}
-
-// --- policy routing for vpnGateway ---
-
-func (m *Manager) ensureGateway(gw string) {
-	if _, ok := m.gateways[gw]; ok {
-		return
-	}
-	idx := len(m.gateways) + 1
-	m.gateways[gw] = idx
-	if err := m.applyGateway(gw, idx); err != nil {
-		slog.Warn("gateway routing not ready, will retry", "gateway", gw, "err", err)
-	}
-	// NAT for traffic leaving through the gateway interface.
-	_ = m.nft(fmt.Sprintf("flush chain inet %[1]s postrouting\nadd rule inet %[1]s postrouting %[2]s\n", table, m.postroutingRule()))
-}
-
-func (m *Manager) applyGateway(gw string, idx int) error {
-	mark := fmt.Sprintf("0x%x", markBase+uint32(idx))
-	tbl := fmt.Sprint(rtBase + idx)
-	prio := fmt.Sprint(ruleBase + idx)
-	ctx := context.Background()
-	// Rule first (idempotent: delete then add).
-	_, _ = m.run(ctx, "ip", "", "-4", "rule", "del", "priority", prio)
-	if _, err := m.run(ctx, "ip", "", "-4", "rule", "add", "priority", prio, "fwmark", mark, "lookup", tbl); err != nil {
-		return err
-	}
-	var args []string
-	if a, err := netip.ParseAddr(gw); err == nil {
-		args = []string{"-4", "route", "replace", "default", "via", a.String(), "table", tbl}
-	} else {
-		args = []string{"-4", "route", "replace", "default", "dev", gw, "table", tbl}
-	}
-	if _, err := m.run(ctx, "ip", "", args...); err != nil {
-		// Without a route the table is empty and lookups fall through to
-		// main; add an unreachable default so traffic is not leaked via the
-		// default gateway while the tunnel is down.
-		_, _ = m.run(ctx, "ip", "", "-4", "route", "replace", "unreachable", "default", "table", tbl)
-		return err
-	}
-	return nil
-}
-
-// ReconcileGateways re-applies routing for all gateways (e.g. after an
-// interface came up). Call periodically.
-func (m *Manager) ReconcileGateways() {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for gw, idx := range m.gateways {
-		if err := m.applyGateway(gw, idx); err != nil {
-			slog.Debug("gateway routing still not ready", "gateway", gw, "err", err)
-		}
-	}
-}
-
-// GatewayStatus returns gateways and whether their route is installed.
-func (m *Manager) GatewayStatus() map[string]bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	out := map[string]bool{}
-	for gw, idx := range m.gateways {
-		o, err := m.run(context.Background(), "ip", "", "-4", "route", "show", "table", fmt.Sprint(rtBase+idx))
-		out[gw] = err == nil && strings.Contains(o, "default") && !strings.Contains(o, "unreachable")
-	}
-	return out
-}
-
-func (m *Manager) cleanupRules() {
-	if m.opt.DryRun {
-		return
-	}
-	out, err := m.run(context.Background(), "ip", "", "-4", "-j", "rule", "show")
-	if err != nil {
-		return
-	}
-	var rules []struct {
-		Priority int `json:"priority"`
-	}
-	if json.Unmarshal([]byte(out), &rules) != nil {
-		return
-	}
-	for _, r := range rules {
-		if r.Priority > ruleBase && r.Priority < ruleBase+1000 {
-			_, _ = m.run(context.Background(), "ip", "", "-4", "rule", "del", "priority", fmt.Sprint(r.Priority))
-		}
-	}
-	m.gateways = map[string]int{}
 }
 
 // dockerCompat inserts ACCEPT rules for VPN pools into DOCKER-USER, which

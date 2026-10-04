@@ -135,6 +135,19 @@ var migrations = []string{
 	// Encrypted password derivation inputs (sid, session time, nonce) so
 	// the portal can show the password without storing it.
 	`ALTER TABLE users ADD COLUMN pw_seed BLOB;`,
+	`CREATE TABLE tunnel_peers (
+		name TEXT PRIMARY KEY COLLATE NOCASE,
+		public_key TEXT NOT NULL,
+		endpoint TEXT NOT NULL DEFAULT '',
+		transport TEXT NOT NULL DEFAULT '',
+		psk BLOB,
+		subnets TEXT NOT NULL DEFAULT '[]',
+		exit INTEGER NOT NULL DEFAULT 0,
+		nat INTEGER NOT NULL DEFAULT 1,
+		disabled INTEGER NOT NULL DEFAULT 0,
+		keepalive INTEGER NOT NULL DEFAULT 0,
+		updated_at INTEGER NOT NULL
+	);`,
 }
 
 // Open opens (and migrates) the database at path.

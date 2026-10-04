@@ -22,6 +22,9 @@ application generates it, starts the servers and reloads them.
 - Session revalidation against the IdP every 5 minutes, grace period when the
   IdP is down (fail closed afterwards), back-channel logout, immediate
   firewall updates when groups change.
+- Tunnels to remote sites (embedded goproxy): subnets behind each site are
+  routed into its tunnel for every client allowed to reach them; `vpnGateway`
+  sends a group's internet through a chosen site — see [docs/tunnels.md](docs/tunnels.md).
 - Emergency administrator that works for portal and all protocols without the IdP.
 - Admin panel: live sessions with traffic and rates (SSE), users and traffic
   history, journal with CSV export, route mappings with profile preview,
@@ -96,6 +99,7 @@ environment until it is reset. Defaults:
 | `AUTH_FAIL_LIMIT` / `AUTH_FAIL_WINDOW` / `AUTH_BLOCK_DURATION` | `10` / `5m` / `15m` | brute-force protection |
 | `AUDIT_RETENTION_DAYS` | `90` | journal retention |
 | `METRICS_TOKEN` | | bearer token for `/metrics` from non-local addresses |
+| `TUNNEL_*`, `TUNNEL_PEER_<NAME>_*` | | tunnels to remote sites, see [docs/tunnels.md](docs/tunnels.md) |
 | `LOG_LEVEL` | `info` | |
 
 The full list with descriptions is in the admin panel and in
@@ -124,6 +128,7 @@ the same identity.
 - `internal/oidc`, `internal/radius`, `internal/eap`, `internal/policy`,
   `internal/ipam`, `internal/firewall`, `internal/backend/{ocserv,openvpn,strongswan}`,
   `internal/portal`, `internal/admin`, `internal/store`, `internal/tlsmgr`, `internal/supervisor`.
+- `internal/tunnels` + `internal/goproxy` — links to remote sites (goproxy, vendored by `scripts/sync-goproxy.sh`).
 - `templates/` — backend config templates, HTML pages and static assets.
 
 ## Development

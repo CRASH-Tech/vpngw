@@ -1,0 +1,249 @@
+package firewall
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/netip"
+	"sort"
+	"strings"
+)
+
+// Policy routing of VPN client traffic. Every session carries a mark
+// (markBase | gateway index) set in the steer chain; the rules below only
+// match marked packets, so the host's own traffic is never affected:
+//
+//	15000  fwmark markBase/mask  lookup 15100                    subnets behind tunnel peers (all clients)
+//	15001  fwmark markBase/mask  lookup main suppress_prefixlength 0   the host's specific routes
+//	15010+i fwmark markBase+i    lookup 15100+i                  default route of vpnGateway i
+//	(no match)                   main                            the host's default gateway
+const (
+	markMask   = 0xffff0000
+	rulePeers  = 15000
+	ruleMain   = 15001
+	ruleGwBase = 15010
+	ruleLast   = 15999
+	tablePeers = 15100
+)
+
+// Target is where a vpnGateway sends traffic.
+type Target struct {
+	Dev    string     // output interface
+	Via    netip.Addr // next hop; zero = on-link (point-to-point)
+	Tunnel bool       // a tunnel peer: it translates the clients itself
+}
+
+// PeerRoute is a subnet behind a tunnel peer.
+type PeerRoute struct {
+	Prefix netip.Prefix
+	Dev    string
+}
+
+func (m *Manager) resolve(gw string) Target {
+	if m.opt.Resolve != nil {
+		if t := m.opt.Resolve(gw); t.Dev != "" || t.Via.IsValid() {
+			return t
+		}
+	}
+	if a, err := netip.ParseAddr(gw); err == nil {
+		return Target{Via: a}
+	}
+	return Target{Dev: gw}
+}
+
+func (m *Manager) ip(args ...string) (string, error) {
+	return m.run(context.Background(), "ip", "", append([]string{"-4"}, args...)...)
+}
+
+func ifaceExists(name string) bool {
+	_, err := net.InterfaceByName(name)
+	return err == nil
+}
+
+func (m *Manager) ensureRule(prio int, args ...string) error {
+	p := fmt.Sprint(prio)
+	_, _ = m.ip("rule", "del", "priority", p)
+	_, err := m.ip(append([]string{"rule", "add", "priority", p}, args...)...)
+	return err
+}
+
+// syncPeerRoutes installs the shared table of peer subnets. A subnet whose
+// interface is missing becomes unreachable instead of leaking via the
+// default gateway. Called with m.mu held.
+func (m *Manager) syncPeerRoutes() {
+	mark := fmt.Sprintf("0x%x/0x%x", markBase, markMask)
+	if err := m.ensureRule(rulePeers, "fwmark", mark, "lookup", fmt.Sprint(tablePeers)); err != nil {
+		slog.Error("routing rule", "err", err)
+	}
+	if err := m.ensureRule(ruleMain, "fwmark", mark, "lookup", "main", "suppress_prefixlength", "0"); err != nil {
+		slog.Error("routing rule", "err", err)
+	}
+	if m.opt.PeerRoutes == nil {
+		return
+	}
+	want := map[string]string{}
+	for _, r := range m.opt.PeerRoutes() {
+		want[r.Prefix.Masked().String()] = r.Dev
+	}
+	tbl := fmt.Sprint(tablePeers)
+	prefixes := make([]string, 0, len(want))
+	for p := range want {
+		prefixes = append(prefixes, p)
+	}
+	sort.Strings(prefixes)
+	for _, p := range prefixes {
+		dev := want[p]
+		var err error
+		if m.opt.DryRun || ifaceExists(dev) {
+			_, err = m.ip("route", "replace", p, "dev", dev, "table", tbl)
+		} else {
+			_, err = m.ip("route", "replace", "unreachable", p, "table", tbl)
+		}
+		if err != nil {
+			slog.Warn("peer route", "prefix", p, "dev", dev, "err", err)
+		}
+	}
+	if m.opt.DryRun {
+		return
+	}
+	out, err := m.ip("-j", "route", "show", "table", tbl)
+	if err != nil {
+		return
+	}
+	var cur []struct {
+		Dst  string `json:"dst"`
+		Type string `json:"type"`
+	}
+	_ = json.Unmarshal([]byte(out), &cur)
+	for _, r := range cur {
+		dst := r.Dst
+		if !strings.Contains(dst, "/") {
+			dst += "/32"
+		}
+		if _, ok := want[dst]; ok {
+			continue
+		}
+		args := []string{"route", "del"}
+		if r.Type == "unreachable" {
+			args = append(args, "unreachable")
+		}
+		_, _ = m.ip(append(args, r.Dst, "table", tbl)...)
+	}
+}
+
+// PeerRoutesStatus returns the installed peer subnets: prefix → interface
+// (or "unreachable").
+func (m *Manager) PeerRoutesStatus() map[string]string {
+	out := map[string]string{}
+	s, err := m.ip("-j", "route", "show", "table", fmt.Sprint(tablePeers))
+	if err != nil {
+		return out
+	}
+	var cur []struct {
+		Dst  string `json:"dst"`
+		Dev  string `json:"dev"`
+		Type string `json:"type"`
+	}
+	_ = json.Unmarshal([]byte(s), &cur)
+	for _, r := range cur {
+		if r.Type == "unreachable" {
+			out[r.Dst] = "unreachable"
+		} else {
+			out[r.Dst] = r.Dev
+		}
+	}
+	return out
+}
+
+func (m *Manager) ensureGateway(gw string) {
+	if _, ok := m.gateways[gw]; ok {
+		return
+	}
+	idx := len(m.gateways) + 1
+	m.gateways[gw] = idx
+	if err := m.applyGateway(gw, idx); err != nil {
+		slog.Warn("gateway routing not ready, will retry", "gateway", gw, "err", err)
+	}
+	// NAT for traffic leaving through a non-tunnel gateway interface.
+	_ = m.nft(fmt.Sprintf("flush chain inet %[1]s postrouting\nadd rule inet %[1]s postrouting %[2]s\n", table, m.postroutingRule()))
+}
+
+func (m *Manager) applyGateway(gw string, idx int) error {
+	mark := fmt.Sprintf("0x%x", markBase+uint32(idx))
+	tbl := fmt.Sprint(tablePeers + idx)
+	if err := m.ensureRule(ruleGwBase+idx, "fwmark", mark, "lookup", tbl); err != nil {
+		return err
+	}
+	t := m.resolve(gw)
+	var err error
+	switch {
+	case t.Via.IsValid() && t.Dev != "":
+		_, err = m.ip("route", "replace", "default", "via", t.Via.String(), "dev", t.Dev, "table", tbl)
+	case t.Via.IsValid():
+		_, err = m.ip("route", "replace", "default", "via", t.Via.String(), "table", tbl)
+	case !m.opt.DryRun && !ifaceExists(t.Dev):
+		err = fmt.Errorf("interface %s does not exist", t.Dev)
+	default:
+		_, err = m.ip("route", "replace", "default", "dev", t.Dev, "table", tbl)
+	}
+	if err != nil {
+		// An empty table would fall through to the main default route; make
+		// it unreachable so traffic does not leak while the tunnel is down.
+		_, _ = m.ip("route", "replace", "unreachable", "default", "table", tbl)
+		return err
+	}
+	return nil
+}
+
+// Reconcile re-applies peer subnets, gateway routes and NAT (after a tunnel
+// or interface changed). Call periodically.
+func (m *Manager) Reconcile() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.syncPeerRoutes()
+	for gw, idx := range m.gateways {
+		if err := m.applyGateway(gw, idx); err != nil {
+			slog.Debug("gateway routing not ready", "gateway", gw, "err", err)
+		}
+	}
+	_ = m.nft(fmt.Sprintf("flush chain inet %[1]s postrouting\nadd rule inet %[1]s postrouting %[2]s\n", table, m.postroutingRule()))
+}
+
+// GatewayStatus returns gateways and whether their route is installed.
+func (m *Manager) GatewayStatus() map[string]bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := map[string]bool{}
+	for gw, idx := range m.gateways {
+		o, err := m.ip("route", "show", "table", fmt.Sprint(tablePeers+idx))
+		out[gw] = err == nil && strings.Contains(o, "default") && !strings.Contains(o, "unreachable")
+	}
+	return out
+}
+
+func (m *Manager) cleanupRules() {
+	m.gateways = map[string]int{}
+	if m.opt.DryRun {
+		return
+	}
+	out, err := m.ip("-j", "rule", "show")
+	if err != nil {
+		return
+	}
+	var rules []struct {
+		Priority int `json:"priority"`
+	}
+	if json.Unmarshal([]byte(out), &rules) != nil {
+		return
+	}
+	for _, r := range rules {
+		if r.Priority >= rulePeers && r.Priority <= ruleLast {
+			_, _ = m.ip("rule", "del", "priority", fmt.Sprint(r.Priority))
+		}
+	}
+	for i := 0; i < 64; i++ {
+		_, _ = m.ip("route", "flush", "table", fmt.Sprint(tablePeers+i))
+	}
+}

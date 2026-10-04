@@ -7,7 +7,17 @@ import (
 )
 
 func TestScripts(t *testing.T) {
-	m := New(Options{Pools: []netip.Prefix{netip.MustParsePrefix("10.250.0.0/20")}, EgressIface: "eth0", DryRun: true})
+	m := New(Options{Pools: []netip.Prefix{netip.MustParsePrefix("10.250.0.0/20")}, EgressIface: "eth0", DryRun: true,
+		Resolve: func(gw string) Target {
+			if gw == "dc1" {
+				return Target{Dev: "gp-dc1", Tunnel: true}
+			}
+			return Target{}
+		},
+		PeerRoutes: func() []PeerRoute {
+			return []PeerRoute{{Prefix: netip.MustParsePrefix("10.6.0.0/16"), Dev: "gp-dc1"}}
+		},
+	})
 	if err := m.Init(); err != nil {
 		t.Fatal(err)
 	}
@@ -24,7 +34,9 @@ func TestScripts(t *testing.T) {
 	}
 	all := strings.Join(m.Log, "\n")
 	for _, want := range []string{"add set inet vpngw a_abc", "add element inet vpngw a_abc { 10.4.0.0/16 }", "10.250.0.2 : jump p_abc",
-		"sessmark { 10.250.0.2 : 0x76670001 }", "fwmark 0x76670001 lookup 15001", "default dev tunlat table 15001", `"tunlat"`} {
+		"sessmark { 10.250.0.2 : 0x76670001 }", "priority 15011 fwmark 0x76670001 lookup 15101", "default dev tunlat table 15101", `"tunlat"`,
+		"priority 15000 fwmark 0x76670000/0xffff0000 lookup 15100", "lookup main suppress_prefixlength 0",
+		"route replace 10.6.0.0/16 dev gp-dc1 table 15100"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("missing %q in:\n%s", want, all)
 		}
@@ -41,5 +53,24 @@ func TestScripts(t *testing.T) {
 	_ = m.RemoveSession(netip.MustParseAddr("10.250.0.3"))
 	if last := m.Log[len(m.Log)-1]; !strings.Contains(last, "delete chain inet vpngw p_abc") {
 		t.Errorf("unused profile must be removed, got:\n%s", last)
+	}
+}
+
+func TestTunnelGateway(t *testing.T) {
+	m := New(Options{Pools: []netip.Prefix{netip.MustParsePrefix("10.250.0.0/20")}, EgressIface: "eth0", DryRun: true,
+		Resolve: func(gw string) Target {
+			if gw == "dc1" {
+				return Target{Dev: "gp-dc1", Tunnel: true}
+			}
+			return Target{}
+		}})
+	_ = m.Init()
+	_ = m.AddSession(Session{IP: netip.MustParseAddr("10.250.0.9"), Profile: "rp-x", Allow: []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}, Gateway: "dc1"})
+	all := strings.Join(m.Log, "\n")
+	if !strings.Contains(all, "default dev gp-dc1 table 15101") {
+		t.Fatalf("tunnel gateway route missing:\n%s", all)
+	}
+	if strings.Contains(all, `"gp-dc1"`) {
+		t.Fatal("tunnel interfaces must not be masqueraded by nftables (goproxy NATs them)")
 	}
 }

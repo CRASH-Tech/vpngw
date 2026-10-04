@@ -10,6 +10,8 @@ Environment:
   E2E_ALLOWED     address reachable for E2E_GROUP (10.4.0.1)
   E2E_EXCLUDED    address inside an excluded network (10.4.5.1)
   E2E_FORBIDDEN   address outside the profile (10.171.121.254)
+  E2E_INET_GROUP  full-tunnel group without vpnGateway (vpn-inet)
+  E2E_REMOTE_TARGET  optional address behind a real remote site (10.6.20.254)
   E2E_ADMIN_USER / E2E_ADMIN_PASS   emergency admin
   E2E_SECRETS     extra comma separated values that must not appear in logs
 """
@@ -32,6 +34,8 @@ USER, UPASS = E("E2E_IDP_USER", "testuser"), E("E2E_IDP_PASS", "")
 GROUP = E("E2E_GROUP", "vpn-lat")
 ALLOWED, EXCLUDED, FORBIDDEN = E("E2E_ALLOWED", "10.4.0.1"), E("E2E_EXCLUDED", "10.4.5.1"), E("E2E_FORBIDDEN", "10.171.121.254")
 ADMIN, APASS = E("E2E_ADMIN_USER", "superadmin"), E("E2E_ADMIN_PASS", "")
+INET_GROUP = E("E2E_INET_GROUP", "vpn-inet")
+REMOTE = E("E2E_REMOTE_TARGET", "")
 POOLS = {"anyconnect": "10.250.0.", "openvpn": "10.250.16.", "ikev2": "10.250.32."}
 HERE = os.path.dirname(os.path.abspath(__file__))
 TMP = tempfile.mkdtemp(prefix="vpngw-e2e-")
@@ -195,6 +199,30 @@ def main():
         c.stop()
 
     unblock(a)
+    # Tunnels to remote sites: subnets behind peers work for every client the
+    # profile allows; vpnGateway picks the internet exit.
+    c = Client("tunnels")
+    ip = connect(c, "openvpn", "%s@%s" % (USER, INET_GROUP), password)
+    step("tunnels: full-tunnel client reaches the fake site's network", ip is not None and c.ping(ALLOWED))
+    if REMOTE:
+        step("tunnels: full-tunnel client reaches the real site's network", c.ping(REMOTE))
+    out = c.ex("curl", "-s", "-m", "20", "-o", "/dev/null", "-w", "%{http_code}", "https://speed.cloudflare.com/__down?bytes=100000").stdout
+    step("tunnels: internet without vpnGateway goes via the host", out == "200", out)
+    disconnect(c)
+    if REMOTE:
+        ip = connect(c, "openvpn", login, password)
+        c.ex("ip", "route", "replace", REMOTE + "/32", "dev", "tun0")
+        step("tunnels: a peer subnet outside the profile is blocked", ip is not None and not c.ping(REMOTE))
+        disconnect(c)
+    a.post("/admin/routes", {"group": "e2e-exit", "routes": "0.0.0.0/0", "gateway": "fakedc"})
+    before = sh("docker exec vpngw-fakedc iptables -t nat -vnxL POSTROUTING", check=False).stdout
+    ip = connect(c, "openvpn", "%s@e2e-exit" % ADMIN, APASS)
+    out = c.ex("curl", "-s", "-m", "20", "-o", "/dev/null", "-w", "%{http_code}", "https://speed.cloudflare.com/__down?bytes=100000").stdout
+    after = sh("docker exec vpngw-fakedc iptables -t nat -vnxL POSTROUTING", check=False).stdout
+    step("tunnels: vpnGateway=<peer> sends the internet through that site", ip is not None and out == "200" and before != after, out)
+    disconnect(c)
+    c.stop()
+    a.post("/admin/routes/delete", {"group": "e2e-exit"})
     # Scenario 6: session limit.
     limit = 3
     cs = [Client("limit%d" % i) for i in range(limit + 1)]

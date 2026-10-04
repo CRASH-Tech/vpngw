@@ -20,6 +20,7 @@ import (
 	"vpngw/internal/portal"
 	"vpngw/internal/store"
 	"vpngw/internal/supervisor"
+	"vpngw/internal/tunnels"
 )
 
 // Hooks are actions the admin panel triggers in the rest of the system.
@@ -32,6 +33,10 @@ type Hooks struct {
 	Gateways         func() map[string]bool
 	EgressIface      func() string
 	StrongswanConns  func() []string
+	// Tunnels manages links to remote sites; PeerRoutes returns the
+	// installed peer subnets (prefix → interface or "unreachable").
+	Tunnels    *tunnels.Manager
+	PeerRoutes func() map[string]string
 }
 
 // Admin holds the admin handlers.
@@ -65,6 +70,9 @@ func Register(s *portal.Server, h Hooks) *Admin {
 	m.HandleFunc("GET /admin/configs", s.RequireAdmin(a.configs))
 	m.HandleFunc("GET /admin/configs/{name}", s.RequireAdmin(a.configEdit))
 	m.HandleFunc("POST /admin/configs/{name}", s.RequireAdmin(a.configSave))
+	if h.Tunnels != nil {
+		a.registerTunnels()
+	}
 	return a
 }
 
@@ -314,6 +322,7 @@ func (a *Admin) routes(w http.ResponseWriter, r *http.Request) {
 				data["PreviewError"] = err.Error()
 			} else {
 				data["Preview"] = p
+				data["PreviewVia"], data["PreviewDefault"] = a.profileTunnels(p)
 				lim := a.Cfg.Int("ANYCONNECT_ROUTE_LIMIT")
 				if widened, ok := policy.Widen(p.Routes(), lim); ok {
 					data["Widened"] = widened
