@@ -65,6 +65,9 @@ func TestPeersAndRoutes(t *testing.T) {
 	if f, ok := m.Find("LAT"); !ok || f.Interface() != "gp-lat" {
 		t.Fatal("find by name is case-insensitive")
 	}
+	if f, ok := m.Find("GP-LAT"); !ok || f.Name != "lat" {
+		t.Fatal("vpnGateway may name the interface too")
+	}
 	// Conversion for goproxy: own interface, any source (nftables filters).
 	gp := goproxyPeers(peers, true)
 	if gp[0].Interface != "gp-envdc" || gp[0].IP != "10.255.250.2" || gp[1].IP != "" ||

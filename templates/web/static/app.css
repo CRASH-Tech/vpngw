@@ -357,6 +357,10 @@ table.peers th:nth-child(1) { width: 22%; } table.peers th:nth-child(2) { width:
 table.peers th:nth-child(3) { width: 16%; } table.peers th:nth-child(4), table.peers th:nth-child(5) { width: 14%; }
 table.peers th:nth-child(6) { width: 9%; } table.peers th:nth-child(7) { width: 132px; }
 @media (max-width: 900px) { table.peers { table-layout: auto; min-width: 820px; } }
+/* sessions: actions stacked, long profile ids wrap */
+table.sessions .actions { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
+table.sessions .actions .btn { width: 100%; justify-content: center; white-space: nowrap; }
+table.sessions td.profile { max-width: 190px; overflow-wrap: anywhere; }
 /* tunnels site form: numbered sections */
 .peer-form fieldset { border: 1px solid var(--glass-border); border-radius: var(--radius-s); padding: 14px 16px 6px; margin: 0 0 14px; min-width: 0; }
 .peer-form legend { padding: 0 8px; font-weight: 600; color: var(--text); }

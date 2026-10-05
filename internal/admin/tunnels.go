@@ -3,6 +3,7 @@ package admin
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/netip"
 	"sort"
@@ -137,13 +138,20 @@ func (a *Admin) renderTunnels(w http.ResponseWriter, r *http.Request, status int
 	a.Render(w, r, status, "admin_tunnels", &portal.Page{Title: "Tunnels", Nav: "tunnels", Data: data})
 }
 
+// gatewayInfo describes a vpnGateway value; Missing: nothing by that name
+// exists here, so the traffic it should carry is dropped.
+type gatewayInfo struct {
+	Desc    string
+	Missing bool
+}
+
 // gatewayUsage lists vpnGateway values used by IdP groups (of users with a
 // password) and the emergency admin, with what they resolve to.
-func (a *Admin) gatewayUsage() map[string]string {
-	out := map[string]string{}
+func (a *Admin) gatewayUsage() map[string]gatewayInfo {
+	out := map[string]gatewayInfo{}
 	add := func(gw string) {
 		if gw != "" {
-			out[gw] = a.describeGateway(gw)
+			out[gw] = a.gatewayInfo(gw)
 		}
 	}
 	add(a.Cfg.Str("EMERGENCY_GATEWAY"))
@@ -159,17 +167,22 @@ func (a *Admin) gatewayUsage() map[string]string {
 	return out
 }
 
-func (a *Admin) describeGateway(gw string) string {
+func (a *Admin) gatewayInfo(gw string) gatewayInfo {
 	if a.Hooks.Tunnels != nil {
 		if p, ok := a.Hooks.Tunnels.Find(gw); ok {
-			return "tunnel peer " + p.Name + " (" + p.Interface() + ")"
+			return gatewayInfo{Desc: "site " + p.Name + " (" + p.Interface() + ")"}
 		}
 	}
 	if _, err := netip.ParseAddr(gw); err == nil {
-		return "next hop " + gw
+		return gatewayInfo{Desc: "next hop " + gw}
 	}
-	return "interface " + gw
+	if _, err := net.InterfaceByName(gw); err == nil {
+		return gatewayInfo{Desc: "interface " + gw}
+	}
+	return gatewayInfo{Desc: "no site or interface " + gw + " on this gateway: this traffic is dropped", Missing: true}
 }
+
+func (a *Admin) describeGateway(gw string) string { return a.gatewayInfo(gw).Desc }
 
 func prefixesString(ps []netip.Prefix) string {
 	s := make([]string, len(ps))

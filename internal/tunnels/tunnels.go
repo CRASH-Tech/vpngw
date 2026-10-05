@@ -268,9 +268,11 @@ func (m *Manager) assignAddresses(peers []Peer) {
 }
 
 // Find returns the enabled peer with a name (case-insensitive).
+// Find returns the enabled peer with this name or interface name
+// (case-insensitive), as used in vpnGateway.
 func (m *Manager) Find(name string) (*Peer, bool) {
 	for _, p := range m.Peers() {
-		if strings.EqualFold(p.Name, name) && !p.Disabled {
+		if (strings.EqualFold(p.Name, name) || strings.EqualFold(p.Interface(), name)) && !p.Disabled {
 			pp := p
 			return &pp, true
 		}

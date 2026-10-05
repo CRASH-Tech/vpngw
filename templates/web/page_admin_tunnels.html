@@ -27,7 +27,7 @@
       {{else}}<tr><td colspan="3" class="muted">No networks behind sites.</td></tr>{{end}}
       </tbody></table></div>
     {{if $d.Gateways}}<h3 class="mt-16">vpnGateway in use</h3>
-    <dl class="kv">{{range $gw, $desc := $d.Gateways}}<dt class="mono">{{$gw}}</dt><dd>{{$desc}}</dd>{{end}}</dl>{{end}}
+    <dl class="kv">{{range $gw, $g := $d.Gateways}}<dt class="mono">{{$gw}}</dt><dd>{{if $g.Missing}}<span class="pill bad">not found</span> {{end}}{{$g.Desc}}</dd>{{end}}</dl>{{end}}
   </section>
 </div>
 
