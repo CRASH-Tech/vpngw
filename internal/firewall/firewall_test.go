@@ -101,8 +101,10 @@ func TestSiteAllow(t *testing.T) {
 	all := strings.Join(m.Log, "\n")
 	for _, want := range []string{
 		`iifname "gp-*" ct state new iifname . ip daddr != @site_allow counter name tunnel_in_dropped drop`,
-		`iifname "gp-*" ct state new ct mark set 0x76670000`,
-		"ct direction reply ct mark 0x76670000 meta mark set 0x76670000",
+		`iifname "gp-*" ct state new ct mark set iifname map @tunmark`,
+		"ct direction reply ct mark and 0xffff0000 == 0x76680000 meta mark set ct mark",
+		`add element inet vpngw tunmark { "gp-dc2" : 0x76680001, "gp-dc3" : 0x76680002 }`,
+		"rule add priority 15501 fwmark 0x76680001 lookup 15501", "route replace default dev gp-dc3 table 15502",
 		`iifname "gp-*" oifname != "gp-*" iifname . ip daddr @site_allow counter masquerade`,
 		`add element inet vpngw site_allow { "gp-dc2" . 10.6.0.0/16, "gp-dc3" . 0.0.0.0/0 }`,
 	} {

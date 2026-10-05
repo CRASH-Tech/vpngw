@@ -86,7 +86,7 @@ var Defs = []Def{
 	{Key: "IKEV2_KERNEL_LIBIPSEC", Default: "false", Kind: Bool, Group: "Protocols", Restart: true, Help: "Userspace IPsec instead of kernel XFRM."},
 
 	{Key: "TUNNEL_PRIVATE_KEY", Kind: Secret, Group: "Tunnels", Restart: true, Help: "Node key. Empty: generated and stored."},
-	{Key: "TUNNEL_ADDRESS", Default: "10.255.250.1/32", Group: "Tunnels", Restart: true, Help: "This node's tunnel address. Sites that connect here get addresses from its /24."},
+	{Key: "TUNNEL_ADDRESS", Group: "Tunnels", Restart: true, Help: "This node's tunnel address. Empty: 10.255.250.1, or 10.255.x.1 (x from the node key) with TUNNEL_LISTEN. Sites that connect here get addresses from its /24."},
 	{Key: "TUNNEL_LISTEN", Group: "Tunnels", Restart: true, Help: "Accept sites on host:port. Empty: connect out only."},
 	{Key: "TUNNEL_TRANSPORT", Default: "udp", Group: "Tunnels", Restart: true, Help: "udp, aead or tls."},
 	{Key: "TUNNEL_PSK", Kind: Secret, Group: "Tunnels", Restart: true, Help: "Default pre-shared key."},

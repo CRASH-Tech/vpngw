@@ -12,9 +12,8 @@ answers three questions:
 
 1. **Connection** — its public key and either its address (`host:port`, we
    connect to it) or nothing (it connects to us; needs `TUNNEL_LISTEN`).
-   A site that connects to us gets a **tunnel address automatically** from the
-   /24 of our `TUNNEL_ADDRESS` (10.255.250.2, .3, …, kept stable in the
-   database) and is routed back; nothing to enter.
+   Tunnel addresses are automatic on both sides (see *Addresses and NAT*);
+   there is nothing to enter.
 2. **Behind the site** (`SUBNETS`, `EXIT`) — networks we reach through it, and
    whether it may carry our users' internet (internet exit).
 3. **May reach here** (`ALLOW`) — our networks the site may use through this
@@ -117,17 +116,25 @@ site's networks need no `vpnGateway` — e.g. `vpnRoutes: [10.20.0.0/16]`.
 
 ## Addresses and NAT
 
-- With `NAT` (default) VPN clients and transit hosts arrive at the site as this
-  gateway: the tunnel address the site handed out, or our `TUNNEL_ADDRESS`.
-  The site needs no routes back to the VPN pools.
-- Without `NAT` they keep their own addresses; the site must route the pools
-  back into the tunnel (list them in its `SUBNETS` for us).
-- Every gateway may keep the default `TUNNEL_ADDRESS`: a site that connects
-  gets its address from the side it connects to. Only when a listening site
-  also reaches networks behind a connecting one, give the listener a distinct
-  `TUNNEL_ADDRESS` and add it to the connecting side's `SUBNETS` for it.
-- A plain goproxy node as the other side works too: it needs our public key,
-  `GOPROXY_MASQUERADE` for an exit, and routes for the addresses above.
+Tunnel addresses need no configuration:
+
+- A node's own address defaults to `10.255.250.1` if it only connects out
+  (the other side assigns it an address, or a plain goproxy node lists this
+  one in its `ROUTES`), and to `10.255.x.1` with `x` derived from its key if
+  it accepts sites (`TUNNEL_LISTEN`): sites see that address as the source of
+  its traffic, so it must not equal their own. `TUNNEL_ADDRESS` sets it
+  explicitly.
+- A site that connects to us gets an address from our /24 in the handshake
+  (shown as *our address there* on its side, *connects here as* on ours).
+- Packets from a site are accepted from any source; what the site may reach
+  is decided by its `ALLOW` (nftables set `site_allow`). Replies to
+  connections a site opened go back into the tunnel they came from (conntrack
+  mark per tunnel, rules 15500+i), whatever its source address — so nothing
+  has to be routed back by address.
+- With `NAT` (default) VPN clients and transit hosts arrive at the site as
+  this gateway's tunnel address. Without `NAT` they keep their own addresses;
+  a vpngw on the other side handles that too, a plain goproxy node needs
+  routes for them.
 
 ## MTU
 

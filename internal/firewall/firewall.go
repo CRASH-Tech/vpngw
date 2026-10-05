@@ -66,6 +66,7 @@ type Manager struct {
 	profiles   map[string]*profileState
 	sessions   map[netip.Addr]string // client IP → profile id
 	gateways   map[string]int        // gateway → index
+	replies    map[string]int        // tunnel interface → reply table index
 	transitSig string                // transit sources applied to DOCKER-USER
 	run        func(ctx context.Context, name string, stdin string, args ...string) (string, error)
 	Log        []string // executed scripts in DryRun mode
@@ -73,7 +74,7 @@ type Manager struct {
 
 // New creates a manager; call Init before use.
 func New(opt Options) *Manager {
-	m := &Manager{opt: opt, profiles: map[string]*profileState{}, sessions: map[netip.Addr]string{}, gateways: map[string]int{}}
+	m := &Manager{opt: opt, profiles: map[string]*profileState{}, sessions: map[netip.Addr]string{}, gateways: map[string]int{}, replies: map[string]int{}}
 	m.run = m.exec
 	return m
 }
@@ -219,10 +220,10 @@ func (m *Manager) steerRules() []string {
 	return []string{
 		"ip saddr @pools meta mark set ip saddr map @sessmark",
 		"ip saddr @transit_src ip daddr @tunnel_dst meta mark set " + mark,
-		// Connections from a tunnel into exit networks: replies go back into
-		// the tunnel of the sender (rule 15000, peer subnets).
-		`iifname "gp-*" ct state new ct mark set ` + mark,
-		"ct direction reply ct mark " + mark + " meta mark set " + mark,
+		// Connections a site opens through us: replies go back into its
+		// tunnel (rules 15500+i), whatever its source address.
+		`iifname "gp-*" ct state new ct mark set iifname map @tunmark`,
+		fmt.Sprintf("ct direction reply ct mark and 0x%x == 0x%x meta mark set ct mark", markMask, replyMark),
 	}
 }
 
@@ -251,6 +252,7 @@ table inet %[1]s {
 	set transit_src { type ipv4_addr; flags interval; auto-merge; }
 	set tunnel_dst { type ipv4_addr; flags interval; auto-merge; }
 	set site_allow { type ifname . ipv4_addr; flags interval; }
+	map tunmark { type ifname : mark; }
 	chain forward {
 		type filter hook forward priority filter - 10; policy accept;
 %[3]s

@@ -12,7 +12,7 @@
       <dt>State</dt><dd>{{if $st.Running}}<span class="pill ok"><span class="dot"></span>running</span> <span class="faint">since {{ago $st.Since}}</span>{{else if $st.Peers}}<span class="pill bad"><span class="dot"></span>stopped</span>{{else}}<span class="pill">idle — no peers</span>{{end}}</dd>
       {{if $st.Error}}<dt>Error</dt><dd><span class="pill bad">{{$st.Error}}</span></dd>{{end}}
       <dt>Public key</dt><dd><span class="mono" id="node-pub">{{$st.PublicKey}}</span> <button class="btn small" type="button" data-copy="node-pub">Copy</button></dd>
-      <dt>Tunnel address</dt><dd><span class="mono">{{$d.Address}}</span> <span class="faint">sites that connect here get addresses from its /24</span></dd>
+      <dt>Tunnel address</dt><dd><span class="mono">{{$d.Address}}</span>{{if $d.AddressAuto}} <span class="pill">automatic</span>{{end}} <span class="faint">sites that connect here get addresses from its /24</span></dd>
       <dt>Listen</dt><dd class="mono">{{if $d.Listen}}{{$d.Listen}} ({{$d.Transport}}){{else}}— (connects out only){{end}}</dd>
     </dl>
     <p class="faint mt-16">Node settings (TUNNEL_*) are on the <a href="/admin/settings">Settings</a> page.</p>
@@ -44,7 +44,7 @@
           {{else if .Connected}}{{range .Links}}<div><span class="pill ok"><span class="dot"></span>{{.Direction}}</span> <span class="faint">{{.Remote}} · {{ago .Since}}{{if .LastRx}} · rx {{ago .LastRx}}{{end}}</span></div>{{end}}
           {{else}}<span class="pill bad"><span class="dot"></span>down</span>{{end}}
           {{if and (not .Disabled) (not .InterfaceUp)}}<div><span class="pill warn">no interface</span></div>{{end}}</td>
-      <td>{{if .Endpoint}}<span class="faint">we connect to</span> <span class="mono">{{.Endpoint}}</span>{{else}}<span class="faint">connects here as</span> <span class="mono">{{.Address}}</span>{{end}}{{if .Transport}} <span class="faint">· {{.Transport}}</span>{{end}}</td>
+      <td>{{if .Endpoint}}<span class="faint">we connect to</span> <span class="mono">{{.Endpoint}}</span>{{range .Links}}{{if .TunnelIP}}<div class="faint">our address there: <span class="mono">{{.TunnelIP}}</span></div>{{end}}{{end}}{{else}}<span class="faint">connects here as</span> <span class="mono">{{.Address}}</span>{{end}}{{if .Transport}} <span class="faint">· {{.Transport}}</span>{{end}}</td>
       <td>{{range .Subnets}}<span class="tag">{{.}}</span>{{end}}{{if .Exit}}<span class="pill ok">internet exit</span>{{end}}{{if not (or .Subnets .Exit)}}<span class="faint">—</span>{{end}}</td>
       <td>{{range .Allow}}{{if eq .Bits 0}}<span class="pill warn">our internet</span>{{else}}<span class="tag">{{.}}</span>{{end}}{{else}}<span class="faint">nothing</span>{{end}}</td>
       <td class="num"><div>↓ {{bytes .RxBytes}}</div><div class="faint">↑ {{bytes .TxBytes}}</div></td>
@@ -119,7 +119,7 @@
         <div><label for="pf-tr">Transport</label><select id="pf-tr" name="transport">{{range $d.Transports}}<option value="{{.}}" {{if eq . $f.Transport}}selected{{end}}>{{if .}}{{.}}{{else}}node default ({{$d.Transport}}){{end}}</option>{{end}}</select></div>
         <div><label for="pf-psk">PSK</label><input id="pf-psk" name="psk" type="password" value="{{$f.PSK}}" autocomplete="new-password" placeholder="{{if $f.Edit}}keep current{{else}}TUNNEL_PSK{{end}}"></div>
         <div><label for="pf-addr">Tunnel address of the site</label><input id="pf-addr" name="address" value="{{$f.Address}}" placeholder="automatic">
-          <p class="hint">Only for sites that connect here.</p></div>
+          <p class="hint">Only for sites that connect here; normally leave it automatic.</p></div>
         <div><label for="pf-ka">Keepalive, s</label><input id="pf-ka" name="keepalive" value="{{if $f.Keepalive}}{{$f.Keepalive}}{{else}}0{{end}}">
           <p class="hint">0 = default.</p></div>
         <div class="span-2 row">

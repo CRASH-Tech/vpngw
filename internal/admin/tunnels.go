@@ -97,8 +97,9 @@ func (a *Admin) renderTunnels(w http.ResponseWriter, r *http.Request, status int
 	for _, rt := range t.Routes() {
 		routes = append(routes, tunnelRoute{Prefix: rt.Prefix.String(), Peer: rt.Peer, Dev: rt.Dev, State: installed[rt.Prefix.String()]})
 	}
+	nodeAddr, nodeAuto := t.NodeAddress()
 	data := map[string]any{"Status": st, "Routes": routes, "Transports": []string{"", "udp", "aead", "tls"},
-		"Listen": a.Cfg.Str("TUNNEL_LISTEN"), "Address": a.Cfg.Str("TUNNEL_ADDRESS"), "Transport": a.Cfg.Str("TUNNEL_TRANSPORT"),
+		"Listen": a.Cfg.Str("TUNNEL_LISTEN"), "Address": nodeAddr.String(), "AddressAuto": nodeAuto, "Transport": a.Cfg.Str("TUNNEL_TRANSPORT"),
 		"Gateways": a.gatewayUsage()}
 	if form == nil {
 		form = &peerForm{NAT: true}

@@ -7,6 +7,7 @@ package tunnels
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log"
@@ -203,13 +204,29 @@ func (m *Manager) Peers() []Peer {
 	return out
 }
 
-// tunnelNetwork is where addresses for incoming sites come from: the /24
-// of TUNNEL_ADDRESS.
-func (m *Manager) tunnelNetwork() (netip.Addr, netip.Prefix) {
-	own, err := netip.ParsePrefix(m.Cfg.Str("TUNNEL_ADDRESS"))
-	if err != nil {
-		own = netip.MustParsePrefix("10.255.250.1/32")
+// NodeAddress is this node's tunnel address: TUNNEL_ADDRESS, or by default
+// 10.255.250.1 for a node that only connects out (sites assign it an
+// address, or plain goproxy nodes expect this one) and 10.255.x.1 with x
+// derived from the node key for a node that accepts sites. Sites see the
+// latter as the source of its traffic, so it must not be their own default
+// (the packets would carry a local source address and be dropped).
+func (m *Manager) NodeAddress() (pfx netip.Prefix, auto bool) {
+	if v := m.Cfg.Str("TUNNEL_ADDRESS"); v != "" {
+		if p, err := netip.ParsePrefix(v); err == nil && p.Addr().Is4() {
+			return p, false
+		}
 	}
+	if m.Cfg.Str("TUNNEL_LISTEN") == "" {
+		return netip.MustParsePrefix("10.255.250.1/32"), true
+	}
+	h := sha256.Sum256([]byte(m.PublicKey()))
+	return netip.PrefixFrom(netip.AddrFrom4([4]byte{10, 255, h[0], 1}), 32), true
+}
+
+// tunnelNetwork is where addresses for incoming sites come from: the /24
+// of the node address.
+func (m *Manager) tunnelNetwork() (netip.Addr, netip.Prefix) {
+	own, _ := m.NodeAddress()
 	nw, _ := own.Addr().Prefix(24)
 	return own.Addr(), nw
 }
@@ -299,10 +316,10 @@ func (m *Manager) Validate(p Peer, pools []netip.Prefix) error {
 	}
 	if p.Address.IsValid() {
 		if !p.Incoming() {
-			return errors.New("a tunnel address is only handed to sites that connect to us; leave it empty")
+			return errors.New("tunnel address: leave it empty — a site we connect to assigns our address itself, nothing is needed on this side")
 		}
 		if own, _ := m.tunnelNetwork(); p.Address == own {
-			return errors.New("the tunnel address is this node's own TUNNEL_ADDRESS")
+			return errors.New("the tunnel address is this node's own address")
 		}
 	}
 	for _, s := range p.Subnets {
@@ -420,9 +437,12 @@ func (m *Manager) nodeConfig() (*gpconfig.NodeConfig, error) {
 	if transport != "udp" && transport != "aead" && transport != "tls" {
 		return nil, fmt.Errorf("TUNNEL_TRANSPORT must be udp, aead or tls")
 	}
-	if p, err := netip.ParsePrefix(m.Cfg.Str("TUNNEL_ADDRESS")); err != nil || !p.Addr().Is4() {
-		return nil, fmt.Errorf("TUNNEL_ADDRESS must be an IPv4 CIDR")
+	if v := m.Cfg.Str("TUNNEL_ADDRESS"); v != "" {
+		if p, err := netip.ParsePrefix(v); err != nil || !p.Addr().Is4() {
+			return nil, fmt.Errorf("TUNNEL_ADDRESS must be an IPv4 CIDR")
+		}
 	}
+	addr, _ := m.NodeAddress()
 	name := strings.Map(func(r rune) rune {
 		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' {
 			return r
@@ -434,7 +454,7 @@ func (m *Manager) nodeConfig() (*gpconfig.NodeConfig, error) {
 		Name:             strings.ToUpper(name),
 		DataDir:          m.Dir,
 		InterfaceName:    m.Cfg.Str("TUNNEL_IFNAME"),
-		Address:          m.Cfg.Str("TUNNEL_ADDRESS"),
+		Address:          addr.String(),
 		MTU:              m.Cfg.Int("TUNNEL_MTU"),
 		FwMark:           0x676f,
 		PushRoutes:       "false", // vpngw routes clients itself
@@ -461,13 +481,11 @@ func goproxyPeers(peers []Peer, insecure bool) []gpconfig.Peer {
 			Interface: p.Interface(), Transport: p.Transport, PSK: p.PSK, KeepaliveSec: p.Keepalive,
 			TLS: gpconfig.TLSClientConfig{Insecure: insecure},
 		}
-		for _, s := range p.Subnets {
-			gp.Routes = append(gp.Routes, s.String())
-		}
-		if p.Exit {
-			// Replies from the internet come back from any address.
-			gp.Routes = append(gp.Routes, "0.0.0.0/0")
-		}
+		// Routes of a peer with its own interface are only the sources it may
+		// use. Accept any: the other side may send from its subnets, the
+		// internet (exit), its tunnel address or its clients' addresses, and
+		// nftables decides per interface what a site may reach (site_allow).
+		gp.Routes = []string{"0.0.0.0/0"}
 		if p.Incoming() && p.Address.IsValid() {
 			gp.IP = p.Address.String() // handed out in the handshake
 		}
@@ -487,10 +505,7 @@ func (m *Manager) Enabled() bool {
 // address unless the route back points into that very interface — which is
 // never true for replies from the internet through an exit site.
 func (m *Manager) EnsureAddresses() {
-	pfx, err := netip.ParsePrefix(m.Cfg.Str("TUNNEL_ADDRESS"))
-	if err != nil {
-		return
-	}
+	pfx, _ := m.NodeAddress()
 	addr := pfx.Addr().String() + "/32"
 	for _, p := range m.Peers() {
 		if p.Disabled {

@@ -19,13 +19,22 @@ import (
 //	15001  fwmark markBase/mask  lookup main suppress_prefixlength 0   the host's specific routes
 //	15010+i fwmark markBase+i    lookup 15100+i                  default route of vpnGateway i
 //	(no match)                   main                            the host's default gateway
+//
+// Connections that sites open through this node carry a conntrack mark per
+// tunnel interface (replyMark | i, map tunmark); their replies go back into
+// the tunnel they came from, whatever the source address was:
+//
+//	15500+i fwmark replyMark+i   lookup 15500+i                  default dev gp-<site>
 const (
-	markMask   = 0xffff0000
-	rulePeers  = 15000
-	ruleMain   = 15001
-	ruleGwBase = 15010
-	ruleLast   = 15999
-	tablePeers = 15100
+	markMask       = 0xffff0000
+	rulePeers      = 15000
+	ruleMain       = 15001
+	ruleGwBase     = 15010
+	ruleReplyBase  = 15500
+	ruleLast       = 15999
+	tablePeers     = 15100
+	tableReplyBase = 15500
+	replyMark      = 0x76680000
 )
 
 // Target is where a vpnGateway sends traffic.
@@ -151,9 +160,13 @@ func (m *Manager) syncTransit(peerSubnets map[string]string) {
 	}
 	sort.Strings(dst)
 	var b strings.Builder
-	fmt.Fprintf(&b, "flush set inet %s transit_src\nflush set inet %s tunnel_dst\nflush set inet %s site_allow\n", table, table, table)
+	fmt.Fprintf(&b, "flush set inet %s transit_src\nflush set inet %s tunnel_dst\nflush set inet %s site_allow\nflush map inet %s tunmark\n",
+		table, table, table, table)
 	if len(allows) > 0 {
 		fmt.Fprintf(&b, "add element inet %s site_allow { %s }\n", table, allowElems(allows))
+		fmt.Fprintf(&b, "add element inet %s tunmark { %s }\n", table, m.syncReplies(allows))
+	} else {
+		m.syncReplies(nil)
 	}
 	if len(srcs) > 0 {
 		fmt.Fprintf(&b, "add element inet %s transit_src { %s }\n", table, setElems(srcs))
@@ -169,6 +182,53 @@ func (m *Manager) syncTransit(peerSubnets map[string]string) {
 	}
 	m.transitSig = sig
 	m.dockerTransit(srcs, allows)
+}
+
+// syncReplies keeps a routing table per tunnel interface that sites may
+// reach through: replies to their connections go back into it. It returns
+// the tunmark elements. Called with m.mu held.
+func (m *Manager) syncReplies(allows []Allowance) string {
+	want := map[string]bool{}
+	for _, a := range allows {
+		want[a.Dev] = true
+	}
+	for dev, idx := range m.replies {
+		if !want[dev] {
+			_, _ = m.ip("rule", "del", "priority", fmt.Sprint(ruleReplyBase+idx))
+			_, _ = m.ip("route", "flush", "table", fmt.Sprint(tableReplyBase+idx))
+			delete(m.replies, dev)
+		}
+	}
+	devs := make([]string, 0, len(want))
+	for dev := range want {
+		devs = append(devs, dev)
+	}
+	sort.Strings(devs)
+	var el []string
+	for _, dev := range devs {
+		idx, ok := m.replies[dev]
+		if !ok {
+			used := map[int]bool{}
+			for _, i := range m.replies {
+				used[i] = true
+			}
+			for idx = 1; used[idx]; idx++ {
+			}
+			m.replies[dev] = idx
+		}
+		mark := replyMark + uint32(idx)
+		tbl := fmt.Sprint(tableReplyBase + idx)
+		if err := m.ensureRule(ruleReplyBase+idx, "fwmark", fmt.Sprintf("0x%x", mark), "lookup", tbl); err != nil {
+			slog.Warn("tunnel reply rule", "dev", dev, "err", err)
+		}
+		if m.opt.DryRun || ifaceExists(dev) {
+			_, _ = m.ip("route", "replace", "default", "dev", dev, "table", tbl)
+		} else {
+			_, _ = m.ip("route", "replace", "unreachable", "default", "table", tbl)
+		}
+		el = append(el, fmt.Sprintf("%q : 0x%x", dev, mark))
+	}
+	return strings.Join(el, ", ")
 }
 
 // allowElems formats site_allow elements: "gp-dc1" . 10.6.0.0/16.
@@ -311,6 +371,7 @@ func (m *Manager) GatewayStatus() map[string]bool {
 
 func (m *Manager) cleanupRules() {
 	m.gateways = map[string]int{}
+	m.replies = map[string]int{}
 	if m.opt.DryRun {
 		return
 	}

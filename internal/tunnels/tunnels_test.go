@@ -19,7 +19,7 @@ func newManager(t *testing.T) *Manager {
 	}
 	t.Cleanup(func() { st.Close() })
 	box, _ := secret.NewBox(secret.RandomBytes(32))
-	cfg := config.NewFromMap(map[string]string{"VPN_HOSTNAME": "vpn.example.com"})
+	cfg := config.NewFromMap(map[string]string{"VPN_HOSTNAME": "vpn.example.com", "TUNNEL_ADDRESS": "10.255.250.1/32"})
 	return &Manager{Cfg: cfg, Store: st, Box: box, Dir: t.TempDir()}
 }
 
@@ -65,10 +65,10 @@ func TestPeersAndRoutes(t *testing.T) {
 	if f, ok := m.Find("LAT"); !ok || f.Interface() != "gp-lat" {
 		t.Fatal("find by name is case-insensitive")
 	}
-	// Conversion for goproxy: own interface, exit accepts any source.
+	// Conversion for goproxy: own interface, any source (nftables filters).
 	gp := goproxyPeers(peers, true)
-	if gp[0].Interface != "gp-envdc" || !strings.Contains(strings.Join(gp[0].Routes, " "), "0.0.0.0/0") || gp[0].IP != "10.255.250.2" ||
-		gp[1].Routes[0] != "10.6.0.0/16" || gp[1].IP != "" {
+	if gp[0].Interface != "gp-envdc" || gp[0].IP != "10.255.250.2" || gp[1].IP != "" ||
+		strings.Join(gp[0].Routes, " ") != "0.0.0.0/0" || strings.Join(gp[1].Routes, " ") != "0.0.0.0/0" {
 		t.Fatalf("goproxy peers %+v", gp)
 	}
 
@@ -121,6 +121,25 @@ func TestAddressesAndAllowances(t *testing.T) {
 	al := m.Allowances()
 	if len(al) != 2 || al[0].Dev != "gp-a" || al[1].Prefix.Bits() != 0 {
 		t.Fatalf("allowances %+v", al)
+	}
+}
+
+func TestNodeAddress(t *testing.T) {
+	m := newManager(t)
+	if a, auto := m.NodeAddress(); a.String() != "10.255.250.1/32" || auto {
+		t.Fatalf("explicit address %v %v", a, auto)
+	}
+	m.Cfg = config.NewFromMap(map[string]string{})
+	if a, auto := m.NodeAddress(); a.String() != "10.255.250.1/32" || !auto {
+		t.Fatalf("connect-only default %v", a)
+	}
+	m.Cfg = config.NewFromMap(map[string]string{"TUNNEL_LISTEN": "0.0.0.0:444"})
+	a, auto := m.NodeAddress()
+	if !auto || a.Bits() != 32 || a.Addr().As4()[0] != 10 || a.Addr().As4()[1] != 255 || a.Addr().As4()[3] != 1 {
+		t.Fatalf("automatic address %v", a)
+	}
+	if b, _ := m.NodeAddress(); b != a {
+		t.Fatal("automatic address must be stable")
 	}
 }
 
