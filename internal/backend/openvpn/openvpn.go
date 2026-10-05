@@ -589,6 +589,9 @@ func (b *Backend) Profile(username, meta string, remotes []string, opt ProfileOp
 		s.WriteString("# Contains the VPN password: keep this file private.\n")
 	}
 	fmt.Fprintf(&s, "setenv FRIENDLY_NAME %q\n", name)
+	// No client certificate: users sign in with a password. Without this
+	// OpenVPN Connect asks to pick a certificate from the system store.
+	s.WriteString("setenv CLIENT_CERT 0\n")
 	if len(remotes) == 0 {
 		remotes = []string{b.Cfg.Str("VPN_HOSTNAME")}
 	}

@@ -204,6 +204,7 @@ def main():
     p.download("ovpn-saved", login, saved)
     body = open(saved).read()
     step("openvpn: saved-credentials profile names the group", '"%s (%s)"' % (HOST, GROUP) in body and "<auth-user-pass>" in body)
+    step("openvpn: profile tells OpenVPN Connect there is no client certificate", "setenv CLIENT_CERT 0" in body)
     c = Client("saved")
     c.put(saved, "/saved.ovpn")
     c.ex("sh", "-c", "openvpn --config /saved.ovpn --daemon --log /ovpn.log")
