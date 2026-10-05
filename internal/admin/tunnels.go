@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/netip"
@@ -9,6 +10,7 @@ import (
 	"strings"
 
 	"vpngw/internal/config"
+	gpkeys "vpngw/internal/goproxy/keys"
 	"vpngw/internal/policy"
 	"vpngw/internal/portal"
 	"vpngw/internal/tunnels"
@@ -21,6 +23,43 @@ func (a *Admin) registerTunnels() {
 	m.HandleFunc("POST /admin/tunnels/delete", a.RequireAdmin(a.tunnelDelete))
 	m.HandleFunc("POST /admin/tunnels/toggle", a.RequireAdmin(a.tunnelToggle))
 	m.HandleFunc("POST /admin/tunnels/restart", a.RequireAdmin(a.tunnelRestart))
+	m.HandleFunc("POST /admin/tunnels/keypair", a.RequireAdmin(a.tunnelKeypair))
+}
+
+// peerForm holds the add/edit form, also to show it again after an error.
+type peerForm struct {
+	Edit      bool // editing a saved peer (name is fixed)
+	Name      string
+	PublicKey string
+	Endpoint  string
+	Transport string
+	Subnets   string
+	PSK       string
+	Keepalive string
+	Exit      bool
+	NAT       bool
+	Disabled  bool
+	// SitePrivate is a generated key of the site, kept visible until the
+	// peer is saved (it is never stored).
+	SitePrivate string
+}
+
+func formFromRequest(r *http.Request) peerForm {
+	return peerForm{
+		Edit:      r.FormValue("edit") == "1",
+		Name:      strings.TrimSpace(r.FormValue("name")),
+		PublicKey: strings.TrimSpace(r.FormValue("public_key")),
+		Endpoint:  strings.TrimSpace(r.FormValue("endpoint")),
+		Transport: r.FormValue("transport"),
+		Subnets:   strings.TrimSpace(r.FormValue("subnets")),
+		PSK:       r.FormValue("psk"),
+		Keepalive: strings.TrimSpace(r.FormValue("keepalive")),
+		Exit:      r.FormValue("exit") == "1",
+		NAT:       r.FormValue("nat") == "1",
+		Disabled:  r.FormValue("disabled") == "1",
+
+		SitePrivate: strings.TrimSpace(r.FormValue("site_private")),
+	}
 }
 
 type tunnelRoute struct {
@@ -39,6 +78,11 @@ func (a *Admin) pools() []netip.Prefix {
 }
 
 func (a *Admin) tunnelsPage(w http.ResponseWriter, r *http.Request) {
+	a.renderTunnels(w, r, http.StatusOK, nil, "")
+}
+
+// renderTunnels shows the page; form (if not nil) refills the peer form.
+func (a *Admin) renderTunnels(w http.ResponseWriter, r *http.Request, status int, form *peerForm, formErr string) {
 	t := a.Hooks.Tunnels
 	st := t.Status()
 	installed := map[string]string{}
@@ -52,13 +96,20 @@ func (a *Admin) tunnelsPage(w http.ResponseWriter, r *http.Request) {
 	data := map[string]any{"Status": st, "Routes": routes, "Transports": []string{"", "udp", "aead", "tls"},
 		"Listen": a.Cfg.Str("TUNNEL_LISTEN"), "Address": a.Cfg.Str("TUNNEL_ADDRESS"), "Transport": a.Cfg.Str("TUNNEL_TRANSPORT"),
 		"Gateways": a.gatewayUsage()}
-	if name := r.URL.Query().Get("edit"); name != "" {
-		for _, p := range st.Peers {
-			if strings.EqualFold(p.Name, name) && p.Source == "admin" {
-				data["Edit"] = p.Peer
-				data["EditSubnets"] = prefixesString(p.Subnets)
+	if form == nil {
+		form = &peerForm{NAT: true}
+		if name := r.URL.Query().Get("edit"); name != "" {
+			for _, p := range st.Peers {
+				if strings.EqualFold(p.Name, name) && p.Source == "admin" {
+					form = &peerForm{Edit: true, Name: p.Name, PublicKey: p.PublicKey, Endpoint: p.Endpoint, Transport: p.Transport,
+						Subnets: prefixesString(p.Subnets), Keepalive: strconv.Itoa(p.Keepalive), Exit: p.Exit, NAT: p.NAT, Disabled: p.Disabled}
+				}
 			}
 		}
+	}
+	data["Form"] = form
+	if formErr != "" {
+		data["FormError"] = formErr
 	}
 	if name := r.URL.Query().Get("config"); name != "" {
 		for _, p := range st.Peers {
@@ -74,7 +125,7 @@ func (a *Admin) tunnelsPage(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	a.Render(w, r, http.StatusOK, "admin_tunnels", &portal.Page{Title: "Tunnels", Nav: "tunnels", Data: data})
+	a.Render(w, r, status, "admin_tunnels", &portal.Page{Title: "Tunnels", Nav: "tunnels", Data: data})
 }
 
 // gatewayUsage lists vpnGateway values used by IdP groups (of users with a
@@ -121,46 +172,61 @@ func prefixesString(ps []netip.Prefix) string {
 
 func (a *Admin) tunnelSave(w http.ResponseWriter, r *http.Request) {
 	t := a.Hooks.Tunnels
-	p := tunnels.Peer{
-		Name:      strings.TrimSpace(r.FormValue("name")),
-		PublicKey: strings.TrimSpace(r.FormValue("public_key")),
-		Endpoint:  strings.TrimSpace(r.FormValue("endpoint")),
-		Transport: r.FormValue("transport"),
-		PSK:       r.FormValue("psk"),
-		Exit:      r.FormValue("exit") == "1",
-		NAT:       r.FormValue("nat") == "1",
-		Disabled:  r.FormValue("disabled") == "1",
-		Source:    "admin",
+	f := formFromRequest(r)
+	fail := func(msg string) {
+		a.renderTunnels(w, r, http.StatusUnprocessableEntity, &f, msg)
 	}
-	p.Keepalive, _ = strconv.Atoi(r.FormValue("keepalive"))
-	for _, s := range config.SplitList(r.FormValue("subnets")) {
+	p := tunnels.Peer{Name: f.Name, PublicKey: f.PublicKey, Endpoint: f.Endpoint, Transport: f.Transport, PSK: f.PSK,
+		Exit: f.Exit, NAT: f.NAT, Disabled: f.Disabled, Source: "admin"}
+	if f.Keepalive != "" {
+		n, err := strconv.Atoi(f.Keepalive)
+		if err != nil || n < 0 {
+			fail("Keepalive must be a number of seconds.")
+			return
+		}
+		p.Keepalive = n
+	}
+	for _, s := range config.SplitList(f.Subnets) {
 		pfx, err := netip.ParsePrefix(s)
 		if err != nil || !pfx.Addr().Is4() {
-			portal.Flash(w, "bad", "Invalid subnet "+s)
-			http.Redirect(w, r, "/admin/tunnels", http.StatusSeeOther)
+			fail("Invalid subnet " + s + ": use IPv4 CIDR notation, e.g. 10.6.0.0/16.")
 			return
 		}
 		p.Subnets = append(p.Subnets, pfx.Masked())
 	}
 	p.Subnets = policy.Aggregate(p.Subnets)
-	if p.PSK == "" && r.FormValue("keep_psk") == "1" {
+	if p.PSK == "" && f.Edit {
 		if old, ok := findPeer(t, p.Name); ok {
 			p.PSK = old.PSK
 		}
 	}
 	if err := t.Validate(p, a.pools()); err != nil {
-		portal.Flash(w, "bad", "Peer not saved: "+err.Error())
-		http.Redirect(w, r, "/admin/tunnels?edit="+p.Name, http.StatusSeeOther)
+		fail("Peer not saved: " + err.Error())
 		return
 	}
 	if err := t.Save(p); err != nil {
-		portal.Flash(w, "bad", err.Error())
-	} else {
-		a.Core.Audit("info", "admin.tunnels", a.actor(r), "", "", portal.ClientIP(r),
-			fmt.Sprintf("tunnel peer %s saved: endpoint %q, subnets %s, exit %v", p.Name, p.Endpoint, prefixesString(p.Subnets), p.Exit))
-		portal.Flash(w, "ok", "Peer "+p.Name+" saved and applied.")
+		fail(err.Error())
+		return
 	}
+	a.Core.Audit("info", "admin.tunnels", a.actor(r), "", "", portal.ClientIP(r),
+		fmt.Sprintf("tunnel peer %s saved: endpoint %q, subnets %s, exit %v", p.Name, p.Endpoint, prefixesString(p.Subnets), p.Exit))
+	portal.Flash(w, "ok", "Peer "+p.Name+" saved and applied.")
 	http.Redirect(w, r, "/admin/tunnels", http.StatusSeeOther)
+}
+
+// tunnelKeypair generates a key pair for a new site: the public key goes
+// into the form, the private key into the site's GOPROXY_PRIVATE_KEY. It
+// is not stored here.
+func (a *Admin) tunnelKeypair(w http.ResponseWriter, r *http.Request) {
+	priv, err := gpkeys.GeneratePrivateKey()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	a.Core.Audit("info", "admin.tunnels", a.actor(r), "", "", portal.ClientIP(r), "generated a key pair for a tunnel peer")
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(map[string]string{"private": priv.String(), "public": priv.Public().String()})
 }
 
 func findPeer(t *tunnels.Manager, name string) (tunnels.Peer, bool) {

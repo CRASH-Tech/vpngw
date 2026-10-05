@@ -135,7 +135,7 @@ func (c *Core) revalidateUser(ctx context.Context, userID int64) {
 	}
 	switch {
 	case err == nil:
-		c.revalidateOK(u, tok, now)
+		c.revalidateOK(u, tok, now, rt)
 	case errors.Is(err, oidc.ErrRevoked):
 		c.Audit("warn", "oidc.revoked", "", u.Username, "", "", "IdP rejected the session: "+err.Error())
 		_ = c.RevokeUser(u.ID, "identity provider session ended", "")
@@ -149,7 +149,7 @@ func (c *Core) revalidateUser(ctx context.Context, userID int64) {
 	}
 }
 
-func (c *Core) revalidateOK(u *store.User, tok *oidc.Tokens, now time.Time) {
+func (c *Core) revalidateOK(u *store.User, tok *oidc.Tokens, now time.Time, oldRT string) {
 	if tok.Identity.Sub != u.Sub {
 		_ = c.RevokeUser(u.ID, "IdP returned a different subject", "")
 		return
@@ -158,6 +158,7 @@ func (c *Core) revalidateOK(u *store.User, tok *oidc.Tokens, now time.Time) {
 	wasFailing := !u.IdPFailSince.IsZero()
 	c.applyIdentity(u, &tok.Identity)
 	u.RefreshToken = c.Box.Seal([]byte(tok.RefreshToken), rtAD(u.ID))
+	u.SessionExpiresAt = c.sessionExpiry(tok, u.SessionExpiresAt, tok.RefreshToken != oldRT)
 	u.LastCheckAt, u.LastCheckOKAt = now, now
 	u.LastCheckError = ""
 	u.IdPFailSince = time.Time{}

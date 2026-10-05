@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -73,6 +74,7 @@ func (c *Core) PortalLogin(tok *oidc.Tokens, ip string) (*LoginResult, error) {
 		return nil, err
 	}
 	u.RefreshToken = c.Box.Seal([]byte(tok.RefreshToken), rtAD(u.ID))
+	u.SessionExpiresAt = c.sessionExpiry(tok, time.Time{}, true)
 	res := &LoginResult{User: u}
 	// A password is valid while the IdP session lives. A login with a new
 	// IdP session keeps the existing password: the old session is replaced
@@ -196,6 +198,26 @@ func (c *Core) RevokeUser(userID int64, reason, actor string) error {
 	c.Audit("warn", "user.revoked", actor, u.Username, "", "", fmt.Sprintf("access revoked: %s; %d session(s) terminated", reason, n))
 	go c.SyncProfiles()
 	return nil
+}
+
+// sessionExpiry returns when the IdP session behind tok ends: from the token
+// response, else (when the refresh token changed or nothing is known yet)
+// from introspection, else the previous value.
+func (c *Core) sessionExpiry(tok *oidc.Tokens, prev time.Time, rtChanged bool) time.Time {
+	if !tok.RefreshExpiry.IsZero() {
+		return tok.RefreshExpiry
+	}
+	if !rtChanged && !prev.IsZero() {
+		return prev
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	exp, err := c.OIDC.RefreshTokenExpiry(ctx, tok.RefreshToken)
+	if err != nil {
+		slog.Debug("refresh token introspection", "err", err)
+		return prev
+	}
+	return exp
 }
 
 // RefreshToken decrypts the stored refresh token.

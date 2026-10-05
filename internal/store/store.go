@@ -150,6 +150,8 @@ var migrations = []string{
 	);`,
 	// Routing comes from tunnel peers; admin group → routes mappings are gone.
 	`DROP TABLE IF EXISTS route_maps;`,
+	// When the IdP session (refresh token) ends, if the IdP tells.
+	`ALTER TABLE users ADD COLUMN session_expires_at INTEGER NOT NULL DEFAULT 0;`,
 }
 
 // Open opens (and migrates) the database at path.

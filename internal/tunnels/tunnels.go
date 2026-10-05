@@ -193,8 +193,9 @@ func (m *Manager) Validate(p Peer, pools []netip.Prefix) error {
 		return fmt.Errorf("public key: %w", err)
 	}
 	if p.Endpoint != "" {
-		if _, _, err := net.SplitHostPort(p.Endpoint); err != nil {
-			return fmt.Errorf("endpoint: %w", err)
+		host, port, err := net.SplitHostPort(p.Endpoint)
+		if n, perr := strconv.Atoi(port); err != nil || host == "" || perr != nil || n < 1 || n > 65535 {
+			return fmt.Errorf("endpoint %q: use host:port, e.g. 89.218.33.238:444", p.Endpoint)
 		}
 	}
 	if p.Transport != "" && p.Transport != "udp" && p.Transport != "aead" && p.Transport != "tls" {

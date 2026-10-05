@@ -30,7 +30,8 @@ type User struct {
 	PwHash           string
 	NTHash           []byte // encrypted
 	PwIssuedAt       time.Time
-	PwSeed           []byte // encrypted derivation inputs
+	PwSeed           []byte    // encrypted derivation inputs
+	SessionExpiresAt time.Time // end of the IdP session (refresh token); zero = unknown
 	TLSKeySerial     int64
 	Status           string
 	LastCheckAt      time.Time
@@ -48,7 +49,7 @@ func (u *User) HasPassword() bool { return u.Status == StatusActive && u.PwHash 
 
 const userCols = `id, sub, username, email, name, groups_json, vpn_claim, is_admin, refresh_token, oidc_sid,
 	session_created_at, pw_hash, nt_hash, pw_issued_at, tls_key_serial, status, last_check_at, last_check_ok_at,
-	last_check_error, idp_fail_since, last_login_at, auth_time, created_at, updated_at, pw_seed`
+	last_check_error, idp_fail_since, last_login_at, auth_time, created_at, updated_at, pw_seed, session_expires_at`
 
 type scanner interface{ Scan(...any) error }
 
@@ -56,9 +57,9 @@ func scanUser(r scanner) (*User, error) {
 	var u User
 	var groups string
 	var isAdmin int
-	var sca, pia, lca, lco, ifs, lla, at, ca, ua int64
+	var sca, pia, lca, lco, ifs, lla, at, ca, ua, sea int64
 	err := r.Scan(&u.ID, &u.Sub, &u.Username, &u.Email, &u.Name, &groups, &u.VPNClaim, &isAdmin, &u.RefreshToken, &u.OIDCSID,
-		&sca, &u.PwHash, &u.NTHash, &pia, &u.TLSKeySerial, &u.Status, &lca, &lco, &u.LastCheckError, &ifs, &lla, &at, &ca, &ua, &u.PwSeed)
+		&sca, &u.PwHash, &u.NTHash, &pia, &u.TLSKeySerial, &u.Status, &lca, &lco, &u.LastCheckError, &ifs, &lla, &at, &ca, &ua, &u.PwSeed, &sea)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -69,6 +70,7 @@ func scanUser(r scanner) (*User, error) {
 	u.IsAdmin = isAdmin != 0
 	u.SessionCreatedAt, u.PwIssuedAt, u.LastCheckAt, u.LastCheckOKAt = tm(sca), tm(pia), tm(lca), tm(lco)
 	u.IdPFailSince, u.LastLoginAt, u.AuthTime, u.CreatedAt, u.UpdatedAt = tm(ifs), tm(lla), tm(at), tm(ca), tm(ua)
+	u.SessionExpiresAt = tm(sea)
 	return &u, nil
 }
 
@@ -133,11 +135,11 @@ func (s *Store) SaveUser(u *User) error {
 		u.CreatedAt = tm(ts)
 		res, err := s.db.Exec(`INSERT INTO users (sub, username, email, name, groups_json, vpn_claim, is_admin, refresh_token, oidc_sid,
 			session_created_at, pw_hash, nt_hash, pw_issued_at, tls_key_serial, status, last_check_at, last_check_ok_at, last_check_error,
-			idp_fail_since, last_login_at, auth_time, created_at, updated_at, pw_seed) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+			idp_fail_since, last_login_at, auth_time, created_at, updated_at, pw_seed, session_expires_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 			ON CONFLICT(sub) DO NOTHING`,
 			u.Sub, u.Username, u.Email, u.Name, string(groups), u.VPNClaim, b2i(u.IsAdmin), u.RefreshToken, u.OIDCSID,
 			unix(u.SessionCreatedAt), u.PwHash, u.NTHash, unix(u.PwIssuedAt), u.TLSKeySerial, u.Status, unix(u.LastCheckAt),
-			unix(u.LastCheckOKAt), u.LastCheckError, unix(u.IdPFailSince), unix(u.LastLoginAt), unix(u.AuthTime), ts, ts, u.PwSeed)
+			unix(u.LastCheckOKAt), u.LastCheckError, unix(u.IdPFailSince), unix(u.LastLoginAt), unix(u.AuthTime), ts, ts, u.PwSeed, unix(u.SessionExpiresAt))
 		if err != nil {
 			return err
 		}
@@ -158,10 +160,10 @@ func (s *Store) SaveUser(u *User) error {
 	}
 	_, err := s.db.Exec(`UPDATE users SET sub=?, username=?, email=?, name=?, groups_json=?, vpn_claim=?, is_admin=?, refresh_token=?,
 		oidc_sid=?, session_created_at=?, pw_hash=?, nt_hash=?, pw_issued_at=?, tls_key_serial=?, status=?, last_check_at=?,
-		last_check_ok_at=?, last_check_error=?, idp_fail_since=?, last_login_at=?, auth_time=?, updated_at=?, pw_seed=? WHERE id=?`,
+		last_check_ok_at=?, last_check_error=?, idp_fail_since=?, last_login_at=?, auth_time=?, updated_at=?, pw_seed=?, session_expires_at=? WHERE id=?`,
 		u.Sub, u.Username, u.Email, u.Name, string(groups), u.VPNClaim, b2i(u.IsAdmin), u.RefreshToken, u.OIDCSID,
 		unix(u.SessionCreatedAt), u.PwHash, u.NTHash, unix(u.PwIssuedAt), u.TLSKeySerial, u.Status, unix(u.LastCheckAt),
-		unix(u.LastCheckOKAt), u.LastCheckError, unix(u.IdPFailSince), unix(u.LastLoginAt), unix(u.AuthTime), ts, u.PwSeed, u.ID)
+		unix(u.LastCheckOKAt), u.LastCheckError, unix(u.IdPFailSince), unix(u.LastLoginAt), unix(u.AuthTime), ts, u.PwSeed, unix(u.SessionExpiresAt), u.ID)
 	u.UpdatedAt = tm(ts)
 	return err
 }

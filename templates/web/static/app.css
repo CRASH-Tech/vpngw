@@ -376,3 +376,8 @@ table.peers th:nth-child(5), table.peers th:nth-child(6) { width: 9%; } table.pe
 @media (max-width: 640px) { .field-row { grid-template-columns: 1fr; gap: 6px; } }
 .copy-mini { white-space: nowrap; flex: none; }
 .field-value .mono { min-width: 0; overflow-wrap: anywhere; }
+
+.input-with-button { display: flex; gap: 8px; align-items: center; }
+.input-with-button input { flex: 1; min-width: 0; }
+.keypair { grid-column: 1 / -1; }
+#pf-priv { font-size: 13px; overflow-wrap: anywhere; }

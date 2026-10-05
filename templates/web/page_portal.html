@@ -42,7 +42,8 @@
         <button class="btn small" type="button" data-toggle-secret="vpn-password">Show</button>
         <button class="btn small" type="button" data-copy="vpn-password">Copy</button>
       </div>
-      <p class="faint mt-8">Issued {{ago $d.PasswordIssued}}. Valid while your company sign-in session is active.</p>
+      {{if isZero $d.SessionExpires}}<p class="faint mt-8">Valid while your company sign-in session is active.</p>
+      {{else}}<p class="mt-8 session-left">Valid for <b>{{until $d.SessionExpires}}</b> <span class="faint">— until {{ts $d.SessionExpires}}. Sign in to this portal again before then to extend it; the password stays the same.</span></p>{{end}}
       {{else}}
       <p class="muted">No active password. Sign out and sign in again to get a new one.</p>
       {{end}}
@@ -60,6 +61,7 @@
     <dl class="kv">
       {{if not $d.Emergency}}
       <dt>Session verified</dt><dd>{{ago $d.LastCheckOK}}</dd>
+      {{if not (isZero $d.SessionExpires)}}<dt>Session ends</dt><dd>in {{until $d.SessionExpires}}</dd>{{end}}
       {{if not (isZero $d.NextCheck)}}<dt>Next check</dt><dd>in {{until $d.NextCheck}}</dd>{{end}}
       {{if $d.LastCheckErr}}<dt>Last error</dt><dd><span class="pill warn">{{$d.LastCheckErr}}</span></dd>{{end}}
       <dt>Groups</dt><dd>{{range $d.Groups}}<span class="tag">{{.}}</span>{{else}}—{{end}}</dd>

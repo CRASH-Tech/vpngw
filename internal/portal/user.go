@@ -29,6 +29,7 @@ type portalData struct {
 	Email          string
 	Password       string
 	PasswordIssued time.Time
+	SessionExpires time.Time // end of the IdP session; zero = unknown
 	Logins         []LoginView
 	LoginNames     []string
 	Sessions       []core.Session
@@ -99,6 +100,7 @@ func (s *Server) handlePortal(w http.ResponseWriter, r *http.Request) {
 			d.Password = pw
 		}
 		d.PasswordIssued = u.PwIssuedAt
+		d.SessionExpires = u.SessionExpiresAt
 		d.LastCheckOK, d.LastCheckErr = u.LastCheckOKAt, u.LastCheckError
 		if !u.LastCheckAt.IsZero() {
 			d.NextCheck = u.LastCheckAt.Add(s.Cfg.Dur("OIDC_REVALIDATE_INTERVAL"))

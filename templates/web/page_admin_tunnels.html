@@ -72,36 +72,37 @@
 {{end}}
 
 <section class="card glass section" id="edit">
-  {{with $d.Edit}}<h2>Edit peer {{.Name}}</h2>{{else}}<h2>Add peer</h2>{{end}}
-  <form method="post" action="/admin/tunnels" class="grid grid-2">
+  {{$f := $d.Form}}
+  {{if $f.Edit}}<h2>Edit peer {{$f.Name}}</h2>{{else}}<h2>Add peer</h2>{{end}}
+  {{if $d.FormError}}<div class="alert bad">{{$d.FormError}}</div>{{end}}
+  <form method="post" action="/admin/tunnels#edit" class="grid grid-2">
     <input type="hidden" name="csrf" value="{{$.CSRF}}">
-    {{with $d.Edit}}
-    <div><label>Name</label><input name="name" value="{{.Name}}" readonly></div>
-    <div><label>Public key of the site</label><input name="public_key" value="{{.PublicKey}}" required></div>
-    <div><label>Endpoint (host:port; empty = the site connects here)</label><input name="endpoint" value="{{.Endpoint}}"></div>
-    <div><label>Transport</label><select name="transport">{{$t := .Transport}}{{range $d.Transports}}<option value="{{.}}" {{if eq . $t}}selected{{end}}>{{if .}}{{.}}{{else}}node default{{end}}</option>{{end}}</select></div>
-    <div><label>Subnets behind the site</label><input name="subnets" value="{{$d.EditSubnets}}" placeholder="10.6.0.0/16"></div>
-    <div><label>PSK (empty = keep current)</label><input name="psk" type="password" autocomplete="new-password"><input type="hidden" name="keep_psk" value="1"></div>
-    <div><label>Keepalive, s (0 = default)</label><input name="keepalive" value="{{.Keepalive}}"></div>
-    <div class="row">
-      <label class="check"><input type="checkbox" name="exit" value="1" {{if .Exit}}checked{{end}}> internet exit</label>
-      <label class="check"><input type="checkbox" name="nat" value="1" {{if .NAT}}checked{{end}}> NAT clients</label>
-      <label class="check"><input type="checkbox" name="disabled" value="1" {{if .Disabled}}checked{{end}}> disabled</label>
+    {{if $f.Edit}}<input type="hidden" name="edit" value="1">{{end}}
+    <div><label for="pf-name">Name</label><input id="pf-name" name="name" value="{{$f.Name}}" {{if $f.Edit}}readonly{{else}}required placeholder="dc-riga"{{end}}></div>
+    <div><label for="pf-pub">Public key of the site</label>
+      <div class="input-with-button">
+        <input id="pf-pub" name="public_key" value="{{$f.PublicKey}}" required autocomplete="off" spellcheck="false">
+        <button class="btn small" type="button" data-genkey="/admin/tunnels/keypair" data-genkey-target="pf-pub" data-genkey-out="pf-keypair">Generate key pair</button>
+      </div>
     </div>
-    {{else}}
-    <div><label>Name</label><input name="name" required placeholder="dc-riga"></div>
-    <div><label>Public key of the site</label><input name="public_key" required></div>
-    <div><label>Endpoint (host:port; empty = the site connects here)</label><input name="endpoint" placeholder="89.218.33.238:444"></div>
-    <div><label>Transport</label><select name="transport">{{range $d.Transports}}<option value="{{.}}">{{if .}}{{.}}{{else}}node default{{end}}</option>{{end}}</select></div>
-    <div><label>Subnets behind the site</label><input name="subnets" placeholder="10.6.0.0/16"></div>
-    <div><label>PSK (empty = TUNNEL_PSK)</label><input name="psk" type="password" autocomplete="new-password"></div>
-    <div><label>Keepalive, s (0 = default)</label><input name="keepalive" value="0"></div>
-    <div class="row">
-      <label class="check"><input type="checkbox" name="exit" value="1"> internet exit</label>
-      <label class="check"><input type="checkbox" name="nat" value="1" checked> NAT clients</label>
+    <input type="hidden" name="site_private" id="pf-priv-field" value="{{$f.SitePrivate}}">
+    <div class="keypair{{if not $f.SitePrivate}} hidden{{end}}" id="pf-keypair">
+      <div class="alert warn">
+        <b>Private key of the site</b> — put it into the site's <code>GOPROXY_PRIVATE_KEY</code>. It is not stored here and is shown only now.
+        <div class="secret-box mt-8"><span class="value mono" id="pf-priv">{{$f.SitePrivate}}</span><button class="btn small" type="button" data-copy="pf-priv">Copy</button></div>
+      </div>
     </div>
-    {{end}}
-    <div class="row"><button class="btn primary">Save peer</button>{{if $d.Edit}} <a class="btn" href="/admin/tunnels">Cancel</a>{{end}}</div>
+    <div><label for="pf-ep">Endpoint (host:port; empty = the site connects here)</label><input id="pf-ep" name="endpoint" value="{{$f.Endpoint}}" placeholder="89.218.33.238:444"></div>
+    <div><label for="pf-tr">Transport</label><select id="pf-tr" name="transport">{{range $d.Transports}}<option value="{{.}}" {{if eq . $f.Transport}}selected{{end}}>{{if .}}{{.}}{{else}}node default{{end}}</option>{{end}}</select></div>
+    <div><label for="pf-sub">Subnets behind the site</label><input id="pf-sub" name="subnets" value="{{$f.Subnets}}" placeholder="10.6.0.0/16"></div>
+    <div><label for="pf-psk">PSK ({{if $f.Edit}}empty = keep current{{else}}empty = TUNNEL_PSK{{end}})</label><input id="pf-psk" name="psk" type="password" value="{{$f.PSK}}" autocomplete="new-password"></div>
+    <div><label for="pf-ka">Keepalive, s (0 = default)</label><input id="pf-ka" name="keepalive" value="{{if $f.Keepalive}}{{$f.Keepalive}}{{else}}0{{end}}"></div>
+    <div class="row">
+      <label class="check"><input type="checkbox" name="exit" value="1" {{if $f.Exit}}checked{{end}}> internet exit</label>
+      <label class="check"><input type="checkbox" name="nat" value="1" {{if $f.NAT}}checked{{end}}> NAT clients</label>
+      {{if $f.Edit}}<label class="check"><input type="checkbox" name="disabled" value="1" {{if $f.Disabled}}checked{{end}}> disabled</label>{{end}}
+    </div>
+    <div class="row"><button class="btn primary">Save peer</button>{{if or $f.Edit $d.FormError}} <a class="btn" href="/admin/tunnels">Cancel</a>{{end}}</div>
   </form>
   <p class="faint mt-16">NAT clients: VPN clients reach the site as this node's tunnel address, so the site needs no routes back to the VPN pools. Peers can also be declared with TUNNEL_PEER_&lt;NAME&gt;_PUBLIC_KEY / _ENDPOINT / _SUBNETS / _EXIT / _NAT / _TRANSPORT / _PSK.</p>
 </section>

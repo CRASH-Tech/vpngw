@@ -76,7 +76,59 @@ type Tokens struct {
 	AccessToken  string
 	RefreshToken string
 	Expiry       time.Time
-	Identity     Identity
+	// RefreshExpiry is when the refresh token (the IdP session for this
+	// client) ends, if the IdP says so in the token response
+	// (refresh_expires_in); see also RefreshTokenExpiry.
+	RefreshExpiry time.Time
+	Identity      Identity
+}
+
+func refreshExpiry(tok *oauth2.Token) time.Time {
+	switch v := tok.Extra("refresh_expires_in").(type) {
+	case float64:
+		if v > 0 {
+			return time.Now().Add(time.Duration(v) * time.Second)
+		}
+	case string:
+		if n, err := time.ParseDuration(v + "s"); err == nil && n > 0 {
+			return time.Now().Add(n)
+		}
+	}
+	return time.Time{}
+}
+
+// RefreshTokenExpiry asks the IdP (RFC 7662 introspection) when a refresh
+// token expires. Zero time: unknown (no introspection, inactive or no exp).
+func (c *Client) RefreshTokenExpiry(ctx context.Context, refreshToken string) (time.Time, error) {
+	if err := c.init(ctx); err != nil {
+		return time.Time{}, err
+	}
+	if c.introspect == "" {
+		return time.Time{}, nil
+	}
+	form := url.Values{"token": {refreshToken}, "token_type_hint": {"refresh_token"}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.introspect, strings.NewReader(form.Encode()))
+	if err != nil {
+		return time.Time{}, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.SetBasicAuth(url.QueryEscape(c.cfg.ClientID), url.QueryEscape(c.cfg.ClientSecret))
+	resp, err := c.cfg.HTTPClient.Do(req)
+	if err != nil {
+		return time.Time{}, err
+	}
+	defer resp.Body.Close()
+	var r struct {
+		Active *bool `json:"active"`
+		Exp    int64 `json:"exp"`
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&r) != nil {
+		return time.Time{}, fmt.Errorf("introspection: HTTP %d", resp.StatusCode)
+	}
+	if (r.Active != nil && !*r.Active) || r.Exp == 0 {
+		return time.Time{}, nil
+	}
+	return time.Unix(r.Exp, 0), nil
 }
 
 // Client is an OIDC relying party. It lazily (re)discovers the provider.
@@ -279,7 +331,7 @@ func (c *Client) Exchange(ctx context.Context, code string, req AuthRequest) (*T
 	if err != nil {
 		return nil, err
 	}
-	return &Tokens{AccessToken: tok.AccessToken, RefreshToken: tok.RefreshToken, Expiry: tok.Expiry, Identity: *ident}, nil
+	return &Tokens{AccessToken: tok.AccessToken, RefreshToken: tok.RefreshToken, Expiry: tok.Expiry, RefreshExpiry: refreshExpiry(tok), Identity: *ident}, nil
 }
 
 // identity merges ID token claims with userinfo.
@@ -384,7 +436,7 @@ func (c *Client) Refresh(ctx context.Context, refreshToken string) (*Tokens, err
 	if rt == "" {
 		rt = refreshToken
 	}
-	return &Tokens{AccessToken: tok.AccessToken, RefreshToken: rt, Expiry: tok.Expiry, Identity: *ident}, nil
+	return &Tokens{AccessToken: tok.AccessToken, RefreshToken: rt, Expiry: tok.Expiry, RefreshExpiry: refreshExpiry(tok), Identity: *ident}, nil
 }
 
 func classify(err error) error {

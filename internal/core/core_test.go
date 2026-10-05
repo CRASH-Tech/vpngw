@@ -105,6 +105,9 @@ func TestRevalidateRefreshRotatesAndKeepsAccess(t *testing.T) {
 	if !strings.HasPrefix(rt, "rt-2") || !u2.HasPassword() || len(e.Core.Sessions()) != 1 {
 		t.Fatalf("refresh token not rotated or access lost: %q", rt)
 	}
+	if left := time.Until(u2.SessionExpiresAt); left < 23*time.Hour || left > 25*time.Hour {
+		t.Fatalf("session expiry from refresh_expires_in: %v", u2.SessionExpiresAt)
+	}
 }
 
 func TestRevalidateRevoked(t *testing.T) {

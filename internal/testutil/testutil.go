@@ -81,7 +81,7 @@ func NewIdP(t *testing.T) *IdP {
 		idp.Rotation++
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"access_token": "at", "token_type": "Bearer", "expires_in": 300,
+			"access_token": "at", "token_type": "Bearer", "expires_in": 300, "refresh_expires_in": 86400,
 			"refresh_token": "rt-" + time.Now().Format(time.RFC3339Nano), "id_token": idp.sign(nil),
 		})
 	})

@@ -142,6 +142,33 @@
     connect();
   });
 
+  // Key pair generation (tunnel peers): fill the public key, show the private one.
+  document.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-genkey]");
+    if (!b) return;
+    const target = document.getElementById(b.getAttribute("data-genkey-target"));
+    if (target.value && !window.confirm("Replace the public key in the form with a new one?")) return;
+    b.disabled = true;
+    try {
+      const r = await fetch(b.getAttribute("data-genkey"), {
+        method: "POST", credentials: "same-origin",
+        headers: { "X-CSRF-Token": csrf ? csrf.content : "" },
+      });
+      if (!r.ok || !(r.headers.get("Content-Type") || "").includes("json")) throw new Error("HTTP " + r.status);
+      const k = await r.json();
+      target.value = k.public;
+      const out = document.getElementById(b.getAttribute("data-genkey-out"));
+      out.querySelector("#pf-priv").textContent = k.private;
+      const keep = document.getElementById("pf-priv-field");
+      if (keep) keep.value = k.private;
+      out.classList.remove("hidden");
+    } catch (err) {
+      window.alert("Could not generate a key pair (" + err.message + "). Sign in again if your admin session is old.");
+    } finally {
+      b.disabled = false;
+    }
+  });
+
   // Auto-submit selects.
   document.addEventListener("change", (e) => {
     if (e.target.matches("[data-autosubmit]")) e.target.form.submit();
