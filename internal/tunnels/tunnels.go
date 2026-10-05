@@ -421,6 +421,29 @@ func (m *Manager) privateKey() (keys.PrivateKey, error) {
 	return k, nil
 }
 
+// KeyConfigured reports whether the node key comes from TUNNEL_PRIVATE_KEY
+// (then it cannot be regenerated here).
+func (m *Manager) KeyConfigured() bool { return m.Cfg.Str("TUNNEL_PRIVATE_KEY") != "" }
+
+// RegenerateKey replaces the generated node key and restarts the node.
+// Every site has to be given the new public key.
+func (m *Manager) RegenerateKey() (string, error) {
+	if m.KeyConfigured() {
+		return "", errors.New("the key is set with TUNNEL_PRIVATE_KEY; change it there")
+	}
+	k, err := keys.GeneratePrivateKey()
+	if err != nil {
+		return "", err
+	}
+	const kv = "tunnel/private_key"
+	if err := m.Store.PutKV(kv, m.Box.Seal([]byte(k.String()), kv)); err != nil {
+		return "", err
+	}
+	slog.Info("regenerated the tunnel node key", "public_key", k.Public().String())
+	m.Restart()
+	return k.Public().String(), nil
+}
+
 // PublicKey returns this node's public key.
 func (m *Manager) PublicKey() string {
 	k, err := m.privateKey()

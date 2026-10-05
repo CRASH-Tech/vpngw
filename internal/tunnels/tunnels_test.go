@@ -165,3 +165,20 @@ func TestNodeKeyPersisted(t *testing.T) {
 		}
 	}
 }
+
+func TestRegenerateKey(t *testing.T) {
+	m := newManager(t)
+	old := m.PublicKey()
+	pub, err := m.RegenerateKey()
+	if err != nil || pub == old || m.PublicKey() != pub {
+		t.Fatalf("regenerate: %v %q %q", err, old, pub)
+	}
+	k, _ := keys.GeneratePrivateKey()
+	m.Cfg = config.NewFromMap(map[string]string{"TUNNEL_PRIVATE_KEY": k.String()})
+	if !m.KeyConfigured() {
+		t.Fatal("key from TUNNEL_PRIVATE_KEY")
+	}
+	if _, err := m.RegenerateKey(); err == nil {
+		t.Fatal("a configured key must not be regenerated")
+	}
+}

@@ -82,8 +82,12 @@ The same image serves every site; `OIDC_ISSUER` empty means tunnels only.
   their default gateway).
 - **VPN gateway** — the above plus users (OIDC).
 
-Keys: `docker run --rm vpngw:latest keypair` (or *Generate key pair* in the
-panel). `make e2e-sites` runs the first two roles in containers.
+Keys: every node generates its own key pair on first start and keeps it
+(encrypted) in its database; give each site the other's public key from
+*Tunnels → This node*. *Regenerate* there replaces it (every site then needs
+the new public key). To manage keys yourself, set `TUNNEL_PRIVATE_KEY`
+(`docker run --rm vpngw:latest keypair` prints a pair).
+`make e2e-sites` runs the first two roles in containers.
 
 ## Configuration
 

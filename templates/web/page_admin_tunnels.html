@@ -11,7 +11,10 @@
     <dl class="kv">
       <dt>State</dt><dd>{{if $st.Running}}<span class="pill ok"><span class="dot"></span>running</span> <span class="faint">since {{ago $st.Since}}</span>{{else if $st.Peers}}<span class="pill bad"><span class="dot"></span>stopped</span>{{else}}<span class="pill">idle — no peers</span>{{end}}</dd>
       {{if $st.Error}}<dt>Error</dt><dd><span class="pill bad">{{$st.Error}}</span></dd>{{end}}
-      <dt>Public key</dt><dd><span class="mono" id="node-pub">{{$st.PublicKey}}</span> <button class="btn small" type="button" data-copy="node-pub">Copy</button></dd>
+      <dt>Public key</dt><dd><span class="mono" id="node-pub">{{$st.PublicKey}}</span>
+        <div class="row mt-8"><button class="btn small" type="button" data-copy="node-pub">Copy</button>
+        {{if $d.KeyConfigured}}<span class="faint">set with TUNNEL_PRIVATE_KEY</span>
+        {{else}}<form method="post" action="/admin/tunnels/regenerate-key" class="inline-form" data-confirm="Generate a new key pair for this node? All tunnels stay down until every site is given the new public key."><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn small danger">Regenerate</button></form>{{end}}</div></dd>
       <dt>Tunnel address</dt><dd><span class="mono">{{$d.Address}}</span>{{if $d.AddressAuto}} <span class="pill">automatic</span>{{end}} <span class="faint">sites that connect here get addresses from its /24</span></dd>
       <dt>Listen</dt><dd class="mono">{{if $d.Listen}}{{$d.Listen}} ({{$d.Transport}}){{else}}— (connects out only){{end}}</dd>
     </dl>
@@ -100,18 +103,8 @@
       <div><label for="pf-ep">Address of the site</label><input id="pf-ep" name="endpoint" value="{{$f.Endpoint}}" placeholder="dc1.example.com:444">
         <p class="hint">host:port if we connect to it. Empty if it connects to us{{if not $d.Listen}} (needs TUNNEL_LISTEN){{end}} — it then gets a tunnel address automatically.</p></div>
       <div class="span-2"><label for="pf-pub">Public key of the site</label>
-        <div class="input-with-button">
-          <input id="pf-pub" name="public_key" value="{{$f.PublicKey}}" required autocomplete="off" spellcheck="false">
-          <button class="btn small" type="button" data-genkey="/admin/tunnels/keypair" data-genkey-target="pf-pub" data-genkey-out="pf-keypair">Generate key pair</button>
-        </div>
-        <p class="hint">From the site's admin page, or generate a pair here for a new site.</p></div>
-      <input type="hidden" name="site_private" id="pf-priv-field" value="{{$f.SitePrivate}}">
-      <div class="keypair{{if not $f.SitePrivate}} hidden{{end}}" id="pf-keypair">
-        <div class="alert warn">
-          <b>Private key of the site</b> — put it into the site's <code>TUNNEL_PRIVATE_KEY</code>. It is not stored here and is shown only now.
-          <div class="secret-box mt-8"><span class="value mono" id="pf-priv">{{$f.SitePrivate}}</span><button class="btn small" type="button" data-copy="pf-priv">Copy</button></div>
-        </div>
-      </div>
+        <input id="pf-pub" name="public_key" value="{{$f.PublicKey}}" required autocomplete="off" spellcheck="false">
+        <p class="hint">Copy it from the site's Tunnels page (This node → Public key).</p></div>
     </fieldset>
 
     <fieldset class="grid grid-2">

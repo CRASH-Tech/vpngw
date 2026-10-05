@@ -1,7 +1,6 @@
 package admin
 
 import (
-	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
@@ -11,7 +10,6 @@ import (
 	"strings"
 
 	"vpngw/internal/config"
-	gpkeys "vpngw/internal/goproxy/keys"
 	"vpngw/internal/policy"
 	"vpngw/internal/portal"
 	"vpngw/internal/tunnels"
@@ -24,7 +22,7 @@ func (a *Admin) registerTunnels() {
 	m.HandleFunc("POST /admin/tunnels/delete", a.RequireAdmin(a.tunnelDelete))
 	m.HandleFunc("POST /admin/tunnels/toggle", a.RequireAdmin(a.tunnelToggle))
 	m.HandleFunc("POST /admin/tunnels/restart", a.RequireAdmin(a.tunnelRestart))
-	m.HandleFunc("POST /admin/tunnels/keypair", a.RequireAdmin(a.tunnelKeypair))
+	m.HandleFunc("POST /admin/tunnels/regenerate-key", a.RequireAdmin(a.tunnelRegenerateKey))
 	m.HandleFunc("POST /admin/tunnels/transit-gateway", a.RequireAdmin(a.tunnelTransitGateway))
 }
 
@@ -43,9 +41,6 @@ type peerForm struct {
 	Exit      bool
 	NAT       bool
 	Disabled  bool
-	// SitePrivate is a generated key of the site, kept visible until the
-	// peer is saved (it is never stored).
-	SitePrivate string
 }
 
 func formFromRequest(r *http.Request) peerForm {
@@ -64,7 +59,6 @@ func formFromRequest(r *http.Request) peerForm {
 		NAT:       r.FormValue("nat") == "1",
 		Disabled:  r.FormValue("disabled") == "1",
 
-		SitePrivate: strings.TrimSpace(r.FormValue("site_private")),
 	}
 }
 
@@ -101,7 +95,7 @@ func (a *Admin) renderTunnels(w http.ResponseWriter, r *http.Request, status int
 	}
 	nodeAddr, nodeAuto := t.NodeAddress()
 	data := map[string]any{"Status": st, "Routes": routes, "Transports": []string{"", "udp", "aead", "tls"},
-		"Listen": a.Cfg.Str("TUNNEL_LISTEN"), "Address": nodeAddr.String(), "AddressAuto": nodeAuto, "Transport": a.Cfg.Str("TUNNEL_TRANSPORT"),
+		"KeyConfigured": t.KeyConfigured(), "Listen": a.Cfg.Str("TUNNEL_LISTEN"), "Address": nodeAddr.String(), "AddressAuto": nodeAuto, "Transport": a.Cfg.Str("TUNNEL_TRANSPORT"),
 		"Gateways": a.gatewayUsage(), "TransitSources": prefixesString(a.Cfg.TransitSources()),
 		"TransitGateway": a.Cfg.Str("TUNNEL_TRANSIT_GATEWAY")}
 	var exits []string
@@ -269,19 +263,17 @@ func formPrefixes(v, field string, fail func(string)) ([]netip.Prefix, bool) {
 	return policy.Aggregate(out), true
 }
 
-// tunnelKeypair generates a key pair for a new site: the public key goes
-// into the form, the private key into the site's GOPROXY_PRIVATE_KEY. It
-// is not stored here.
-func (a *Admin) tunnelKeypair(w http.ResponseWriter, r *http.Request) {
-	priv, err := gpkeys.GeneratePrivateKey()
+// tunnelRegenerateKey replaces this node's generated key pair.
+func (a *Admin) tunnelRegenerateKey(w http.ResponseWriter, r *http.Request) {
+	pub, err := a.Hooks.Tunnels.RegenerateKey()
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		portal.Flash(w, "bad", "Key not regenerated: "+err.Error())
+		http.Redirect(w, r, "/admin/tunnels", http.StatusSeeOther)
 		return
 	}
-	a.Core.Audit("info", "admin.tunnels", a.actor(r), "", "", portal.ClientIP(r), "generated a key pair for a tunnel peer")
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(map[string]string{"private": priv.String(), "public": priv.Public().String()})
+	a.Core.Audit("warn", "admin.tunnels", a.actor(r), "", "", portal.ClientIP(r), "regenerated the tunnel node key, new public key "+pub)
+	portal.Flash(w, "warn", "New public key "+pub+". Tunnels stay down until every site has it (Edit site → Public key, or TUNNEL_PEER_<NAME>_PUBLIC_KEY).")
+	http.Redirect(w, r, "/admin/tunnels", http.StatusSeeOther)
 }
 
 func findPeer(t *tunnels.Manager, name string) (tunnels.Peer, bool) {
