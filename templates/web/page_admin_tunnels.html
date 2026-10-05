@@ -55,8 +55,8 @@
     <tbody>
     {{range $st.Peers}}
     <tr>
-      <td><b>{{.Name}}</b> <span class="faint mono">{{.Interface}}</span>{{if eq .Source "env"}} <span class="pill">env</span>{{end}}
-        <div class="key">{{.PublicKey}}</div></td>
+      <td><span class="nowrap"><b>{{.Name}}</b>{{if eq .Source "env"}} <span class="pill">env</span>{{end}}</span>
+        <div class="faint mono nowrap">{{.Interface}}</div></td>
       <td>{{if .Disabled}}<span class="pill">disabled</span>
           {{else if .Connected}}{{range .Links}}<div><span class="pill ok"><span class="dot"></span>{{.Direction}}</span> <span class="faint">{{.Remote}} · {{ago .Since}}{{if .LastRx}} · rx {{ago .LastRx}}{{end}}</span></div>{{end}}
           {{else}}<span class="pill bad"><span class="dot"></span>down</span>{{end}}

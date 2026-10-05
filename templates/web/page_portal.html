@@ -79,7 +79,7 @@
     <tbody>
     {{range $d.Logins}}
       <tr>
-        <td><span class="mono nowrap">{{.Login}}</span>{{if .Plain}}<div class="faint">without @group: networks of all groups, no internet</div>{{end}}</td>
+        <td><span class="mono nowrap">{{.Login}}</span></td>
         {{if .Profile}}
         <td>{{range .Profile.Allow}}<span class="tag">{{.}}</span>{{end}}</td>
         <td>{{range .Profile.DNS}}<span class="tag">{{.}}</span>{{else}}<span class="faint">—</span>{{end}}{{if .Profile.Domain}} <span class="faint">{{.Profile.Domain}}</span>{{end}}</td>
