@@ -222,6 +222,9 @@ func fmtTime(t time.Time) string {
 }
 
 func (c *Core) protocolEnabled(proto string) bool {
+	if !c.Cfg.VPNEnabled() {
+		return false
+	}
 	switch proto {
 	case config.AnyConnect:
 		return c.Cfg.Bool("ENABLE_ANYCONNECT")

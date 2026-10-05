@@ -39,6 +39,9 @@ type Options struct {
 	// PeerRoutes returns the subnets behind tunnel peers, routed for every
 	// VPN client.
 	PeerRoutes func() []PeerRoute
+	// TransitSources returns source networks whose forwarded traffic to
+	// peer subnets is routed into the tunnels.
+	TransitSources func() []netip.Prefix
 }
 
 type profileState struct {
@@ -48,14 +51,15 @@ type profileState struct {
 
 // Manager owns the vpngw table.
 type Manager struct {
-	mu       sync.Mutex
-	opt      Options
-	egress   string
-	profiles map[string]*profileState
-	sessions map[netip.Addr]string // client IP → profile id
-	gateways map[string]int        // gateway → index
-	run      func(ctx context.Context, name string, stdin string, args ...string) (string, error)
-	Log      []string // executed scripts in DryRun mode
+	mu         sync.Mutex
+	opt        Options
+	egress     string
+	profiles   map[string]*profileState
+	sessions   map[netip.Addr]string // client IP → profile id
+	gateways   map[string]int        // gateway → index
+	transitSig string                // transit sources applied to DOCKER-USER
+	run        func(ctx context.Context, name string, stdin string, args ...string) (string, error)
+	Log        []string // executed scripts in DryRun mode
 }
 
 // New creates a manager; call Init before use.
@@ -142,6 +146,7 @@ func (m *Manager) Init() error {
 	}
 	m.profiles = map[string]*profileState{}
 	m.sessions = map[netip.Addr]string{}
+	m.transitSig = "-"
 	if err := m.nft(m.baseScript()); err != nil {
 		return err
 	}
@@ -195,6 +200,8 @@ table inet %[1]s {
 	set pools { type ipv4_addr; flags interval; elements = { %[2]s } }
 	map sess { type ipv4_addr : verdict; }
 	map sessmark { type ipv4_addr : mark; }
+	set transit_src { type ipv4_addr; flags interval; auto-merge; }
+	set tunnel_dst { type ipv4_addr; flags interval; auto-merge; }
 	chain forward {
 		type filter hook forward priority filter - 10; policy accept;
 		%[3]s
@@ -206,13 +213,14 @@ table inet %[1]s {
 	chain steer {
 		type filter hook prerouting priority mangle; policy accept;
 		ip saddr @pools meta mark set ip saddr map @sessmark
+		ip saddr @transit_src ip daddr @tunnel_dst meta mark set 0x%[5]x
 	}
 	chain postrouting {
 		type nat hook postrouting priority srcnat; policy accept;
 		%[4]s
 	}
 }
-`, table, setElems(m.opt.Pools), c2c, m.postroutingRule())
+`, table, setElems(m.opt.Pools), c2c, m.postroutingRule(), markBase)
 }
 
 // Reconfigure updates NAT and client-to-client settings without touching sessions.
@@ -443,4 +451,7 @@ func (m *Manager) Shutdown() {
 	defer m.mu.Unlock()
 	_ = m.nft(fmt.Sprintf("add table inet %[1]s\ndelete table inet %[1]s\n", table))
 	m.cleanupRules()
+	if m.opt.DockerCompat && !m.opt.DryRun {
+		m.dockerTransit(nil)
+	}
 }

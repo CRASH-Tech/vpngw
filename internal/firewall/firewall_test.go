@@ -74,3 +74,19 @@ func TestTunnelGateway(t *testing.T) {
 		t.Fatal("tunnel interfaces must not be masqueraded by nftables (goproxy NATs them)")
 	}
 }
+
+func TestTransit(t *testing.T) {
+	m := New(Options{Pools: []netip.Prefix{netip.MustParsePrefix("10.250.0.0/20")}, DryRun: true,
+		PeerRoutes:     func() []PeerRoute { return []PeerRoute{{Prefix: netip.MustParsePrefix("10.6.0.0/16"), Dev: "gp-lat"}} },
+		TransitSources: func() []netip.Prefix { return []netip.Prefix{netip.MustParsePrefix("192.168.10.0/24")} },
+	})
+	_ = m.Init()
+	all := strings.Join(m.Log, "\n")
+	for _, want := range []string{"ip saddr @transit_src ip daddr @tunnel_dst meta mark set 0x76670000",
+		"add element inet vpngw transit_src { 192.168.10.0/24 }", "add element inet vpngw tunnel_dst { 10.6.0.0/16 }",
+		"route replace 10.6.0.0/16 dev gp-lat table 15100"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("missing %q in:\n%s", want, all)
+		}
+	}
+}

@@ -41,17 +41,17 @@ type Def struct {
 
 // Defs lists all settings. The key doubles as the environment variable name.
 var Defs = []Def{
-	{Key: "VPN_HOSTNAME", Required: true, Group: "General", Help: "Public DNS name of the VPN endpoint (certificate name, IKEv2 identity).", Restart: true},
+	{Key: "VPN_HOSTNAME", Group: "General", Help: "Public DNS name of the VPN endpoint (certificate name, IKEv2 identity). Empty: PORTAL_HOSTNAME.", Restart: true},
 	{Key: "VPN_ENDPOINTS", Group: "General", Help: "More addresses clients may connect to, comma separated, optionally labelled: Riga=vpn-riga.example.com, vpn2.example.com. VPN_HOSTNAME is always first. The certificate must cover them for AnyConnect and IKEv2."},
-	{Key: "PORTAL_HOSTNAME", Required: true, Group: "General", Help: "DNS name of the user portal. If equal to VPN_HOSTNAME the portal listens on PORTAL_PORT.", Restart: true},
+	{Key: "PORTAL_HOSTNAME", Required: true, Group: "General", Help: "DNS name of the portal and admin panel. If equal to VPN_HOSTNAME (with VPN enabled) the portal listens on PORTAL_PORT.", Restart: true},
 	{Key: "PORTAL_PORT", Default: "8443", Kind: Int, Group: "General", Help: "Portal HTTPS port used when portal and VPN share one hostname.", Restart: true},
 	{Key: "DATA_DIR", Default: "/data", Group: "General", Help: "State directory (database, keys, generated configs).", Restart: true},
 	{Key: "LOG_LEVEL", Default: "info", Group: "General", Help: "debug, info, warn or error."},
 	{Key: "DEV_MODE", Default: "false", Kind: Bool, Group: "General", Help: "Development mode: self-signed certificates are acceptable.", Restart: true},
 
-	{Key: "OIDC_ISSUER", Required: true, Group: "OIDC", Help: "Issuer URL (discovery is fetched from <issuer>/.well-known/openid-configuration).", Restart: true},
-	{Key: "OIDC_CLIENT_ID", Required: true, Group: "OIDC", Restart: true},
-	{Key: "OIDC_CLIENT_SECRET", Required: true, Kind: Secret, Group: "OIDC", Restart: true},
+	{Key: "OIDC_ISSUER", Group: "OIDC", Help: "Issuer URL (discovery is fetched from <issuer>/.well-known/openid-configuration). Empty: no VPN for users (AnyConnect, OpenVPN, IKEv2 off) — only tunnels to remote sites.", Restart: true},
+	{Key: "OIDC_CLIENT_ID", Group: "OIDC", Help: "Required with OIDC_ISSUER.", Restart: true},
+	{Key: "OIDC_CLIENT_SECRET", Kind: Secret, Group: "OIDC", Help: "Required with OIDC_ISSUER.", Restart: true},
 	{Key: "OIDC_ID_TOKEN_DECRYPTION_KEY", Kind: Secret, Group: "OIDC", Help: "PEM private key (or file path) when the IdP encrypts ID tokens (JWE). Better: disable ID token encryption in the IdP.", Restart: true},
 	{Key: "OIDC_SCOPES_EXTRA", Group: "OIDC", Help: "Additional scopes, space separated (for example: groups)."},
 	{Key: "OIDC_USERNAME_CLAIM", Default: "preferred_username", Group: "OIDC"},
@@ -61,7 +61,7 @@ var Defs = []Def{
 	{Key: "OIDC_GRACE_PERIOD", Default: "15m", Kind: Duration, Group: "OIDC", Help: "How long sessions survive while the IdP is unreachable."},
 	{Key: "OIDC_MAX_CONCURRENCY", Default: "10", Kind: Int, Group: "OIDC", Help: "Maximum parallel refresh requests."},
 	{Key: "OIDC_INTROSPECTION", Default: "false", Kind: Bool, Group: "OIDC", Help: "Also check access tokens with RFC 7662 introspection."},
-	{Key: "ADMIN_GROUP", Required: true, Group: "OIDC", Help: "IdP group whose members may use the admin panel."},
+	{Key: "ADMIN_GROUP", Group: "OIDC", Help: "IdP group whose members may use the admin panel. Required with OIDC_ISSUER."},
 	{Key: "ADMIN_MAX_AUTH_AGE", Default: "12h", Kind: Duration, Group: "OIDC", Help: "Admin actions require an IdP login not older than this."},
 
 	{Key: "EMERGENCY_USER", Required: true, Group: "Emergency admin", Help: "Local administrator that works without the IdP (portal and all VPN protocols).", Restart: true},
@@ -93,11 +93,12 @@ var Defs = []Def{
 	{Key: "TUNNEL_MTU", Default: "1320", Kind: Int, Group: "Tunnels", Restart: true},
 	{Key: "TUNNEL_IFNAME", Default: "gp0", Group: "Tunnels", Help: "Name of the node TUN (peers get gp-<name> each).", Restart: true},
 	{Key: "TUNNEL_TLS_INSECURE", Default: "true", Kind: Bool, Group: "Tunnels", Help: "Accept self-signed certificates of tls peers.", Restart: true},
+	{Key: "TUNNEL_TRANSIT_SOURCES", Group: "Tunnels", Help: "Source networks whose forwarded traffic (devices using this host as gateway) is routed into the tunnels to the peers' subnets, e.g. 192.168.10.0/24. The host's own traffic is never routed into tunnels."},
 	{Key: "TUNNEL_LOG_CONNECTIONS", Default: "false", Kind: Bool, Group: "Tunnels", Help: "Log every new connection through the tunnels.", Restart: true},
 
 	{Key: "TLS_CERT_FILE", Group: "Certificates", Help: "PEM certificate chain. Empty: <DATA_DIR>/tls/tls.crt. Watched for changes."},
 	{Key: "TLS_KEY_FILE", Group: "Certificates", Help: "PEM private key. Empty: <DATA_DIR>/tls/tls.key."},
-	{Key: "ACME_ENABLED", Default: "auto", Group: "Certificates", Help: "auto: use Let's Encrypt when no certificate file is present; true/false to force."},
+	{Key: "ACME_ENABLED", Default: "false", Group: "Certificates", Help: "true: get a Let's Encrypt certificate (HTTP-01 on port 80) when no certificate file is present; auto: the same unless DEV_MODE."},
 	{Key: "ACME_EMAIL", Group: "Certificates"},
 	{Key: "ACME_STAGING", Default: "false", Kind: Bool, Group: "Certificates"},
 
@@ -234,6 +235,14 @@ func Validate(d *Def, v string) error {
 		_, err := ParsePools(v)
 		return err
 	}
+	if d.Key == "TUNNEL_TRANSIT_SOURCES" {
+		for _, item := range SplitList(v) {
+			if p, err := netip.ParsePrefix(item); err != nil || !p.Addr().Is4() {
+				return fmt.Errorf("%q: need IPv4 CIDRs", item)
+			}
+		}
+		return nil
+	}
 	if d.Key == "VPN_ENDPOINTS" {
 		_, err := ParseEndpoints(v)
 		return err
@@ -265,7 +274,17 @@ func (c *Config) EnvValue(key string) (string, bool) {
 	return v, ok && v != ""
 }
 
-func (c *Config) Str(key string) string { v, _ := c.Resolve(key); return v }
+func (c *Config) Str(key string) string {
+	v, _ := c.Resolve(key)
+	if v == "" && key == "VPN_HOSTNAME" {
+		v, _ = c.Resolve("PORTAL_HOSTNAME")
+	}
+	return v
+}
+
+// VPNEnabled reports whether user VPN (OIDC sign-in with AnyConnect,
+// OpenVPN and IKEv2) is configured. Without it only tunnels run.
+func (c *Config) VPNEnabled() bool { return c.Str("OIDC_ISSUER") != "" }
 
 func (c *Config) Int(key string) int {
 	v, _ := c.Resolve(key)
@@ -315,6 +334,13 @@ func (c *Config) CheckRequired() []string {
 	for _, d := range Defs {
 		if d.Required && c.Str(d.Key) == "" {
 			missing = append(missing, d.Key)
+		}
+	}
+	if c.VPNEnabled() {
+		for _, k := range []string{"OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET", "ADMIN_GROUP"} {
+			if c.Str(k) == "" {
+				missing = append(missing, k+" (required with OIDC_ISSUER)")
+			}
 		}
 	}
 	return missing
@@ -388,9 +414,10 @@ func (c *Config) Pools() map[string]netip.Prefix {
 	return p
 }
 
-// PortalSeparatePort reports whether the portal needs its own port.
+// PortalSeparatePort reports whether the portal needs its own port: port
+// 443 also serves AnyConnect, and both use the same name.
 func (c *Config) PortalSeparatePort() bool {
-	return strings.EqualFold(c.Str("PORTAL_HOSTNAME"), c.Str("VPN_HOSTNAME"))
+	return c.VPNEnabled() && c.Bool("ENABLE_ANYCONNECT") && strings.EqualFold(c.Str("PORTAL_HOSTNAME"), c.Str("VPN_HOSTNAME"))
 }
 
 // PortalURL is the external base URL of the portal.
@@ -466,6 +493,17 @@ func (c *Config) Endpoints() []Endpoint {
 		}
 		if !dup {
 			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// TransitSources returns TUNNEL_TRANSIT_SOURCES.
+func (c *Config) TransitSources() []netip.Prefix {
+	var out []netip.Prefix
+	for _, item := range c.List("TUNNEL_TRANSIT_SOURCES") {
+		if p, err := netip.ParsePrefix(item); err == nil && p.Addr().Is4() {
+			out = append(out, p.Masked())
 		}
 	}
 	return out

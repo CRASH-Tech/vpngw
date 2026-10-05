@@ -80,13 +80,13 @@ func (m *Manager) syncPeerRoutes() {
 	if err := m.ensureRule(ruleMain, "fwmark", mark, "lookup", "main", "suppress_prefixlength", "0"); err != nil {
 		slog.Error("routing rule", "err", err)
 	}
-	if m.opt.PeerRoutes == nil {
-		return
-	}
 	want := map[string]string{}
-	for _, r := range m.opt.PeerRoutes() {
-		want[r.Prefix.Masked().String()] = r.Dev
+	if m.opt.PeerRoutes != nil {
+		for _, r := range m.opt.PeerRoutes() {
+			want[r.Prefix.Masked().String()] = r.Dev
+		}
 	}
+	m.syncTransit(want)
 	tbl := fmt.Sprint(tablePeers)
 	prefixes := make([]string, 0, len(want))
 	for p := range want {
@@ -130,6 +130,63 @@ func (m *Manager) syncPeerRoutes() {
 			args = append(args, "unreachable")
 		}
 		_, _ = m.ip(append(args, r.Dst, "table", tbl)...)
+	}
+}
+
+// syncTransit marks forwarded traffic from TUNNEL_TRANSIT_SOURCES to peer
+// subnets (sets transit_src and tunnel_dst, one nft transaction) and lets
+// it through Docker's FORWARD chain. Called with m.mu held.
+func (m *Manager) syncTransit(peerSubnets map[string]string) {
+	var srcs []netip.Prefix
+	if m.opt.TransitSources != nil {
+		srcs = m.opt.TransitSources()
+	}
+	dst := make([]string, 0, len(peerSubnets))
+	for p := range peerSubnets {
+		dst = append(dst, p)
+	}
+	sort.Strings(dst)
+	var b strings.Builder
+	fmt.Fprintf(&b, "flush set inet %s transit_src\nflush set inet %s tunnel_dst\n", table, table)
+	if len(srcs) > 0 {
+		fmt.Fprintf(&b, "add element inet %s transit_src { %s }\n", table, setElems(srcs))
+	}
+	if len(dst) > 0 {
+		fmt.Fprintf(&b, "add element inet %s tunnel_dst { %s }\n", table, strings.Join(dst, ", "))
+	}
+	_ = m.nft(b.String())
+
+	sig := setElems(srcs)
+	if !m.opt.DockerCompat || sig == m.transitSig {
+		return
+	}
+	m.transitSig = sig
+	m.dockerTransit(srcs)
+}
+
+// dockerTransit replaces the DOCKER-USER rules (comment vpngw-transit)
+// that accept transit traffic into the tunnels and its replies.
+func (m *Manager) dockerTransit(srcs []netip.Prefix) {
+	ctx := context.Background()
+	out, err := m.run(ctx, "iptables", "", "-w", "-S", "DOCKER-USER")
+	if err != nil {
+		return // no Docker
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "-A DOCKER-USER ") && strings.Contains(line, "vpngw-transit") {
+			args := strings.Fields(strings.Replace(line, "-A ", "-D ", 1))
+			_, _ = m.run(ctx, "iptables", "", append([]string{"-w"}, args...)...)
+		}
+	}
+	for _, p := range srcs {
+		for _, rule := range [][]string{
+			{"-s", p.String(), "-o", "gp-+", "-m", "comment", "--comment", "vpngw-transit", "-j", "ACCEPT"},
+			{"-d", p.String(), "-i", "gp-+", "-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED", "-m", "comment", "--comment", "vpngw-transit", "-j", "ACCEPT"},
+		} {
+			if _, err := m.run(ctx, "iptables", "", append([]string{"-w", "-I", "DOCKER-USER", "1"}, rule...)...); err != nil {
+				slog.Warn("cannot add DOCKER-USER transit rule", "err", err)
+			}
+		}
 	}
 }
 

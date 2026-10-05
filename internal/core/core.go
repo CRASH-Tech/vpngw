@@ -344,7 +344,9 @@ func (c *Core) SyncProfiles() {
 func (c *Core) Start(ctx context.Context) {
 	go c.pollLoop(ctx)
 	go c.persistLoop(ctx)
-	go c.revalidateLoop(ctx)
+	if c.Cfg.VPNEnabled() {
+		go c.revalidateLoop(ctx)
+	}
 	go c.housekeepingLoop(ctx)
 }
 

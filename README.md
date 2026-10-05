@@ -32,6 +32,27 @@ application generates it, starts the servers and reloads them.
 - Certificates: operator file (reloaded on change), upload in the panel,
   Let's Encrypt (HTTP-01) or a temporary self-signed certificate.
 
+## Modes
+
+- **VPN gateway** (`OIDC_ISSUER` set): user portal, AnyConnect, OpenVPN,
+  IKEv2 and tunnels to remote sites.
+- **Tunnel gateway** (`OIDC_ISSUER` empty): only the tunnels to remote sites
+  run; ocserv, OpenVPN and strongSwan are not started. The admin panel is on
+  port 443 for the local administrator (`EMERGENCY_USER`/`EMERGENCY_PASS`).
+  Forwarded traffic from `TUNNEL_TRANSIT_SOURCES` is routed into the tunnels;
+  the host's own traffic is not. Minimal configuration:
+
+```yaml
+    environment:
+      PORTAL_HOSTNAME: gw.example.com
+      EMERGENCY_USER: admin
+      EMERGENCY_PASS: change-me
+      TUNNEL_TRANSIT_SOURCES: 192.168.10.0/24
+      TUNNEL_PEER_DC1_PUBLIC_KEY: ...
+      TUNNEL_PEER_DC1_ENDPOINT: dc1.example.com:444
+      TUNNEL_PEER_DC1_SUBNETS: 10.6.0.0/16
+```
+
 ## Quick start
 
 1. Configure the IdP — for Authentik follow [docs/authentik.md](docs/authentik.md)
@@ -58,7 +79,8 @@ services:
       ADMIN_GROUP: vpn-admins
       EMERGENCY_USER: superadmin
       EMERGENCY_PASS: change-me-too
-      ACME_EMAIL: admin@example.com              # optional, for Let's Encrypt
+      ACME_ENABLED: "true"                       # optional: Let's Encrypt (off by default)
+      ACME_EMAIL: admin@example.com
 ```
 
 4. `docker compose up -d`, open the portal and sign in.
@@ -94,13 +116,14 @@ environment until it is reset. Defaults:
 | `ENABLE_ANYCONNECT` / `ENABLE_OPENVPN` / `ENABLE_IKEV2` | `true` | protocols |
 | `IKEV2_LOCAL_ID` | `auto` | IKE identity (see below) |
 | `IKEV2_KERNEL_LIBIPSEC` | `false` | userspace IPsec instead of XFRM |
-| `ACME_ENABLED` / `ACME_STAGING` / `ACME_EMAIL` | `auto` / `false` | Let's Encrypt |
+| `ACME_ENABLED` / `ACME_STAGING` / `ACME_EMAIL` | `false` / `false` | Let's Encrypt (HTTP-01 on port 80) when no certificate file is present |
 | `TLS_CERT_FILE` / `TLS_KEY_FILE` | `/data/tls/tls.{crt,key}` | operator certificate |
 | `MASTER_KEY` | generated in `/data/master.key` | encryption of secrets |
 | `AUTH_FAIL_LIMIT` / `AUTH_FAIL_WINDOW` / `AUTH_BLOCK_DURATION` | `10` / `5m` / `15m` | brute-force protection |
 | `AUDIT_RETENTION_DAYS` | `90` | journal retention |
 | `METRICS_TOKEN` | | bearer token for `/metrics` from non-local addresses |
 | `TUNNEL_*`, `TUNNEL_PEER_<NAME>_*` | | tunnels to remote sites, see [docs/tunnels.md](docs/tunnels.md) |
+| `TUNNEL_TRANSIT_SOURCES` | | source networks whose forwarded traffic is routed into the tunnels |
 | `LOG_LEVEL` | `info` | |
 
 The full list with descriptions is in the admin panel and in

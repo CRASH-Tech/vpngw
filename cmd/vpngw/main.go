@@ -170,6 +170,7 @@ func run() error {
 			}
 			return firewall.Target{}
 		},
+		TransitSources: cfg.TransitSources,
 		PeerRoutes: func() []firewall.PeerRoute {
 			var out []firewall.PeerRoute
 			for _, r := range tun.Routes() {
@@ -194,77 +195,86 @@ func run() error {
 		UsernameClaim: cfg.Str("OIDC_USERNAME_CLAIM"), GroupsClaim: cfg.Str("OIDC_GROUPS_CLAIM"), RoutesClaim: cfg.Str("OIDC_ROUTES_CLAIM"),
 		DecryptionKey: cfg.Str("OIDC_ID_TOKEN_DECRYPTION_KEY"),
 	})
-	go func() {
-		if err := oc.Ready(ctx); err != nil {
-			slog.Warn("identity provider discovery failed, will retry on demand", "err", err)
-		}
-	}()
+	vpn := cfg.VPNEnabled()
+	if vpn {
+		go func() {
+			if err := oc.Ready(ctx); err != nil {
+				slog.Warn("identity provider discovery failed, will retry on demand", "err", err)
+			}
+		}()
+	} else {
+		slog.Info("OIDC_ISSUER is not set: user VPN (AnyConnect, OpenVPN, IKEv2) is off, only tunnels run")
+	}
 
 	c := core.New(cfg, st, master, box, oc, fw)
 
-	// 4. Backends.
-	rad := radius.New(c)
-	rad.ServerName = cfg.Str("VPN_HOSTNAME")
-	if err := rad.Start(ctx); err != nil {
-		return err
-	}
+	// 4. Backends (only with user VPN).
 	configs := backend.NewConfigs(st)
 	var procs []*supervisor.Process
 	byProto := map[string]*supervisor.Process{}
-
-	ca, err := pki.LoadOrCreate(st, box)
-	if err != nil {
-		return fmt.Errorf("pki: %w", err)
-	}
-	self, _ := os.Executable()
-	ovpn := &openvpn.Backend{Core: c, Cfg: cfg, Configs: configs, CA: ca, Dir: filepath.Join(dataDir, "openvpn"), RunDir: runDir, SelfBin: self}
-	if err := ovpn.Setup(); err != nil {
-		return fmt.Errorf("openvpn: %w", err)
-	}
-	ocs := &ocserv.Backend{Core: c, Cfg: cfg, Configs: configs, Radius: rad, Dir: filepath.Join(dataDir, "run", "ocserv"),
-		RunDir: filepath.Join(runDir, "ocserv"), CertFile: tlsm.RuntimeCert(), KeyFile: tlsm.RuntimeKey()}
-	if err := ocs.Setup(); err != nil {
-		return fmt.Errorf("ocserv: %w", err)
-	}
-	sw := &strongswan.Backend{Core: c, Cfg: cfg, Configs: configs, Radius: rad, Dir: filepath.Join(dataDir, "run", "strongswan"),
-		RunDir: runDir, CertFile: tlsm.RuntimeCert(), KeyFile: tlsm.RuntimeKey(), Identity: tlsm.IKEIdentity}
-	if err := sw.Setup(); err != nil {
-		return fmt.Errorf("strongswan: %w", err)
-	}
-	c.RegisterBackend(ocs)
-	c.RegisterBackend(ovpn)
-	c.RegisterBackend(sw)
-	if cfg.Bool("ENABLE_ANYCONNECT") {
-		p := ocs.Process()
-		procs = append(procs, p)
-		byProto[config.AnyConnect] = p
-	}
-	if cfg.Bool("ENABLE_OPENVPN") {
-		p := ovpn.Process()
-		procs = append(procs, p)
-		byProto[config.OpenVPN] = p
-		go ovpn.Run(ctx)
-	}
-	if cfg.Bool("ENABLE_IKEV2") {
-		p := sw.Process()
-		procs = append(procs, p)
-		byProto[config.IKEv2] = p
-		go sw.Run(ctx)
-	}
-	for _, p := range procs {
-		go p.Run(ctx)
+	var ovpn *openvpn.Backend
+	var ocs *ocserv.Backend
+	var sw *strongswan.Backend
+	if vpn {
+		rad := radius.New(c)
+		rad.ServerName = cfg.Str("VPN_HOSTNAME")
+		if err := rad.Start(ctx); err != nil {
+			return err
+		}
+		ca, err := pki.LoadOrCreate(st, box)
+		if err != nil {
+			return fmt.Errorf("pki: %w", err)
+		}
+		self, _ := os.Executable()
+		ovpn = &openvpn.Backend{Core: c, Cfg: cfg, Configs: configs, CA: ca, Dir: filepath.Join(dataDir, "openvpn"), RunDir: runDir, SelfBin: self}
+		if err := ovpn.Setup(); err != nil {
+			return fmt.Errorf("openvpn: %w", err)
+		}
+		ocs = &ocserv.Backend{Core: c, Cfg: cfg, Configs: configs, Radius: rad, Dir: filepath.Join(dataDir, "run", "ocserv"),
+			RunDir: filepath.Join(runDir, "ocserv"), CertFile: tlsm.RuntimeCert(), KeyFile: tlsm.RuntimeKey()}
+		if err := ocs.Setup(); err != nil {
+			return fmt.Errorf("ocserv: %w", err)
+		}
+		sw = &strongswan.Backend{Core: c, Cfg: cfg, Configs: configs, Radius: rad, Dir: filepath.Join(dataDir, "run", "strongswan"),
+			RunDir: runDir, CertFile: tlsm.RuntimeCert(), KeyFile: tlsm.RuntimeKey(), Identity: tlsm.IKEIdentity}
+		if err := sw.Setup(); err != nil {
+			return fmt.Errorf("strongswan: %w", err)
+		}
+		c.RegisterBackend(ocs)
+		c.RegisterBackend(ovpn)
+		c.RegisterBackend(sw)
+		if cfg.Bool("ENABLE_ANYCONNECT") {
+			p := ocs.Process()
+			procs = append(procs, p)
+			byProto[config.AnyConnect] = p
+		}
+		if cfg.Bool("ENABLE_OPENVPN") {
+			p := ovpn.Process()
+			procs = append(procs, p)
+			byProto[config.OpenVPN] = p
+			go ovpn.Run(ctx)
+		}
+		if cfg.Bool("ENABLE_IKEV2") {
+			p := sw.Process()
+			procs = append(procs, p)
+			byProto[config.IKEv2] = p
+			go sw.Run(ctx)
+		}
+		for _, p := range procs {
+			go p.Run(ctx)
+		}
+		tlsm.OnChange(func() {
+			if err := ocs.Reload(context.Background()); err != nil {
+				slog.Warn("ocserv reload failed", "err", err)
+			}
+			sw.ReloadCertificate()
+		})
 	}
 	restartBackend := func(proto string) {
 		if p, ok := byProto[proto]; ok {
 			p.Restart()
 		}
 	}
-	tlsm.OnChange(func() {
-		if err := ocs.Reload(context.Background()); err != nil {
-			slog.Warn("ocserv reload failed", "err", err)
-		}
-		sw.ReloadCertificate()
-	})
 	cfg.OnChange(func(keys []string) {
 		restart := map[string]bool{}
 		restartTunnels := false
@@ -272,6 +282,9 @@ func run() error {
 			switch k {
 			case "LOG_LEVEL":
 				logx.SetLevel(cfg.Str("LOG_LEVEL"))
+			case "TUNNEL_TRANSIT_SOURCES":
+				fw.Reconcile()
+				continue
 			case "CLIENT_TO_CLIENT", "VPN_EGRESS_IFACE":
 				if err := fw.Reconfigure(cfg.Str("VPN_EGRESS_IFACE"), cfg.Bool("CLIENT_TO_CLIENT")); err != nil {
 					slog.Error("firewall reconfigure", "err", err)
@@ -283,7 +296,9 @@ func run() error {
 			case "IKEV2_KERNEL_LIBIPSEC":
 				restart[config.IKEv2] = true
 			case "IKEV2_LOCAL_ID":
-				sw.ReloadCertificate()
+				if sw != nil {
+					sw.ReloadCertificate()
+				}
 			case "EMERGENCY_ROUTES", "EMERGENCY_GATEWAY":
 				c.EmergencyPolicyChanged()
 			case "TLS_CERT_FILE", "TLS_KEY_FILE":
@@ -303,8 +318,11 @@ func run() error {
 	})
 
 	// 5. Portal and admin panel.
-	srv, err := portal.New(portal.Deps{Core: c, Cfg: cfg, Store: st, OIDC: oc, TLS: tlsm, Configs: configs, Processes: procs,
-		OVPNProfile: ovpn.Profile, Version: version})
+	deps := portal.Deps{Core: c, Cfg: cfg, Store: st, OIDC: oc, TLS: tlsm, Configs: configs, Processes: procs, Version: version}
+	if ovpn != nil {
+		deps.OVPNProfile = ovpn.Profile
+	}
+	srv, err := portal.New(deps)
 	if err != nil {
 		return err
 	}
@@ -314,7 +332,7 @@ func run() error {
 		FirewallRuleset:  fw.Ruleset,
 		Gateways:         fw.GatewayStatus,
 		EgressIface:      fw.EgressIface,
-		StrongswanConns:  sw.LoadedProfiles,
+		StrongswanConns:  strongswanConns(sw),
 		Tunnels:          tun,
 		PeerRoutes:       fw.PeerRoutesStatus,
 	})
@@ -332,25 +350,32 @@ func run() error {
 		return err
 	}
 	router := &sni.Router{Backend: fmt.Sprintf("127.0.0.1:%d", ocserv.TCPPort)}
-	if cfg.PortalSeparatePort() {
+	switch {
+	case !vpn:
+		// No AnyConnect: the portal (admin panel) owns port 443.
+		go serveTLS(httpSrv, l443)
+		slog.Info("admin panel listening", "url", cfg.PortalURL())
+	case cfg.PortalSeparatePort():
 		lp, err := net.Listen("tcp", fmt.Sprintf(":%d", cfg.Int("PORTAL_PORT")))
 		if err != nil {
 			return err
 		}
 		go serveTLS(httpSrv, lp)
 		slog.Info("portal listening", "url", cfg.PortalURL())
-	} else {
+	default:
 		portalL := sni.NewChanListener(l443.Addr())
 		router.Portal = portalL
 		router.PortalHost = func() string { return cfg.Str("PORTAL_HOSTNAME") }
 		go serveTLS(httpSrv, portalL)
 		slog.Info("portal listening via SNI router", "url", cfg.PortalURL())
 	}
-	go func() {
-		if err := router.Serve(l443); err != nil && !errors.Is(err, net.ErrClosed) {
-			slog.Error("sni router stopped", "err", err)
-		}
-	}()
+	if vpn {
+		go func() {
+			if err := router.Serve(l443); err != nil && !errors.Is(err, net.ErrClosed) {
+				slog.Error("sni router stopped", "err", err)
+			}
+		}()
+	}
 	go func() {
 		h80 := &http.Server{Addr: ":80", ReadHeaderTimeout: 10 * time.Second, Handler: tlsm.HTTPHandler(func(r *http.Request) string {
 			return cfg.PortalURL() + r.URL.RequestURI()
@@ -379,6 +404,13 @@ func run() error {
 	c.Shutdown()
 	time.Sleep(500 * time.Millisecond)
 	return nil
+}
+
+func strongswanConns(sw *strongswan.Backend) func() []string {
+	if sw == nil {
+		return nil
+	}
+	return sw.LoadedProfiles
 }
 
 func serveTLS(s *http.Server, l net.Listener) {

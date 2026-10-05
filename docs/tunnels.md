@@ -33,6 +33,20 @@ Routing rules (installed by vpngw, priorities 15000–15999):
 15010+i fwmark 0x7667000i            lookup 15100+i                     # vpnGateway i: default dev gp-<peer>
 ```
 
+## Transit traffic
+
+Devices that use this host as their gateway (a LAN behind it) can reach the
+peers' subnets too: list their networks in `TUNNEL_TRANSIT_SOURCES`
+(e.g. `192.168.10.0/24`). Forwarded packets from these sources to a peer
+subnet are marked in the `steer` chain (sets `transit_src` and `tunnel_dst`)
+and follow rule 15000 into the tunnel; with `NAT` the site sees them as this
+node. Other sources and the host's own traffic keep the host's normal routes.
+With Docker installed, vpngw adds `DOCKER-USER` rules (comment
+`vpngw-transit`) so these packets pass Docker's `FORWARD` policy.
+
+Without `OIDC_ISSUER` the gateway runs only the tunnels (no AnyConnect,
+OpenVPN or IKEv2); transit is then the way traffic uses them.
+
 ## Configuration
 
 Peers can be added in the admin panel (*Tunnels*) or with environment

@@ -111,6 +111,10 @@ func (a *Admin) filteredSessions(r *http.Request) ([]core.Session, sessionTotals
 }
 
 func (a *Admin) sessions(w http.ResponseWriter, r *http.Request) {
+	if !a.Cfg.VPNEnabled() {
+		http.Redirect(w, r, "/admin/tunnels", http.StatusSeeOther)
+		return
+	}
 	list, totals := a.filteredSessions(r)
 	a.Render(w, r, http.StatusOK, "admin_sessions", &portal.Page{Title: "Sessions", Nav: "sessions", Data: map[string]any{
 		"Sessions": list, "Totals": totals, "User": r.URL.Query().Get("user"), "Protocol": r.URL.Query().Get("protocol"),

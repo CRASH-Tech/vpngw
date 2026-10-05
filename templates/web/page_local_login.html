@@ -2,14 +2,16 @@
 <div class="hero">
   <div class="card glass left">
     <div class="logo"></div>
-    <h1 class="center">Emergency sign-in</h1>
+    {{if .VPN}}<h1 class="center">Emergency sign-in</h1>
     <p class="muted center">Local administrator account that works without the identity provider.</p>
+    {{else}}<h1 class="center">Tunnel Gateway</h1>
+    <p class="muted center">Sign in with the administrator account (EMERGENCY_USER).</p>{{end}}
     <form method="post" action="/login/local" class="mt-22">
       <div class="field"><label for="u">User name</label><input id="u" name="username" autocomplete="username" required autofocus></div>
       <div class="field"><label for="p">Password</label><input id="p" name="password" type="password" autocomplete="current-password" required></div>
       <button class="btn primary w-full">Sign in</button>
     </form>
-    <p class="faint center mt-16"><a href="/">Back to SSO sign-in</a></p>
+    {{if .VPN}}<p class="faint center mt-16"><a href="/">Back to SSO sign-in</a></p>{{end}}
   </div>
 </div>
 {{end}}

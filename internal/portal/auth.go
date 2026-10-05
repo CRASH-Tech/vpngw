@@ -32,6 +32,15 @@ func safeReturn(r string) string {
 
 func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 	sess := s.CurrentSession(r)
+	if !s.Cfg.VPNEnabled() {
+		// Tunnels only: the site is the admin panel.
+		if sess == nil {
+			s.Render(w, r, http.StatusOK, "local_login", &Page{Title: "Sign in"})
+		} else {
+			http.Redirect(w, r, "/admin/tunnels", http.StatusSeeOther)
+		}
+		return
+	}
 	if sess == nil {
 		_, idpErr := s.OIDC.Health()
 		s.Render(w, r, http.StatusOK, "login", &Page{Title: "Sign in", Data: map[string]any{"IdPError": idpErr != nil}})
@@ -41,6 +50,10 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	if !s.Cfg.VPNEnabled() {
+		s.Error(w, r, http.StatusNotFound, "Single sign-on is not configured (OIDC_ISSUER is empty).")
+		return
+	}
 	req := oidc.AuthRequest{
 		State:    secret.RandomToken(24),
 		Nonce:    secret.RandomToken(24),
@@ -150,6 +163,10 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Core.Audit("info", "portal.login", user, user, "", ip, "emergency administrator signed in")
+	if !s.Cfg.VPNEnabled() {
+		http.Redirect(w, r, "/admin/tunnels", http.StatusSeeOther)
+		return
+	}
 	http.Redirect(w, r, "/admin", http.StatusSeeOther)
 }
 
