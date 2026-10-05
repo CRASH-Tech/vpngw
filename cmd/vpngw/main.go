@@ -27,6 +27,7 @@ import (
 	"vpngw/internal/config"
 	"vpngw/internal/core"
 	"vpngw/internal/firewall"
+	gpkeys "vpngw/internal/goproxy/keys"
 	"vpngw/internal/logx"
 	"vpngw/internal/oidc"
 	"vpngw/internal/pki"
@@ -54,6 +55,28 @@ func main() {
 			os.Exit(healthcheck())
 		case "version":
 			fmt.Println(version)
+			return
+		case "genkey", "keypair":
+			// Tunnel node keys: vpngw keypair prints a private and a public key.
+			k, err := gpkeys.GeneratePrivateKey()
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			if os.Args[1] == "genkey" {
+				fmt.Println(k.String())
+			} else {
+				fmt.Printf("private: %s\npublic:  %s\n", k, k.Public())
+			}
+			return
+		case "pubkey":
+			b, _ := io.ReadAll(os.Stdin)
+			k, err := gpkeys.ParsePrivateKey(strings.TrimSpace(string(b)))
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			fmt.Println(k.Public())
 			return
 		}
 	}

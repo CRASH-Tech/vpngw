@@ -62,8 +62,8 @@ The same image serves every site; `OIDC_ISSUER` empty means tunnels only.
   remote subnets via this node (or use it as default gateway).
 - **VPN gateway** — the above plus users (OIDC).
 
-Every site needs its own `TUNNEL_ADDRESS`. `make e2e-sites` runs the two
-roles in containers.
+Every site needs its own `TUNNEL_ADDRESS`. Keys: `docker run --rm vpngw:latest keypair`
+(or *Generate key pair* in the panel). `make e2e-sites` runs the two roles in containers.
 
 ## Configuration
 
