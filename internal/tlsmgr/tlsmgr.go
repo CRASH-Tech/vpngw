@@ -380,6 +380,9 @@ func (m *Manager) Watch(ctx context.Context) {
 	}
 }
 
+// ACMEEnabled reports whether Let's Encrypt is used (needs port 80).
+func (m *Manager) ACMEEnabled() bool { return m.acmeEnabled() }
+
 func (m *Manager) acmeEnabled() bool {
 	switch strings.ToLower(m.cfg.Str("ACME_ENABLED")) {
 	case "true", "1", "yes":

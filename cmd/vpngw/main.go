@@ -345,38 +345,41 @@ func run() error {
 	httpSrv := &http.Server{Handler: handler, TLSConfig: tlsCfg, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second,
 		ErrorLog: slogLogger()}
 
-	l443, err := net.Listen("tcp", ":443")
-	if err != nil {
-		return err
-	}
+	var l443 net.Listener
 	router := &sni.Router{Backend: fmt.Sprintf("127.0.0.1:%d", ocserv.TCPPort)}
-	switch {
-	case !vpn:
-		// No AnyConnect: the portal (admin panel) owns port 443.
-		go serveTLS(httpSrv, l443)
-		slog.Info("admin panel listening", "url", cfg.PortalURL())
-	case cfg.PortalSeparatePort():
-		lp, err := net.Listen("tcp", fmt.Sprintf(":%d", cfg.Int("PORTAL_PORT")))
+	if cfg.PortalPort() != 443 {
+		lp, err := net.Listen("tcp", fmt.Sprintf(":%d", cfg.PortalPort()))
 		if err != nil {
-			return err
+			return fmt.Errorf("portal port: %w", err)
 		}
 		go serveTLS(httpSrv, lp)
 		slog.Info("portal listening", "url", cfg.PortalURL())
-	default:
-		portalL := sni.NewChanListener(l443.Addr())
-		router.Portal = portalL
-		router.PortalHost = func() string { return cfg.Str("PORTAL_HOSTNAME") }
-		go serveTLS(httpSrv, portalL)
-		slog.Info("portal listening via SNI router", "url", cfg.PortalURL())
 	}
 	if vpn {
+		// AnyConnect (and the portal, when it shares the name) on 443.
+		l443, err = net.Listen("tcp", ":443")
+		if err != nil {
+			return fmt.Errorf("AnyConnect port: %w", err)
+		}
+		if cfg.PortalPort() == 443 {
+			portalL := sni.NewChanListener(l443.Addr())
+			router.Portal = portalL
+			router.PortalHost = func() string { return cfg.Str("PORTAL_HOSTNAME") }
+			go serveTLS(httpSrv, portalL)
+			slog.Info("portal listening via SNI router", "url", cfg.PortalURL())
+		}
 		go func() {
 			if err := router.Serve(l443); err != nil && !errors.Is(err, net.ErrClosed) {
 				slog.Error("sni router stopped", "err", err)
 			}
 		}()
 	}
+	// Port 80: ACME HTTP-01 and a redirect to HTTPS. Without user VPN it is
+	// opened only for ACME.
 	go func() {
+		if !vpn && !tlsm.ACMEEnabled() {
+			return
+		}
 		h80 := &http.Server{Addr: ":80", ReadHeaderTimeout: 10 * time.Second, Handler: tlsm.HTTPHandler(func(r *http.Request) string {
 			return cfg.PortalURL() + r.URL.RequestURI()
 		})}
@@ -400,7 +403,9 @@ func run() error {
 	sctx, scancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer scancel()
 	_ = httpSrv.Shutdown(sctx)
-	l443.Close()
+	if l443 != nil {
+		l443.Close()
+	}
 	c.Shutdown()
 	time.Sleep(500 * time.Millisecond)
 	return nil

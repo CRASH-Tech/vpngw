@@ -44,7 +44,7 @@ var Defs = []Def{
 	{Key: "VPN_HOSTNAME", Group: "General", Help: "Public DNS name of the VPN endpoint (certificate name, IKEv2 identity). Empty: PORTAL_HOSTNAME.", Restart: true},
 	{Key: "VPN_ENDPOINTS", Group: "General", Help: "More addresses clients may connect to, comma separated, optionally labelled: Riga=vpn-riga.example.com, vpn2.example.com. VPN_HOSTNAME is always first. The certificate must cover them for AnyConnect and IKEv2."},
 	{Key: "PORTAL_HOSTNAME", Required: true, Group: "General", Help: "DNS name of the portal and admin panel. If equal to VPN_HOSTNAME (with VPN enabled) the portal listens on PORTAL_PORT.", Restart: true},
-	{Key: "PORTAL_PORT", Default: "8443", Kind: Int, Group: "General", Help: "Portal HTTPS port used when portal and VPN share one hostname.", Restart: true},
+	{Key: "PORTAL_PORT", Default: "8443", Kind: Int, Group: "General", Help: "HTTPS port of the portal/admin panel when it does not share 443 with AnyConnect: always without OIDC (tunnels only), or when PORTAL_HOSTNAME equals VPN_HOSTNAME.", Restart: true},
 	{Key: "DATA_DIR", Default: "/data", Group: "General", Help: "State directory (database, keys, generated configs).", Restart: true},
 	{Key: "LOG_LEVEL", Default: "info", Group: "General", Help: "debug, info, warn or error."},
 	{Key: "DEV_MODE", Default: "false", Kind: Bool, Group: "General", Help: "Development mode: self-signed certificates are acceptable.", Restart: true},
@@ -420,11 +420,21 @@ func (c *Config) PortalSeparatePort() bool {
 	return c.VPNEnabled() && c.Bool("ENABLE_ANYCONNECT") && strings.EqualFold(c.Str("PORTAL_HOSTNAME"), c.Str("VPN_HOSTNAME"))
 }
 
+// PortalPort is the port the portal listens on; 443 means it shares port
+// 443 with AnyConnect through the SNI router. Without user VPN nothing needs
+// 443, so the portal stays on PORTAL_PORT.
+func (c *Config) PortalPort() int {
+	if !c.VPNEnabled() || c.PortalSeparatePort() {
+		return c.Int("PORTAL_PORT")
+	}
+	return 443
+}
+
 // PortalURL is the external base URL of the portal.
 func (c *Config) PortalURL() string {
 	h := c.Str("PORTAL_HOSTNAME")
-	if c.PortalSeparatePort() {
-		return fmt.Sprintf("https://%s:%d", h, c.Int("PORTAL_PORT"))
+	if p := c.PortalPort(); p != 443 {
+		return fmt.Sprintf("https://%s:%d", h, p)
 	}
 	return "https://" + h
 }

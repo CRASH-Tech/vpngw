@@ -38,7 +38,8 @@ application generates it, starts the servers and reloads them.
   IKEv2 and tunnels to remote sites.
 - **Tunnel gateway** (`OIDC_ISSUER` empty): only the tunnels to remote sites
   run; ocserv, OpenVPN and strongSwan are not started. The admin panel is on
-  port 443 for the local administrator (`EMERGENCY_USER`/`EMERGENCY_PASS`).
+  `PORTAL_PORT` (8443) for the local administrator (`EMERGENCY_USER`/`EMERGENCY_PASS`);
+  ports 443 and 80 stay free (80 is used only with `ACME_ENABLED=true`).
   Forwarded traffic from `TUNNEL_TRANSIT_SOURCES` is routed into the tunnels;
   the host's own traffic is not. Minimal configuration:
 

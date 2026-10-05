@@ -52,7 +52,7 @@ func TestPortalURL(t *testing.T) {
 	if c.PortalURL() != "https://vpn.x:8443" {
 		t.Fatal(c.PortalURL())
 	}
-	c = NewFromMap(map[string]string{"VPN_HOSTNAME": "vpn.x", "PORTAL_HOSTNAME": "portal.x"})
+	c = NewFromMap(map[string]string{"VPN_HOSTNAME": "vpn.x", "PORTAL_HOSTNAME": "portal.x", "OIDC_ISSUER": "https://idp"})
 	if c.PortalURL() != "https://portal.x" {
 		t.Fatal(c.PortalURL())
 	}
@@ -73,7 +73,7 @@ func TestEndpoints(t *testing.T) {
 
 func TestTunnelsOnlyMode(t *testing.T) {
 	c := NewFromMap(map[string]string{"PORTAL_HOSTNAME": "gw.x", "EMERGENCY_USER": "a", "EMERGENCY_PASS": "b"})
-	if c.VPNEnabled() || len(c.CheckRequired()) != 0 || c.Str("VPN_HOSTNAME") != "gw.x" || c.PortalURL() != "https://gw.x" {
+	if c.VPNEnabled() || len(c.CheckRequired()) != 0 || c.Str("VPN_HOSTNAME") != "gw.x" || c.PortalURL() != "https://gw.x:8443" {
 		t.Fatalf("tunnels-only: vpn=%v missing=%v url=%s", c.VPNEnabled(), c.CheckRequired(), c.PortalURL())
 	}
 	c = NewFromMap(map[string]string{"PORTAL_HOSTNAME": "gw.x", "EMERGENCY_USER": "a", "EMERGENCY_PASS": "b", "OIDC_ISSUER": "https://idp"})
