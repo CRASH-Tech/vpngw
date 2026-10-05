@@ -208,6 +208,17 @@ func Build(group string, sources []GroupRoutes, defaultDNS []netip.Addr, default
 	return p, nil
 }
 
+// WithFullTunnelDNS gives a full-tunnel profile without DNS servers the
+// given ones: otherwise clients keep resolvers of their own network, which
+// the tunnel does not reach.
+func (p *Profile) WithFullTunnelDNS(dns []netip.Addr) *Profile {
+	if p.FullTunnel && len(p.DNS) == 0 && len(dns) > 0 {
+		p.DNS = uniqAddrs(dns)
+		p.ID = p.hash()
+	}
+	return p
+}
+
 // ValidGateway checks a vpnGateway value: a tunnel peer name, an interface
 // name or an IPv4 next hop.
 func ValidGateway(g string) error {

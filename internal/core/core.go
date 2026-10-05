@@ -195,13 +195,21 @@ func (c *Core) ProfileFor(u *store.User, group string) (*policy.Profile, error) 
 		if group != "" {
 			return nil, fmt.Errorf("the emergency administrator has no groups; log in as %s", c.Cfg.Str("EMERGENCY_USER"))
 		}
-		return policy.Build("", []policy.GroupRoutes{{Routes: c.Cfg.List("EMERGENCY_ROUTES"), Gateway: c.Cfg.Str("EMERGENCY_GATEWAY")}}, dns, domain)
+		p, err := policy.Build("", []policy.GroupRoutes{{Routes: c.Cfg.List("EMERGENCY_ROUTES"), Gateway: c.Cfg.Str("EMERGENCY_GATEWAY")}}, dns, domain)
+		if err != nil {
+			return nil, err
+		}
+		return p.WithFullTunnelDNS(c.Cfg.Addrs("VPN_FULL_TUNNEL_DNS")), nil
 	}
 	claim, err := policy.ParseClaim(json.RawMessage(u.VPNClaim))
 	if err != nil {
 		slog.Warn("invalid routes claim", "user", u.Username, "err", err)
 	}
-	return policy.Resolve(group, claim, dns, domain)
+	p, err := policy.Resolve(group, claim, dns, domain)
+	if err != nil {
+		return nil, err
+	}
+	return p.WithFullTunnelDNS(c.Cfg.Addrs("VPN_FULL_TUNNEL_DNS")), nil
 }
 
 // AvailableLogins lists the VPN logins (user@group) of a user with profiles.
@@ -230,6 +238,12 @@ func (c *Core) AvailableLogins(u *store.User) []LoginOption {
 		}
 	}
 	return out
+}
+
+// VPNGroups returns the user's IdP groups that carry VPN settings.
+func (c *Core) VPNGroups(u *store.User) []string {
+	claim, _ := policy.ParseClaim(json.RawMessage(u.VPNClaim))
+	return policy.GroupNames(policy.Available(claim))
 }
 
 // LoginOption is a VPN login a user may use.

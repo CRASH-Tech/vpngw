@@ -45,6 +45,7 @@ var Defs = []Def{
 	{Key: "VPN_HOSTNAME", Group: "General", Restart: true, Help: "Public name of the VPN server. Empty: PORTAL_HOSTNAME."},
 	{Key: "VPN_ENDPOINTS", Group: "General", Help: "Extra server addresses for clients: Name=host, host2."},
 	{Key: "PORTAL_HOSTNAME", Required: true, Group: "General", Restart: true, Help: "Name of the portal and admin panel."},
+	{Key: "NODE_NAME", Group: "General", Help: "Name of this gateway shown in the panel and to other sites. Empty: VPN_HOSTNAME."},
 	{Key: "PORTAL_PORT", Default: "8443", Kind: Int, Group: "General", Restart: true, Help: "Portal port when it does not share 443 with AnyConnect."},
 	{Key: "DATA_DIR", Default: "/data", Group: "General", Restart: true, Help: "State directory."},
 	{Key: "LOG_LEVEL", Default: "info", Group: "General", Help: "debug, info, warn or error."},
@@ -75,6 +76,7 @@ var Defs = []Def{
 	{Key: "VPN_EGRESS_IFACE", Group: "Network", Help: "NAT interface. Empty: default route."},
 	{Key: "VPN_DNS", Group: "Network", Help: "DNS servers for clients without group DNS."},
 	{Key: "VPN_DNS_DOMAIN", Group: "Network", Help: "DNS search domain."},
+	{Key: "VPN_FULL_TUNNEL_DNS", Default: "1.1.1.1 1.0.0.1", Group: "Network", Help: "DNS for full-tunnel groups without vpnDNS and VPN_DNS. Empty: none."},
 	{Key: "CLIENT_TO_CLIENT", Default: "false", Kind: Bool, Group: "Network", Help: "Allow traffic between VPN clients."},
 	{Key: "DOCKER_COMPAT", Default: "true", Kind: Bool, Group: "Network", Help: "Allow forwarding past Docker's DROP policy."},
 	{Key: "SESSION_LIMIT", Default: "3", Kind: Int, Group: "Network", Help: "VPN sessions per user."},
@@ -244,6 +246,14 @@ func Validate(d *Def, v string) error {
 		for _, item := range SplitList(v) {
 			if p, err := netip.ParsePrefix(item); err != nil || !p.Addr().Is4() {
 				return fmt.Errorf("%q: need IPv4 CIDRs", item)
+			}
+		}
+		return nil
+	}
+	if d.Key == "VPN_DNS" || d.Key == "VPN_FULL_TUNNEL_DNS" {
+		for _, item := range SplitList(v) {
+			if a, err := netip.ParseAddr(item); err != nil || !a.Is4() {
+				return fmt.Errorf("%q: need IPv4 addresses", item)
 			}
 		}
 		return nil
@@ -442,6 +452,14 @@ func (c *Config) PortalPort() int {
 }
 
 // PortalURL is the external base URL of the portal.
+// NodeName names this gateway in the panel and for other sites.
+func (c *Config) NodeName() string {
+	if n := c.Str("NODE_NAME"); n != "" {
+		return n
+	}
+	return c.Str("VPN_HOSTNAME")
+}
+
 func (c *Config) PortalURL() string {
 	h := c.Str("PORTAL_HOSTNAME")
 	if p := c.PortalPort(); p != 443 {
@@ -533,9 +551,12 @@ func (c *Config) prefixes(key string) []netip.Prefix {
 }
 
 // DNS returns the default DNS servers.
-func (c *Config) DNS() []netip.Addr {
+func (c *Config) DNS() []netip.Addr { return c.Addrs("VPN_DNS") }
+
+// Addrs parses a list of IPv4 addresses (invalid items are skipped).
+func (c *Config) Addrs(key string) []netip.Addr {
 	var out []netip.Addr
-	for _, s := range c.List("VPN_DNS") {
+	for _, s := range c.List(key) {
 		if a, err := netip.ParseAddr(s); err == nil && a.Is4() {
 			out = append(out, a)
 		}

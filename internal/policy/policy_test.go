@@ -140,3 +140,20 @@ func TestSplitLogin(t *testing.T) {
 		}
 	}
 }
+
+func TestFullTunnelDNS(t *testing.T) {
+	fb := []netip.Addr{netip.MustParseAddr("1.1.1.1")}
+	full, _ := Build("inet", []GroupRoutes{{Routes: []string{"0.0.0.0/0"}}}, nil, "")
+	id := full.ID
+	if full.WithFullTunnelDNS(fb); len(full.DNS) != 1 || full.ID == id {
+		t.Fatalf("full tunnel without DNS gets the fallback: %v", full.DNS)
+	}
+	own, _ := Build("inet", []GroupRoutes{{Routes: []string{"0.0.0.0/0"}, DNS: []string{"10.6.10.251"}}}, nil, "")
+	if own.WithFullTunnelDNS(fb); own.DNS[0].String() != "10.6.10.251" {
+		t.Fatal("group DNS wins")
+	}
+	split, _ := Build("lat", []GroupRoutes{{Routes: []string{"10.6.0.0/16"}}}, nil, "")
+	if split.WithFullTunnelDNS(fb); len(split.DNS) != 0 {
+		t.Fatal("split tunnel keeps the client's DNS")
+	}
+}

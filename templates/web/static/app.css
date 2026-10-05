@@ -96,6 +96,8 @@ p { margin: 0 0 10px; }
 }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: -0.01em; color: var(--text); }
 .brand:hover { text-decoration: none; }
+.brand-text { display: flex; flex-direction: column; line-height: 1.15; }
+.brand-node { font-size: 11.5px; font-weight: 600; color: var(--text-3); letter-spacing: 0; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .logo {
   width: 28px; height: 28px; border-radius: 9px;
   background: linear-gradient(135deg, var(--accent), var(--accent-2));
@@ -353,9 +355,13 @@ table.peers .key { font-family: var(--mono); font-size: 11.5px; color: var(--tex
 table.peers .actions { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
 table.peers .actions form, table.peers .actions .btn { width: 100%; }
 table.peers .actions .btn { justify-content: center; }
-table.peers th:nth-child(1) { width: 22%; } table.peers th:nth-child(2) { width: 18%; }
-table.peers th:nth-child(3) { width: 16%; } table.peers th:nth-child(4), table.peers th:nth-child(5) { width: 14%; }
+table.peers th:nth-child(1) { width: 19%; } table.peers th:nth-child(2) { width: 16%; }
+table.peers th:nth-child(3) { width: 19%; } table.peers th:nth-child(4), table.peers th:nth-child(5) { width: 14%; }
 table.peers th:nth-child(6) { width: 9%; } table.peers th:nth-child(7) { width: 132px; }
+table.peers td .nowrap, table.peers td .tag { white-space: nowrap; overflow-wrap: normal; }
+.mt-4 { margin-top: 4px; }
+.key-wrap { overflow-wrap: anywhere; }
+.node-name { font-size: 15px; font-weight: 500; margin-left: 6px; }
 @media (max-width: 900px) { table.peers { table-layout: auto; min-width: 820px; } }
 /* sessions: actions stacked, long profile ids wrap */
 table.sessions .actions { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }

@@ -95,7 +95,7 @@ func (s *Server) handlePortal(w http.ResponseWriter, r *http.Request) {
 	} else {
 		u := sess.User
 		uid = u.ID
-		d.Email, d.Groups = u.Email, u.Groups
+		d.Email, d.Groups = u.Email, s.Core.VPNGroups(u)
 		if pw, err := s.Core.RevealPassword(u); err == nil {
 			d.Password = pw
 		}

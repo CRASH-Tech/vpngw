@@ -202,9 +202,10 @@ func (a *Admin) revalidate(w http.ResponseWriter, r *http.Request) {
 
 type userRow struct {
 	*store.User
-	Sessions int
-	Traffic1 [2]int64
-	Traffic3 [2]int64
+	VPNGroups []string
+	Sessions  int
+	Traffic1  [2]int64
+	Traffic3  [2]int64
 }
 
 func (a *Admin) users(w http.ResponseWriter, r *http.Request) {
@@ -225,7 +226,7 @@ func (a *Admin) users(w http.ResponseWriter, r *http.Request) {
 		if q != "" && !strings.Contains(strings.ToLower(u.Username+" "+u.Email+" "+strings.Join(u.Groups, " ")), q) {
 			continue
 		}
-		rows = append(rows, userRow{User: u, Sessions: active[u.ID], Traffic1: day[u.ID], Traffic3: month[u.ID]})
+		rows = append(rows, userRow{User: u, VPNGroups: a.Core.VPNGroups(u), Sessions: active[u.ID], Traffic1: day[u.ID], Traffic3: month[u.ID]})
 	}
 	a.Render(w, r, http.StatusOK, "admin_users", &portal.Page{Title: "Users", Nav: "users", Data: map[string]any{"Users": rows, "Q": r.URL.Query().Get("q")}})
 }
@@ -253,7 +254,8 @@ func (a *Admin) user(w http.ResponseWriter, r *http.Request) {
 		logins = append(logins, lr)
 	}
 	a.Render(w, r, http.StatusOK, "admin_user", &portal.Page{Title: u.Username, Nav: "users", Data: map[string]any{
-		"User": u, "Logins": logins, "Sessions": a.Core.UserSessions(id, false),
+		"VPNGroups": a.Core.VPNGroups(u),
+		"User":      u, "Logins": logins, "Sessions": a.Core.UserSessions(id, false),
 		"HourChart": chart(hours, 48, time.Hour), "DayChart": chart(days, 30, 24*time.Hour), "History": hist, "Journal": journal,
 	}})
 }

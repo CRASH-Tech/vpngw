@@ -48,6 +48,7 @@ tunnel-all-dns = false
 ping-leases = false
 
 cisco-client-compat = true
+user-profile = vpn.example.com.xml
 dtls-legacy = true
 client-bypass-protocol = false
 log-level = 1

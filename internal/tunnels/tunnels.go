@@ -421,6 +421,31 @@ func (m *Manager) privateKey() (keys.PrivateKey, error) {
 	return k, nil
 }
 
+// siteName is how other sites call this node: NODE_NAME, or the first
+// label of VPN_HOSTNAME (letters, digits, '-' and '_').
+func (m *Manager) siteName() string {
+	n := m.Cfg.Str("NODE_NAME")
+	if n == "" {
+		n = strings.Split(m.Cfg.Str("VPN_HOSTNAME"), ".")[0]
+	}
+	n = strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' {
+			return r
+		}
+		return '_'
+	}, n)
+	if len(n) > 32 {
+		n = n[:32]
+	}
+	if n == "" {
+		n = "GW"
+	}
+	return n
+}
+
+// SiteName is how other sites should call this node.
+func (m *Manager) SiteName() string { return m.siteName() }
+
 // KeyConfigured reports whether the node key comes from TUNNEL_PRIVATE_KEY
 // (then it cannot be regenerated here).
 func (m *Manager) KeyConfigured() bool { return m.Cfg.Str("TUNNEL_PRIVATE_KEY") != "" }
@@ -473,7 +498,7 @@ func (m *Manager) nodeConfig() (*gpconfig.NodeConfig, error) {
 			return r
 		}
 		return '-'
-	}, strings.Split(m.Cfg.Str("VPN_HOSTNAME"), ".")[0])
+	}, m.siteName())
 	return &gpconfig.NodeConfig{
 		PrivateKey:       k.String(),
 		Name:             strings.ToUpper(name),
@@ -782,10 +807,7 @@ func (m *Manager) RemoteConfig(p Peer, publicEndpoint string) string {
 	var b strings.Builder
 	st := m.Status()
 	host := m.Cfg.Str("VPN_HOSTNAME")
-	name := strings.ToUpper(strings.NewReplacer("-", "_", ".", "_").Replace(strings.Split(host, ".")[0]))
-	if name == "" {
-		name = "GW"
-	}
+	name := strings.ToUpper(strings.ReplaceAll(m.siteName(), "-", "_"))
 	pre := "TUNNEL_PEER_" + name + "_"
 	fmt.Fprintf(&b, "# Environment of site %s (vpngw) to link it with this gateway (%s)\n", p.Name, host)
 	fmt.Fprintf(&b, "%sPUBLIC_KEY=%s\n", pre, st.PublicKey)

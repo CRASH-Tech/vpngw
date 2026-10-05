@@ -7,15 +7,16 @@
 
 <div class="grid grid-2 section">
   <section class="card glass">
-    <h2>This node</h2>
+    <h2>This node <span class="faint node-name">{{$.Node}}</span></h2>
     <dl class="kv">
+      <dt>Name</dt><dd><span class="mono">{{$d.SiteName}}</span> <div class="faint">other sites call this node so (NODE_NAME)</div></dd>
       <dt>State</dt><dd>{{if $st.Running}}<span class="pill ok"><span class="dot"></span>running</span> <span class="faint">since {{ago $st.Since}}</span>{{else if $st.Peers}}<span class="pill bad"><span class="dot"></span>stopped</span>{{else}}<span class="pill">idle — no peers</span>{{end}}</dd>
       {{if $st.Error}}<dt>Error</dt><dd><span class="pill bad">{{$st.Error}}</span></dd>{{end}}
-      <dt>Public key</dt><dd><span class="mono" id="node-pub">{{$st.PublicKey}}</span>
+      <dt>Public key</dt><dd><span class="mono key-wrap" id="node-pub">{{$st.PublicKey}}</span>
         <div class="row mt-8"><button class="btn small" type="button" data-copy="node-pub">Copy</button>
         {{if $d.KeyConfigured}}<span class="faint">set with TUNNEL_PRIVATE_KEY</span>
         {{else}}<form method="post" action="/admin/tunnels/regenerate-key" class="inline-form" data-confirm="Generate a new key pair for this node? All tunnels stay down until every site is given the new public key."><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn small danger">Regenerate</button></form>{{end}}</div></dd>
-      <dt>Tunnel address</dt><dd><span class="mono">{{$d.Address}}</span>{{if $d.AddressAuto}} <span class="pill">automatic</span>{{end}} <span class="faint">sites that connect here get addresses from its /24</span></dd>
+      <dt>Tunnel address</dt><dd><span class="mono">{{$d.Address}}</span>{{if $d.AddressAuto}} <span class="pill">automatic</span>{{end}}<div class="faint">sites that connect here get addresses from its /24</div></dd>
       <dt>Listen</dt><dd class="mono">{{if $d.Listen}}{{$d.Listen}} ({{$d.Transport}}){{else}}— (connects out only){{end}}</dd>
     </dl>
     <h3 class="mt-16">Internet for routed hosts</h3>
@@ -60,9 +61,9 @@
           {{else if .Connected}}{{range .Links}}<div><span class="pill ok"><span class="dot"></span>{{.Direction}}</span> <span class="faint">{{.Remote}} · {{ago .Since}}{{if .LastRx}} · rx {{ago .LastRx}}{{end}}</span></div>{{end}}
           {{else}}<span class="pill bad"><span class="dot"></span>down</span>{{end}}
           {{if and (not .Disabled) (not .InterfaceUp)}}<div><span class="pill warn">no interface</span></div>{{end}}</td>
-      <td>{{if .Endpoint}}<span class="faint">we connect to</span> <span class="mono">{{.Endpoint}}</span>{{range .Links}}{{if .TunnelIP}}<div class="faint" title="Address this site assigned to us inside the tunnel">tunnel address <span class="mono">{{.TunnelIP}}</span></div>{{end}}{{end}}
-          {{else}}{{if .From}}<span class="faint">connects from</span> <span class="mono">{{.From}}</span>{{else}}<span class="faint">waits for the site to connect</span>{{end}}
-          <div class="faint" title="Address this node assigns to the site inside the tunnel">tunnel address <span class="mono">{{.Address}}</span></div>{{end}}{{if .Transport}} <span class="faint">· {{.Transport}}</span>{{end}}</td>
+      <td>{{if .Endpoint}}<div class="faint">we connect to{{if .Transport}} · {{.Transport}}{{end}}</div><div class="mono nowrap">{{.Endpoint}}</div>{{range .Links}}{{if .TunnelIP}}<div class="faint mt-4" title="Address this site assigned to us inside the tunnel">tunnel address</div><div class="mono nowrap">{{.TunnelIP}}</div>{{end}}{{end}}
+          {{else}}{{if .From}}<div class="faint">connects from{{if .Transport}} · {{.Transport}}{{end}}</div><div class="mono nowrap">{{.From}}</div>{{else}}<div class="faint">waits for the site to connect</div>{{end}}
+          <div class="faint mt-4" title="Address this node assigns to the site inside the tunnel">tunnel address</div><div class="mono nowrap">{{.Address}}</div>{{end}}</td>
       <td>{{range .Subnets}}<span class="tag">{{.}}</span>{{end}}{{if .Exit}}<span class="pill ok">internet exit</span>{{end}}{{if not (or .Subnets .Exit)}}<span class="faint">—</span>{{end}}</td>
       <td>{{range .Allow}}{{if eq .Bits 0}}<span class="pill warn">our internet</span>{{else}}<span class="tag">{{.}}</span>{{end}}{{else}}<span class="faint">nothing</span>{{end}}</td>
       <td class="num"><div>↓ {{bytes .RxBytes}}</div><div class="faint">↑ {{bytes .TxBytes}}</div></td>

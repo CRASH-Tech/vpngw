@@ -5,6 +5,7 @@ package ocserv
 import (
 	"context"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"net"
@@ -54,6 +55,11 @@ func (b *Backend) Setup() error {
 		return err
 	}
 	b.Configs.Register(&backend.ConfigFile{Name: "ocserv.conf", Backend: config.AnyConnect, Path: filepath.Join(b.Dir, "ocserv.conf"), Generate: b.generate})
+	// Client profile: Cisco Secure Client stores it under this file name, so
+	// it is unique per gateway and does not replace other gateways' entries.
+	// Workers (nobody) read it, hence the runtime directory.
+	b.Configs.Register(&backend.ConfigFile{Name: "anyconnect-profile.xml", Backend: config.AnyConnect, Path: b.profileFile(), Mode: 0o644,
+		Generate: b.clientProfile})
 	b.Configs.Register(&backend.ConfigFile{Name: "ocserv-radiusclient.conf", Backend: config.AnyConnect, Path: filepath.Join(b.Dir, "radiusclient.conf"),
 		Generate: func() (string, error) {
 			return backend.Render("ocserv-radiusclient.conf.tmpl", map[string]any{
@@ -69,6 +75,65 @@ func (b *Backend) Setup() error {
 	return nil
 }
 
+// profileFile is the client profile path: <VPN_HOSTNAME>.xml.
+func (b *Backend) profileFile() string {
+	name := strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '.' {
+			return r
+		}
+		return '_'
+	}, b.Cfg.Str("VPN_HOSTNAME"))
+	return filepath.Join(b.RunDir, name+".xml")
+}
+
+// clientProfile is the AnyConnect XML profile: one server entry per VPN
+// endpoint.
+func (b *Backend) clientProfile() (string, error) {
+	var s strings.Builder
+	s.WriteString(`<?xml version="1.0" encoding="UTF-8"?>
+<AnyConnectProfile xmlns="http://schemas.xmlsoap.org/encoding/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://schemas.xmlsoap.org/encoding/ AnyConnectProfile.xsd">
+  <ClientInitialization>
+    <UseStartBeforeLogon UserControllable="false">false</UseStartBeforeLogon>
+    <AutomaticCertSelection UserControllable="false">true</AutomaticCertSelection>
+    <ShowPreConnectMessage>false</ShowPreConnectMessage>
+    <CertificateStore>All</CertificateStore>
+    <CertificateStoreOverride>false</CertificateStoreOverride>
+    <ProxySettings>Native</ProxySettings>
+    <AllowLocalProxyConnections>true</AllowLocalProxyConnections>
+    <AuthenticationTimeout>30</AuthenticationTimeout>
+    <AutoConnectOnStart UserControllable="true">false</AutoConnectOnStart>
+    <MinimizeOnConnect UserControllable="true">true</MinimizeOnConnect>
+    <LocalLanAccess UserControllable="true">false</LocalLanAccess>
+    <AutoReconnect UserControllable="false">true
+      <AutoReconnectBehavior UserControllable="false">ReconnectAfterResume</AutoReconnectBehavior>
+    </AutoReconnect>
+    <AutoUpdate UserControllable="false">false</AutoUpdate>
+    <RSASecurIDIntegration UserControllable="false">Automatic</RSASecurIDIntegration>
+    <WindowsLogonEnforcement>SingleLocalLogon</WindowsLogonEnforcement>
+    <WindowsVPNEstablishment>AllowRemoteUsers</WindowsVPNEstablishment>
+    <AutomaticVPNPolicy>false</AutomaticVPNPolicy>
+    <PPPExclusion UserControllable="false">Disable</PPPExclusion>
+    <EnableScripting UserControllable="false">false</EnableScripting>
+    <EnableAutomaticServerSelection UserControllable="false">false</EnableAutomaticServerSelection>
+    <RetainVpnOnLogoff>false</RetainVpnOnLogoff>
+  </ClientInitialization>
+  <ServerList>
+`)
+	for _, e := range b.Cfg.Endpoints() {
+		name := e.Host
+		if e.Label != "" {
+			name = e.Label + " (" + e.Host + ")"
+		}
+		s.WriteString("    <HostEntry>\n      <HostName>")
+		_ = xml.EscapeText(&s, []byte(name))
+		s.WriteString("</HostName>\n      <HostAddress>")
+		_ = xml.EscapeText(&s, []byte(e.Host))
+		s.WriteString("</HostAddress>\n    </HostEntry>\n")
+	}
+	s.WriteString("  </ServerList>\n</AnyConnectProfile>\n")
+	return s.String(), nil
+}
+
 func (b *Backend) generate() (string, error) {
 	pool := b.Core.IPAM.Pool(config.AnyConnect).Prefix()
 	var dns []string
@@ -79,7 +144,9 @@ func (b *Backend) generate() (string, error) {
 		"Dir": b.Dir, "RunDir": b.RunDir, "TCPPort": TCPPort, "UDPPort": 443,
 		"CertFile": b.CertFile, "KeyFile": b.KeyFile,
 		"PoolNetwork": pool.Addr().String(), "PoolNetmask": net.IP(net.CIDRMask(pool.Bits(), 32)).String(),
-		"DNS": dns, "Domain": b.Cfg.Str("VPN_DNS_DOMAIN"),
+		// Relative to the working directory (RunDir): clients see
+		// "profiles/<name>.xml" and save the profile under that name.
+		"DNS": dns, "Domain": b.Cfg.Str("VPN_DNS_DOMAIN"), "ProfileFile": filepath.Base(b.profileFile()),
 	})
 }
 
@@ -90,7 +157,9 @@ func (b *Backend) Process() *supervisor.Process {
 			Name:        "ocserv",
 			BeforeStart: func() error { return b.Configs.WriteBackend(config.AnyConnect) },
 			Command: func() *exec.Cmd {
-				return exec.Command("ocserv", "--foreground", "--config", filepath.Join(b.Dir, "ocserv.conf"))
+				cmd := exec.Command("ocserv", "--foreground", "--config", filepath.Join(b.Dir, "ocserv.conf"))
+				cmd.Dir = b.RunDir // user-profile is relative to it
+				return cmd
 			},
 		}
 	}

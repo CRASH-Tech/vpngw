@@ -64,7 +64,7 @@
       {{if not (isZero $d.SessionExpires)}}<dt>Session ends</dt><dd>in {{until $d.SessionExpires}}</dd>{{end}}
       {{if not (isZero $d.NextCheck)}}<dt>Next check</dt><dd>in {{until $d.NextCheck}}</dd>{{end}}
       {{if $d.LastCheckErr}}<dt>Last error</dt><dd><span class="pill warn">{{$d.LastCheckErr}}</span></dd>{{end}}
-      <dt>Groups</dt><dd>{{range $d.Groups}}<span class="tag">{{.}}</span>{{else}}—{{end}}</dd>
+      <dt>VPN groups</dt><dd>{{range $d.Groups}}<span class="tag">{{.}}</span>{{else}}—{{end}}</dd>
       {{end}}
       <dt>{{if gt (len $d.Endpoints) 1}}Servers{{else}}Server{{end}}</dt><dd>
         {{range $i, $e := $d.Endpoints}}<div class="row endpoint"><span class="mono" id="ep-{{$i}}">{{$e.Host}}</span>{{if $e.Label}} <span class="faint">{{$e.Label}}</span>{{end}}

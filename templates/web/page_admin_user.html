@@ -12,7 +12,7 @@
     <h2>Identity</h2>
     <dl class="kv">
       <dt>Subject</dt><dd class="mono">{{$u.Sub}}</dd>
-      <dt>Groups</dt><dd>{{range $u.Groups}}<span class="tag">{{.}}</span>{{else}}—{{end}}</dd>
+      <dt>VPN groups</dt><dd>{{range $d.VPNGroups}}<span class="tag">{{.}}</span>{{else}}—{{end}}</dd>
       <dt>Portal sign-in</dt><dd>{{ts $u.LastLoginAt}}</dd>
       <dt>IdP auth time</dt><dd>{{ts $u.AuthTime}}</dd>
       <dt>Password issued</dt><dd>{{ts $u.PwIssuedAt}}</dd>

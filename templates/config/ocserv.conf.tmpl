@@ -52,6 +52,9 @@ tunnel-all-dns = false
 ping-leases = false
 
 cisco-client-compat = true
+{{- if .ProfileFile}}
+user-profile = {{.ProfileFile}}
+{{- end}}
 dtls-legacy = true
 client-bypass-protocol = false
 log-level = 1

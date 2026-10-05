@@ -102,6 +102,7 @@ environment until it is reset. Defaults:
 
 | Variable | Default | Meaning |
 |---|---|---|
+| `NODE_NAME` | `VPN_HOSTNAME` | name of this gateway in the panel header, page titles and for other sites |
 | `VPN_ENDPOINTS` | | more addresses clients may use, e.g. `Riga=vpn-riga.example.com, vpn2.example.com`; the portal lists them all, `.ovpn` profiles fail over between them; the certificate must cover them for AnyConnect/IKEv2 |
 | `OIDC_SCOPES_EXTRA` | | extra scopes |
 | `OIDC_USERNAME_CLAIM` / `OIDC_GROUPS_CLAIM` / `OIDC_ROUTES_CLAIM` | `preferred_username` / `groups` / `vpn` | claim names |
@@ -111,6 +112,7 @@ environment until it is reset. Defaults:
 | `VPN_POOLS` | `anyconnect=10.250.0.0/20,openvpn=10.250.16.0/20,ikev2=10.250.32.0/20` | address pools |
 | `VPN_EGRESS_IFACE` | default route | NAT interface |
 | `VPN_DNS`, `VPN_DNS_DOMAIN` | | defaults when a group has no DNS |
+| `VPN_FULL_TUNNEL_DNS` | `1.1.1.1 1.0.0.1` | DNS for full-tunnel groups that have none (clients' own resolvers are usually in their home network, which a full tunnel does not reach); empty disables |
 | `SESSION_LIMIT` | `3` | sessions per user |
 | `CLIENT_TO_CLIENT` | `false` | traffic between VPN clients |
 | `OPENVPN_PORT` / `PORTAL_PORT` | `1194` / `8443` | ports |
@@ -138,6 +140,11 @@ wildcard certificate names. With `IKEV2_LOCAL_ID=auto` the gateway uses
 `VPN_HOSTNAME` when the certificate names it exactly, otherwise another
 (non-wildcard) name from the certificate; the generated client profiles use
 the same identity.
+
+**AnyConnect profile.** ocserv hands Cisco Secure Client an XML profile
+named after `VPN_HOSTNAME` (e.g. `vpn.example.com.xml`) listing the VPN
+endpoints; the client stores profiles by file name, so gateways do not
+replace each other's entries.
 
 **OpenVPN certificate.** OpenVPN uses the portal's certificate too. Its
 clients do not read the system trust store, so `.ovpn` profiles carry the

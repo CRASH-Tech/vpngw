@@ -14,7 +14,7 @@ func TestGolden(t *testing.T) {
 		"ocserv.conf.tmpl": {
 			"Dir": "/data/run/ocserv", "RunDir": "/run/vpngw/ocserv", "TCPPort": 4443, "UDPPort": 443,
 			"CertFile": "/data/run/tls/server.crt", "KeyFile": "/data/run/tls/server.key",
-			"PoolNetwork": "10.250.0.0", "PoolNetmask": "255.255.240.0", "DNS": []string{"10.0.0.53"}, "Domain": "corp.lan",
+			"PoolNetwork": "10.250.0.0", "PoolNetmask": "255.255.240.0", "DNS": []string{"10.0.0.53"}, "Domain": "corp.lan", "ProfileFile": "vpn.example.com.xml",
 		},
 		"ocserv-radiusclient.conf.tmpl": {"NASIdentifier": "vpngw-anyconnect", "AuthServer": "127.0.0.1:1812", "AcctServer": "127.0.0.1:1813", "Dir": "/data/run/ocserv"},
 		"openvpn.conf.tmpl": {

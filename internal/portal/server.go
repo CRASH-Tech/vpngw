@@ -173,7 +173,8 @@ type Page struct {
 	Data      any
 	Version   string
 	PortalURL string
-	VPN       bool // user VPN enabled (OIDC configured)
+	VPN       bool   // user VPN enabled (OIDC configured)
+	Node      string // name of this gateway
 }
 
 // Render renders a page.
@@ -201,6 +202,7 @@ func (s *Server) Render(w http.ResponseWriter, r *http.Request, status int, name
 	p.Version = s.Version
 	p.PortalURL = s.Cfg.PortalURL()
 	p.VPN = s.Cfg.VPNEnabled()
+	p.Node = s.Cfg.NodeName()
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)

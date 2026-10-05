@@ -234,13 +234,16 @@ def main():
         step("tunnels: a peer subnet outside the profile is blocked", ip is not None and not c.ping(REMOTE))
         disconnect(c)
     a.post("/admin/settings", {"v_EMERGENCY_GATEWAY": "fakedc"})
-    before = sh("docker exec vpngw-fakedc iptables -t nat -vnxL POSTROUTING", check=False).stdout
-    ip = connect(c, "openvpn", ADMIN, APASS)
-    out = c.ex("curl", "-s", "-m", "20", "-o", "/dev/null", "-w", "%{http_code}", "https://speed.cloudflare.com/__down?bytes=100000").stdout
-    after = sh("docker exec vpngw-fakedc iptables -t nat -vnxL POSTROUTING", check=False).stdout
-    step("tunnels: vpnGateway=<peer> sends the internet through that site", ip is not None and out == "200" and before != after, out)
-    disconnect(c)
     c.stop()
+    for proto in ("openvpn", "anyconnect", "ikev2"):
+        c = Client("gw-" + proto)
+        before = sh("docker exec vpngw-fakedc iptables -t nat -vnxL POSTROUTING", check=False).stdout
+        ip = connect(c, proto, ADMIN, APASS)
+        out = c.ex("curl", "-s", "-m", "20", "-o", "/dev/null", "-w", "%{http_code}", "https://speed.cloudflare.com/__down?bytes=100000").stdout
+        after = sh("docker exec vpngw-fakedc iptables -t nat -vnxL POSTROUTING", check=False).stdout
+        step("tunnels (%s): vpnGateway=<peer> sends the internet through that site" % proto, ip is not None and out == "200" and before != after, "%s %s" % (ip, out))
+        disconnect(c)
+        c.stop()
     a.post("/admin/settings", {"reset_EMERGENCY_GATEWAY": "1"})
     # Scenario 6: session limit.
     limit = 3

@@ -11,7 +11,7 @@
   <div class="table-wrap mt-16">
   <table data-sortable>
     <thead><tr>
-      <th class="sortable" data-key="s">User</th><th class="sortable" data-key="s">Status</th><th>Groups</th>
+      <th class="sortable" data-key="s">User</th><th class="sortable" data-key="s">Status</th><th>VPN groups</th>
       <th class="sortable" data-key="n">Last IdP check</th><th class="sortable num" data-key="n">Sessions</th>
       <th class="sortable num" data-key="n">24 h</th><th class="sortable num" data-key="n">30 days</th><th></th>
     </tr></thead>
@@ -21,7 +21,7 @@
         <td><a href="/admin/users/{{.ID}}">{{.Username}}</a>{{if .IsAdmin}} <span class="pill">admin</span>{{end}}<div class="faint">{{.Email}}</div></td>
         <td>{{if eq .Status "active"}}<span class="pill ok">active</span>{{else if eq .Status "revoked"}}<span class="pill bad">revoked</span>{{else}}<span class="pill">no password</span>{{end}}
           {{if not (isZero .IdPFailSince)}}<div><span class="pill warn">IdP failing {{ago .IdPFailSince}}</span></div>{{end}}</td>
-        <td>{{range .Groups}}<span class="tag">{{.}}</span>{{end}}</td>
+        <td>{{range .VPNGroups}}<span class="tag">{{.}}</span>{{else}}<span class="faint">none</span>{{end}}</td>
         <td data-sort="{{.LastCheckOKAt.Unix}}">{{ago .LastCheckOKAt}}{{if .LastCheckError}}<div class="faint">{{.LastCheckError}}</div>{{end}}</td>
         <td class="num">{{.Sessions}}</td>
         <td class="num" data-sort="{{index .Traffic1 0}}">{{bytes (uint (index .Traffic1 0))}} / {{bytes (uint (index .Traffic1 1))}}</td>

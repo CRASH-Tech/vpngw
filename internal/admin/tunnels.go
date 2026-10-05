@@ -58,7 +58,6 @@ func formFromRequest(r *http.Request) peerForm {
 		Exit:      r.FormValue("exit") == "1",
 		NAT:       r.FormValue("nat") == "1",
 		Disabled:  r.FormValue("disabled") == "1",
-
 	}
 }
 
@@ -95,7 +94,7 @@ func (a *Admin) renderTunnels(w http.ResponseWriter, r *http.Request, status int
 	}
 	nodeAddr, nodeAuto := t.NodeAddress()
 	data := map[string]any{"Status": st, "Routes": routes, "Transports": []string{"", "udp", "aead", "tls"},
-		"KeyConfigured": t.KeyConfigured(), "Listen": a.Cfg.Str("TUNNEL_LISTEN"), "Address": nodeAddr.String(), "AddressAuto": nodeAuto, "Transport": a.Cfg.Str("TUNNEL_TRANSPORT"),
+		"KeyConfigured": t.KeyConfigured(), "SiteName": t.SiteName(), "Listen": a.Cfg.Str("TUNNEL_LISTEN"), "Address": nodeAddr.String(), "AddressAuto": nodeAuto, "Transport": a.Cfg.Str("TUNNEL_TRANSPORT"),
 		"Gateways": a.gatewayUsage(), "TransitSources": prefixesString(a.Cfg.TransitSources()),
 		"TransitGateway": a.Cfg.Str("TUNNEL_TRANSIT_GATEWAY")}
 	var exits []string
