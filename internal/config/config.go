@@ -41,73 +41,74 @@ type Def struct {
 
 // Defs lists all settings. The key doubles as the environment variable name.
 var Defs = []Def{
-	{Key: "VPN_HOSTNAME", Group: "General", Help: "Public DNS name of the VPN endpoint (certificate name, IKEv2 identity). Empty: PORTAL_HOSTNAME.", Restart: true},
-	{Key: "VPN_ENDPOINTS", Group: "General", Help: "More addresses clients may connect to, comma separated, optionally labelled: Riga=vpn-riga.example.com, vpn2.example.com. VPN_HOSTNAME is always first. The certificate must cover them for AnyConnect and IKEv2."},
-	{Key: "PORTAL_HOSTNAME", Required: true, Group: "General", Help: "DNS name of the portal and admin panel. If equal to VPN_HOSTNAME (with VPN enabled) the portal listens on PORTAL_PORT.", Restart: true},
-	{Key: "PORTAL_PORT", Default: "8443", Kind: Int, Group: "General", Help: "HTTPS port of the portal/admin panel when it does not share 443 with AnyConnect: always without OIDC (tunnels only), or when PORTAL_HOSTNAME equals VPN_HOSTNAME.", Restart: true},
-	{Key: "DATA_DIR", Default: "/data", Group: "General", Help: "State directory (database, keys, generated configs).", Restart: true},
+	{Key: "VPN_HOSTNAME", Group: "General", Restart: true, Help: "Public name of the VPN server. Empty: PORTAL_HOSTNAME."},
+	{Key: "VPN_ENDPOINTS", Group: "General", Help: "Extra server addresses for clients: Name=host, host2."},
+	{Key: "PORTAL_HOSTNAME", Required: true, Group: "General", Restart: true, Help: "Name of the portal and admin panel."},
+	{Key: "PORTAL_PORT", Default: "8443", Kind: Int, Group: "General", Restart: true, Help: "Portal port when it does not share 443 with AnyConnect."},
+	{Key: "DATA_DIR", Default: "/data", Group: "General", Restart: true, Help: "State directory."},
 	{Key: "LOG_LEVEL", Default: "info", Group: "General", Help: "debug, info, warn or error."},
-	{Key: "DEV_MODE", Default: "false", Kind: Bool, Group: "General", Help: "Development mode: self-signed certificates are acceptable.", Restart: true},
+	{Key: "DEV_MODE", Default: "false", Kind: Bool, Group: "General", Restart: true, Help: "Allow self-signed certificates."},
 
-	{Key: "OIDC_ISSUER", Group: "OIDC", Help: "Issuer URL (discovery is fetched from <issuer>/.well-known/openid-configuration). Empty: no VPN for users (AnyConnect, OpenVPN, IKEv2 off) — only tunnels to remote sites.", Restart: true},
-	{Key: "OIDC_CLIENT_ID", Group: "OIDC", Help: "Required with OIDC_ISSUER.", Restart: true},
-	{Key: "OIDC_CLIENT_SECRET", Kind: Secret, Group: "OIDC", Help: "Required with OIDC_ISSUER.", Restart: true},
-	{Key: "OIDC_ID_TOKEN_DECRYPTION_KEY", Kind: Secret, Group: "OIDC", Help: "PEM private key (or file path) when the IdP encrypts ID tokens (JWE). Better: disable ID token encryption in the IdP.", Restart: true},
-	{Key: "OIDC_SCOPES_EXTRA", Group: "OIDC", Help: "Additional scopes, space separated (for example: groups)."},
+	{Key: "OIDC_ISSUER", Group: "OIDC", Restart: true, Help: "IdP issuer URL. Empty: tunnels only, no user VPN."},
+	{Key: "OIDC_CLIENT_ID", Group: "OIDC", Restart: true},
+	{Key: "OIDC_CLIENT_SECRET", Kind: Secret, Group: "OIDC", Restart: true},
+	{Key: "OIDC_ID_TOKEN_DECRYPTION_KEY", Kind: Secret, Group: "OIDC", Restart: true, Help: "Private key if the IdP encrypts ID tokens."},
+	{Key: "OIDC_SCOPES_EXTRA", Group: "OIDC", Help: "Additional scopes."},
 	{Key: "OIDC_USERNAME_CLAIM", Default: "preferred_username", Group: "OIDC"},
 	{Key: "OIDC_GROUPS_CLAIM", Default: "groups", Group: "OIDC"},
-	{Key: "OIDC_ROUTES_CLAIM", Default: "vpn", Group: "OIDC", Help: "Claim with per-group routes: {group: {vpnRoutes: [...], vpnGateway: ...}} or a plain CIDR array."},
-	{Key: "OIDC_REVALIDATE_INTERVAL", Default: "5m", Kind: Duration, Group: "OIDC", Help: "How often every session is refreshed against the IdP."},
-	{Key: "OIDC_GRACE_PERIOD", Default: "15m", Kind: Duration, Group: "OIDC", Help: "How long sessions survive while the IdP is unreachable."},
-	{Key: "OIDC_MAX_CONCURRENCY", Default: "10", Kind: Int, Group: "OIDC", Help: "Maximum parallel refresh requests."},
-	{Key: "OIDC_INTROSPECTION", Default: "false", Kind: Bool, Group: "OIDC", Help: "Also check access tokens with RFC 7662 introspection."},
-	{Key: "ADMIN_GROUP", Group: "OIDC", Help: "IdP group whose members may use the admin panel. Required with OIDC_ISSUER."},
-	{Key: "ADMIN_MAX_AUTH_AGE", Default: "12h", Kind: Duration, Group: "OIDC", Help: "Admin actions require an IdP login not older than this."},
+	{Key: "OIDC_ROUTES_CLAIM", Default: "vpn", Group: "OIDC", Help: "Claim with per-group vpnRoutes."},
+	{Key: "OIDC_REVALIDATE_INTERVAL", Default: "5m", Kind: Duration, Group: "OIDC", Help: "How often sessions are checked with the IdP."},
+	{Key: "OIDC_GRACE_PERIOD", Default: "15m", Kind: Duration, Group: "OIDC", Help: "How long sessions survive an IdP outage."},
+	{Key: "OIDC_MAX_CONCURRENCY", Default: "10", Kind: Int, Group: "OIDC", Help: "Parallel IdP requests."},
+	{Key: "OIDC_INTROSPECTION", Default: "false", Kind: Bool, Group: "OIDC", Help: "Also check access tokens (RFC 7662)."},
+	{Key: "ADMIN_GROUP", Group: "OIDC", Help: "IdP group with admin panel access."},
+	{Key: "ADMIN_MAX_AUTH_AGE", Default: "12h", Kind: Duration, Group: "OIDC", Help: "Admin changes need a sign-in this recent."},
 
-	{Key: "EMERGENCY_USER", Required: true, Group: "Emergency admin", Help: "Local administrator that works without the IdP (portal and all VPN protocols).", Restart: true},
-	{Key: "EMERGENCY_PASS", Required: true, Kind: Secret, Group: "Emergency admin", Restart: true},
-	{Key: "EMERGENCY_ROUTES", Default: "0.0.0.0/0", Group: "Emergency admin", Help: "Networks the emergency admin may reach."},
-	{Key: "EMERGENCY_GATEWAY", Group: "Emergency admin", Help: "vpnGateway of the emergency admin: a tunnel peer for its internet. Empty: the host's default gateway."},
+	{Key: "EMERGENCY_USER", Required: true, Group: "Admin", Restart: true, Help: "Local administrator, works without the IdP."},
+	{Key: "EMERGENCY_PASS", Required: true, Kind: Secret, Group: "Admin", Restart: true},
+	{Key: "EMERGENCY_ROUTES", Default: "0.0.0.0/0", Group: "Admin", Help: "Networks the local administrator may reach."},
+	{Key: "EMERGENCY_GATEWAY", Group: "Admin", Help: "Tunnel peer for the administrator's internet."},
 
-	{Key: "VPN_POOLS", Default: "anyconnect=10.250.0.0/20,openvpn=10.250.16.0/20,ikev2=10.250.32.0/20", Group: "Network", Help: "Client address pool per protocol.", Restart: true},
-	{Key: "VPN_EGRESS_IFACE", Group: "Network", Help: "Interface for NAT of tunnel traffic. Empty: interface of the default route."},
-	{Key: "VPN_DNS", Group: "Network", Help: "Default DNS servers pushed to clients when the route profile has none (comma separated)."},
-	{Key: "VPN_DNS_DOMAIN", Group: "Network", Help: "Default DNS search domain."},
+	{Key: "VPN_POOLS", Default: "anyconnect=10.250.0.0/20,openvpn=10.250.16.0/20,ikev2=10.250.32.0/20", Group: "Network", Restart: true, Help: "Client address pool per protocol."},
+	{Key: "VPN_EGRESS_IFACE", Group: "Network", Help: "NAT interface. Empty: default route."},
+	{Key: "VPN_DNS", Group: "Network", Help: "DNS servers for clients without group DNS."},
+	{Key: "VPN_DNS_DOMAIN", Group: "Network", Help: "DNS search domain."},
 	{Key: "CLIENT_TO_CLIENT", Default: "false", Kind: Bool, Group: "Network", Help: "Allow traffic between VPN clients."},
-	{Key: "DOCKER_COMPAT", Default: "true", Kind: Bool, Group: "Network", Help: "Add ACCEPT rules for VPN pools to the DOCKER-USER chain when Docker blocks forwarding."},
-	{Key: "SESSION_LIMIT", Default: "3", Kind: Int, Group: "Network", Help: "Maximum simultaneous VPN sessions per user."},
-	{Key: "ANYCONNECT_ROUTE_LIMIT", Default: "200", Kind: Int, Group: "Network", Help: "Maximum split routes for AnyConnect; more are aggregated."},
+	{Key: "DOCKER_COMPAT", Default: "true", Kind: Bool, Group: "Network", Help: "Allow forwarding past Docker's DROP policy."},
+	{Key: "SESSION_LIMIT", Default: "3", Kind: Int, Group: "Network", Help: "VPN sessions per user."},
+	{Key: "ANYCONNECT_ROUTE_LIMIT", Default: "200", Kind: Int, Group: "Network", Help: "Max split routes for AnyConnect."},
 
 	{Key: "ENABLE_ANYCONNECT", Default: "true", Kind: Bool, Group: "Protocols", Restart: true},
 	{Key: "ENABLE_OPENVPN", Default: "true", Kind: Bool, Group: "Protocols", Restart: true},
 	{Key: "ENABLE_IKEV2", Default: "true", Kind: Bool, Group: "Protocols", Restart: true},
 	{Key: "OPENVPN_PORT", Default: "1194", Kind: Int, Group: "Protocols", Restart: true},
-	{Key: "IKEV2_LOCAL_ID", Default: "auto", Group: "Protocols", Help: "IKEv2 server identity. auto: VPN_HOSTNAME if the certificate names it exactly, otherwise a non-wildcard name from the certificate."},
-	{Key: "IKEV2_KERNEL_LIBIPSEC", Default: "false", Kind: Bool, Group: "Protocols", Help: "Use userspace IPsec (kernel-libipsec) instead of the host XFRM.", Restart: true},
+	{Key: "IKEV2_LOCAL_ID", Default: "auto", Group: "Protocols", Help: "IKEv2 server identity; auto picks a certificate name."},
+	{Key: "IKEV2_KERNEL_LIBIPSEC", Default: "false", Kind: Bool, Group: "Protocols", Restart: true, Help: "Userspace IPsec instead of kernel XFRM."},
 
-	{Key: "TUNNEL_PRIVATE_KEY", Kind: Secret, Group: "Tunnels", Help: "X25519 key of this goproxy node (base64). Empty: generated and kept encrypted in the database.", Restart: true},
-	{Key: "TUNNEL_ADDRESS", Default: "10.255.250.1/32", Group: "Tunnels", Help: "Address of the node TUN; remote sites see VPN clients behind it when a peer has NAT.", Restart: true},
-	{Key: "TUNNEL_LISTEN", Group: "Tunnels", Help: "Accept remote sites on this address (e.g. 0.0.0.0:444). Empty: only connect to peers with an endpoint.", Restart: true},
-	{Key: "TUNNEL_TRANSPORT", Default: "udp", Group: "Tunnels", Help: "udp, aead or tls: listener transport and default for peers.", Restart: true},
-	{Key: "TUNNEL_PSK", Kind: Secret, Group: "Tunnels", Help: "Default pre-shared key for peers.", Restart: true},
-	{Key: "TUNNEL_MTU", Default: "1320", Kind: Int, Group: "Tunnels", Restart: true},
-	{Key: "TUNNEL_IFNAME", Default: "gp0", Group: "Tunnels", Help: "Name of the node TUN (peers get gp-<name> each).", Restart: true},
-	{Key: "TUNNEL_TLS_INSECURE", Default: "true", Kind: Bool, Group: "Tunnels", Help: "Accept self-signed certificates of tls peers.", Restart: true},
-	{Key: "TUNNEL_TRANSIT_SOURCES", Group: "Tunnels", Help: "Source networks whose forwarded traffic (devices using this host as gateway) is routed into the tunnels to the peers' subnets, e.g. 192.168.10.0/24. The host's own traffic is never routed into tunnels."},
-	{Key: "TUNNEL_LOG_CONNECTIONS", Default: "false", Kind: Bool, Group: "Tunnels", Help: "Log every new connection through the tunnels.", Restart: true},
+	{Key: "TUNNEL_PRIVATE_KEY", Kind: Secret, Group: "Tunnels", Restart: true, Help: "Node key. Empty: generated and stored."},
+	{Key: "TUNNEL_ADDRESS", Default: "10.255.250.1/32", Group: "Tunnels", Restart: true, Help: "Node tunnel address; unique per site."},
+	{Key: "TUNNEL_LISTEN", Group: "Tunnels", Restart: true, Help: "Accept sites on host:port. Empty: connect out only."},
+	{Key: "TUNNEL_TRANSPORT", Default: "udp", Group: "Tunnels", Restart: true, Help: "udp, aead or tls."},
+	{Key: "TUNNEL_PSK", Kind: Secret, Group: "Tunnels", Restart: true, Help: "Default pre-shared key."},
+	{Key: "TUNNEL_MTU", Default: "1320", Kind: Int, Group: "Tunnels", Restart: true, Help: "Path MTU minus 52 (udp), same on both sides."},
+	{Key: "TUNNEL_IFNAME", Default: "gp0", Group: "Tunnels", Restart: true, Help: "Node TUN name."},
+	{Key: "TUNNEL_TLS_INSECURE", Default: "true", Kind: Bool, Group: "Tunnels", Restart: true, Help: "Accept self-signed certificates of tls peers."},
+	{Key: "TUNNEL_TRANSIT_SOURCES", Group: "Tunnels", Help: "Local networks routed into the tunnels."},
+	{Key: "TUNNEL_EXIT_NETWORKS", Group: "Tunnels", Help: "Networks sites may reach through this node (NATed)."},
+	{Key: "TUNNEL_LOG_CONNECTIONS", Default: "false", Kind: Bool, Group: "Tunnels", Restart: true, Help: "Log every connection through tunnels."},
 
-	{Key: "TLS_CERT_FILE", Group: "Certificates", Help: "PEM certificate chain. Empty: <DATA_DIR>/tls/tls.crt. Watched for changes."},
-	{Key: "TLS_KEY_FILE", Group: "Certificates", Help: "PEM private key. Empty: <DATA_DIR>/tls/tls.key."},
-	{Key: "ACME_ENABLED", Default: "false", Group: "Certificates", Help: "true: get a Let's Encrypt certificate (HTTP-01 on port 80) when no certificate file is present; auto: the same unless DEV_MODE."},
+	{Key: "TLS_CERT_FILE", Group: "Certificates", Help: "PEM chain. Empty: DATA_DIR/tls/tls.crt."},
+	{Key: "TLS_KEY_FILE", Group: "Certificates", Help: "Empty: DATA_DIR/tls/tls.key."},
+	{Key: "ACME_ENABLED", Default: "false", Group: "Certificates", Help: "Let's Encrypt when there is no certificate file."},
 	{Key: "ACME_EMAIL", Group: "Certificates"},
-	{Key: "ACME_STAGING", Default: "false", Kind: Bool, Group: "Certificates"},
+	{Key: "ACME_STAGING", Default: "false", Kind: Bool, Group: "Certificates", Help: "Use the Let's Encrypt staging CA."},
 
-	{Key: "MASTER_KEY", Kind: Secret, Group: "Security", Help: "32-byte key (base64 or hex). Generated in <DATA_DIR>/master.key when empty.", Restart: true},
-	{Key: "AUTH_FAIL_LIMIT", Default: "10", Kind: Int, Group: "Security", Help: "Failed VPN logins per user or IP before blocking."},
+	{Key: "MASTER_KEY", Kind: Secret, Group: "Security", Restart: true, Help: "Encryption key. Empty: generated in DATA_DIR."},
+	{Key: "AUTH_FAIL_LIMIT", Default: "10", Kind: Int, Group: "Security", Help: "Failed logins before blocking."},
 	{Key: "AUTH_FAIL_WINDOW", Default: "5m", Kind: Duration, Group: "Security"},
 	{Key: "AUTH_BLOCK_DURATION", Default: "15m", Kind: Duration, Group: "Security"},
 	{Key: "AUDIT_RETENTION_DAYS", Default: "90", Kind: Int, Group: "Security"},
-	{Key: "METRICS_TOKEN", Kind: Secret, Group: "Security", Help: "Bearer token for /metrics from non-local addresses."},
+	{Key: "METRICS_TOKEN", Kind: Secret, Group: "Security", Help: "Bearer token for /metrics from other hosts."},
 }
 
 var defIndex = func() map[string]*Def {
@@ -235,7 +236,7 @@ func Validate(d *Def, v string) error {
 		_, err := ParsePools(v)
 		return err
 	}
-	if d.Key == "TUNNEL_TRANSIT_SOURCES" {
+	if d.Key == "TUNNEL_TRANSIT_SOURCES" || d.Key == "TUNNEL_EXIT_NETWORKS" {
 		for _, item := range SplitList(v) {
 			if p, err := netip.ParsePrefix(item); err != nil || !p.Addr().Is4() {
 				return fmt.Errorf("%q: need IPv4 CIDRs", item)
@@ -509,9 +510,14 @@ func (c *Config) Endpoints() []Endpoint {
 }
 
 // TransitSources returns TUNNEL_TRANSIT_SOURCES.
-func (c *Config) TransitSources() []netip.Prefix {
+func (c *Config) TransitSources() []netip.Prefix { return c.prefixes("TUNNEL_TRANSIT_SOURCES") }
+
+// ExitNetworks returns TUNNEL_EXIT_NETWORKS.
+func (c *Config) ExitNetworks() []netip.Prefix { return c.prefixes("TUNNEL_EXIT_NETWORKS") }
+
+func (c *Config) prefixes(key string) []netip.Prefix {
 	var out []netip.Prefix
-	for _, item := range c.List("TUNNEL_TRANSIT_SOURCES") {
+	for _, item := range c.List(key) {
 		if p, err := netip.ParsePrefix(item); err == nil && p.Addr().Is4() {
 			out = append(out, p.Masked())
 		}

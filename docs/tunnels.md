@@ -47,6 +47,24 @@ With Docker installed, vpngw adds `DOCKER-USER` rules (comment
 Without `OIDC_ISSUER` the gateway runs only the tunnels (no AnyConnect,
 OpenVPN or IKEv2); transit is then the way traffic uses them.
 
+## Site roles
+
+The same image serves every site; `OIDC_ISSUER` empty means tunnels only.
+
+- **Exit into a network** — sites reach this site's network through it:
+  `TUNNEL_LISTEN`, `TUNNEL_EXIT_NETWORKS` (what they may reach; traffic is
+  masqueraded with this node's LAN address, replies return into the tunnel
+  of the sender), and each connecting site as a peer whose `SUBNETS` is that
+  site's `TUNNEL_ADDRESS`. New connections from tunnels to anything else are
+  dropped (counter `tunnel_in_dropped`).
+- **Gateway for local hosts** — hosts of this site reach the peers' subnets:
+  `TUNNEL_TRANSIT_SOURCES` and a peer per remote site. The hosts route the
+  remote subnets via this node (or use it as default gateway).
+- **VPN gateway** — the above plus users (OIDC).
+
+Every site needs its own `TUNNEL_ADDRESS`. `make e2e-sites` runs the two
+roles in containers.
+
 ## Configuration
 
 Peers can be added in the admin panel (*Tunnels*) or with environment
@@ -59,11 +77,11 @@ TUNNEL_TRANSPORT=udp              # udp | aead | tls
 TUNNEL_MTU=1320                   # see "MTU" below
 TUNNEL_LISTEN=0.0.0.0:444         # optional: let sites connect to us
 
-TUNNEL_PEER_LAT_PUBLIC_KEY=3hNrT2YNI0k6C1NIq1svvlz7lYrJSGmbWx69/IzAhmg=
-TUNNEL_PEER_LAT_ENDPOINT=89.218.33.238:444
-TUNNEL_PEER_LAT_SUBNETS=10.6.0.0/16
-TUNNEL_PEER_LAT_EXIT=true         # may carry internet traffic
-TUNNEL_PEER_LAT_NAT=true          # default: clients appear as this node at the site
+TUNNEL_PEER_DC1_PUBLIC_KEY=<public key of the site>
+TUNNEL_PEER_DC1_ENDPOINT=dc1.example.com:444
+TUNNEL_PEER_DC1_SUBNETS=10.20.0.0/16
+TUNNEL_PEER_DC1_EXIT=true         # may carry internet traffic
+TUNNEL_PEER_DC1_NAT=true          # default: clients appear as this node at the site
 ```
 
 What a user may reach comes from the IdP (`vpnRoutes` of the group); where it
@@ -72,8 +90,8 @@ each login, the allowed networks, the tunnel each of them uses and where the
 rest goes. The emergency admin uses `EMERGENCY_ROUTES` and `EMERGENCY_GATEWAY`.
 
 In the IdP, a group whose internet should leave through that site gets
-`vpnGateway: lat` (the peer name, case-insensitive). Groups that only need the
-site's networks need no `vpnGateway` — e.g. `vpnRoutes: [10.6.0.0/16]`.
+`vpnGateway: dc1` (the peer name, case-insensitive). Groups that only need the
+site's networks need no `vpnGateway` — e.g. `vpnRoutes: [10.20.0.0/16]`.
 
 ## The remote site
 
@@ -96,9 +114,8 @@ With the `udp` transport a tunnel packet is the inner packet plus 52 bytes
 (IP, UDP, counter, tag), and random padding fills it up to the MTU. So
 `TUNNEL_MTU` must not exceed the path MTU between the two nodes minus 52, on
 **both** sides — goproxy does not negotiate the MTU from client to server.
-Symptoms of a too large MTU: ping works, TCP downloads stall. On the test
-host the path to 89.218.33.238 has MTU 1320, so `TUNNEL_MTU=1260` is used and
-the site must use the same.
+Symptoms of a too large MTU: ping works, TCP downloads stall. Example: a path
+MTU of 1320 needs `TUNNEL_MTU=1260` on both sides.
 
 ## Host requirements
 

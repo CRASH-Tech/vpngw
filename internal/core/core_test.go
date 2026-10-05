@@ -27,18 +27,18 @@ func connect(t *testing.T, e *testutil.Env, proto, login, pw string) *core.Sessi
 func TestConnectPolicy(t *testing.T) {
 	e := testutil.NewEnv(t, map[string]string{"SESSION_LIMIT": "2"})
 	_, pw := e.Login(t)
-	s := connect(t, e, config.OpenVPN, "alice@vpn-lat", pw)
-	if s.Profile.Gateway != "tunlat" || len(s.Profile.Allow) != 8 || !e.Core.FW.HasSession(s.VPNIP) {
+	s := connect(t, e, config.OpenVPN, "alice@vpn-dc1", pw)
+	if s.Profile.Gateway != "dc1" || len(s.Profile.Allow) != 8 || !e.Core.FW.HasSession(s.VPNIP) {
 		t.Fatalf("profile %+v", s.Profile)
 	}
 	if !e.Core.IPAM.Pool(config.OpenVPN).Prefix().Contains(s.VPNIP) {
 		t.Fatalf("address %s not from the OpenVPN pool", s.VPNIP)
 	}
 	cases := []struct{ login, pw, want string }{
-		{"alice@vpn-lat", "wrong", "invalid username or password"},
+		{"alice@vpn-dc1", "wrong", "invalid username or password"},
 		{"alice", pw, "must specify a group"},
 		{"alice@vpn-riga", pw, "not available"},
-		{"nobody@vpn-lat", pw, "invalid username or password"},
+		{"nobody@vpn-dc1", pw, "invalid username or password"},
 	}
 	for _, c := range cases {
 		_, err := e.Core.AuthenticatePassword(core.Credentials{Protocol: config.AnyConnect, Login: c.login, ClientIP: "203.0.113.7"}, c.pw)
@@ -46,8 +46,8 @@ func TestConnectPolicy(t *testing.T) {
 			t.Errorf("%s: got %v, want %q", c.login, err, c.want)
 		}
 	}
-	connect(t, e, config.IKEv2, "alice@vpn-inet", pw)
-	_, err := e.Core.AuthenticatePassword(core.Credentials{Protocol: config.AnyConnect, Login: "alice@vpn-inet", ClientIP: "203.0.113.7"}, pw)
+	connect(t, e, config.IKEv2, "alice@vpn-internet", pw)
+	_, err := e.Core.AuthenticatePassword(core.Credentials{Protocol: config.AnyConnect, Login: "alice@vpn-internet", ClientIP: "203.0.113.7"}, pw)
 	if err == nil || !strings.Contains(err.Error(), "session limit") {
 		t.Fatalf("limit: %v", err)
 	}
@@ -56,7 +56,7 @@ func TestConnectPolicy(t *testing.T) {
 func TestBruteForceBlock(t *testing.T) {
 	e := testutil.NewEnv(t, map[string]string{"AUTH_FAIL_LIMIT": "3"})
 	_, pw := e.Login(t)
-	cr := core.Credentials{Protocol: config.OpenVPN, Login: "alice@vpn-lat", ClientIP: "203.0.113.9"}
+	cr := core.Credentials{Protocol: config.OpenVPN, Login: "alice@vpn-dc1", ClientIP: "203.0.113.9"}
 	for i := 0; i < 3; i++ {
 		_, _ = e.Core.AuthenticatePassword(cr, "bad")
 	}
@@ -73,7 +73,7 @@ func TestBruteForceBlock(t *testing.T) {
 func TestReissue(t *testing.T) {
 	e := testutil.NewEnv(t, nil)
 	u, pw := e.Login(t)
-	s := connect(t, e, config.AnyConnect, "alice@vpn-lat", pw)
+	s := connect(t, e, config.AnyConnect, "alice@vpn-dc1", pw)
 	oldSerial := u.TLSKeySerial
 	newPw, err := e.Core.ReissuePassword(u.ID, "alice", "")
 	if err != nil || newPw == pw {
@@ -82,7 +82,7 @@ func TestReissue(t *testing.T) {
 	if e.Backends[config.AnyConnect].Killed() != 1 || e.Core.FW.HasSession(s.VPNIP) {
 		t.Fatal("sessions must be terminated")
 	}
-	if _, err := e.Core.AuthenticatePassword(core.Credentials{Protocol: config.AnyConnect, Login: "alice@vpn-lat"}, pw); err == nil {
+	if _, err := e.Core.AuthenticatePassword(core.Credentials{Protocol: config.AnyConnect, Login: "alice@vpn-dc1"}, pw); err == nil {
 		t.Fatal("old password must fail")
 	}
 	if err := e.Core.VerifyTLSMeta(core.TLSMeta(u.ID, oldSerial)); err == nil {
@@ -92,13 +92,13 @@ func TestReissue(t *testing.T) {
 	if err := e.Core.VerifyTLSMeta(core.TLSMeta(u.ID, u2.TLSKeySerial)); err != nil {
 		t.Fatalf("new key: %v", err)
 	}
-	connect(t, e, config.AnyConnect, "alice@vpn-lat", newPw)
+	connect(t, e, config.AnyConnect, "alice@vpn-dc1", newPw)
 }
 
 func TestRevalidateRefreshRotatesAndKeepsAccess(t *testing.T) {
 	e := testutil.NewEnv(t, nil)
 	u, pw := e.Login(t)
-	connect(t, e, config.OpenVPN, "alice@vpn-lat", pw)
+	connect(t, e, config.OpenVPN, "alice@vpn-dc1", pw)
 	e.Core.RevalidateUser(context.Background(), u.ID)
 	u2, _ := e.Store.UserByID(u.ID)
 	rt, _ := e.Core.RefreshToken(u2)
@@ -113,8 +113,8 @@ func TestRevalidateRefreshRotatesAndKeepsAccess(t *testing.T) {
 func TestRevalidateRevoked(t *testing.T) {
 	e := testutil.NewEnv(t, nil)
 	u, pw := e.Login(t)
-	connect(t, e, config.OpenVPN, "alice@vpn-lat", pw)
-	connect(t, e, config.IKEv2, "alice@vpn-inet", pw)
+	connect(t, e, config.OpenVPN, "alice@vpn-dc1", pw)
+	connect(t, e, config.IKEv2, "alice@vpn-internet", pw)
 	e.IdP.Set("invalid_grant", nil)
 	e.Core.RevalidateUser(context.Background(), u.ID)
 	u2, _ := e.Store.UserByID(u.ID)
@@ -124,7 +124,7 @@ func TestRevalidateRevoked(t *testing.T) {
 	if e.Backends[config.OpenVPN].Killed()+e.Backends[config.IKEv2].Killed() != 2 {
 		t.Fatal("all backends must be told to disconnect")
 	}
-	if _, err := e.Core.AuthenticatePassword(core.Credentials{Protocol: config.OpenVPN, Login: "alice@vpn-lat"}, pw); err == nil {
+	if _, err := e.Core.AuthenticatePassword(core.Credentials{Protocol: config.OpenVPN, Login: "alice@vpn-dc1"}, pw); err == nil {
 		t.Fatal("password must be annulled")
 	}
 	// The next portal login issues a new password.
@@ -138,7 +138,7 @@ func TestRevalidateRevoked(t *testing.T) {
 func TestGracePeriod(t *testing.T) {
 	e := testutil.NewEnv(t, map[string]string{"OIDC_REVALIDATE_INTERVAL": "5m", "OIDC_GRACE_PERIOD": "15m"})
 	u, pw := e.Login(t)
-	connect(t, e, config.OpenVPN, "alice@vpn-lat", pw)
+	connect(t, e, config.OpenVPN, "alice@vpn-dc1", pw)
 	e.IdP.Set("down", nil)
 	e.Core.RevalidateUser(context.Background(), u.ID)
 	u2, _ := e.Store.UserByID(u.ID)
@@ -146,7 +146,7 @@ func TestGracePeriod(t *testing.T) {
 		t.Fatal("sessions must survive within the grace period")
 	}
 	// A new connection is still accepted while the last check is fresh.
-	connect(t, e, config.IKEv2, "alice@vpn-lat", pw)
+	connect(t, e, config.IKEv2, "alice@vpn-dc1", pw)
 	// Simulate the grace period running out.
 	u2.LastCheckOKAt = time.Now().Add(-21 * time.Minute)
 	_ = e.Store.SaveUser(u2)
@@ -154,7 +154,7 @@ func TestGracePeriod(t *testing.T) {
 	if len(e.Core.Sessions()) != 0 {
 		t.Fatal("sessions must be terminated after the grace period (fail closed)")
 	}
-	_, err := e.Core.AuthenticatePassword(core.Credentials{Protocol: config.OpenVPN, Login: "alice@vpn-lat"}, pw)
+	_, err := e.Core.AuthenticatePassword(core.Credentials{Protocol: config.OpenVPN, Login: "alice@vpn-dc1"}, pw)
 	var de *core.DenyError
 	if !errors.As(err, &de) || !strings.Contains(de.Reason, "not verified") {
 		t.Fatalf("new connections must be refused: %v", err)
@@ -166,20 +166,20 @@ func TestGracePeriod(t *testing.T) {
 	// IdP back: access restored without a new password.
 	e.IdP.Set("ok", nil)
 	e.Core.RevalidateUser(context.Background(), u.ID)
-	connect(t, e, config.OpenVPN, "alice@vpn-lat", pw)
+	connect(t, e, config.OpenVPN, "alice@vpn-dc1", pw)
 }
 
 func TestGroupChanges(t *testing.T) {
 	e := testutil.NewEnv(t, nil)
 	u, pw := e.Login(t)
-	lat := connect(t, e, config.OpenVPN, "alice@vpn-lat", pw)
-	inet := connect(t, e, config.AnyConnect, "alice@vpn-inet", pw)
+	lat := connect(t, e, config.OpenVPN, "alice@vpn-dc1", pw)
+	inet := connect(t, e, config.AnyConnect, "alice@vpn-internet", pw)
 
-	// Widen vpn-inet? It is already 0/0. Widen vpn-lat: firewall updated, session kept.
+	// Widen vpn-internet? It is already 0/0. Widen vpn-dc1: firewall updated, session kept.
 	e.IdP.Set("ok", func(c map[string]any) {
 		c["vpn"] = map[string]any{
-			"vpn-lat":  map[string]any{"vpnRoutes": []string{"10.4.0.0/16", "10.6.0.0/16"}, "vpnGateway": "tunlat"},
-			"vpn-inet": map[string]any{"vpnRoutes": []string{"0.0.0.0/0"}},
+			"vpn-dc1":  map[string]any{"vpnRoutes": []string{"10.4.0.0/16", "10.6.0.0/16"}, "vpnGateway": "dc1"},
+			"vpn-internet": map[string]any{"vpnRoutes": []string{"0.0.0.0/0"}},
 		}
 	})
 	e.Core.RevalidateUser(context.Background(), u.ID)
@@ -191,10 +191,10 @@ func TestGroupChanges(t *testing.T) {
 		t.Fatal("firewall must allow the new network immediately")
 	}
 
-	// Narrow vpn-lat and drop vpn-inet membership: both sessions end.
+	// Narrow vpn-dc1 and drop vpn-internet membership: both sessions end.
 	e.IdP.Set("ok", func(c map[string]any) {
-		c["groups"] = []string{"vpn-lat"}
-		c["vpn"] = map[string]any{"vpn-lat": map[string]any{"vpnRoutes": []string{"10.4.0.0/24"}, "vpnGateway": "tunlat"}}
+		c["groups"] = []string{"vpn-dc1"}
+		c["vpn"] = map[string]any{"vpn-dc1": map[string]any{"vpnRoutes": []string{"10.4.0.0/24"}, "vpnGateway": "dc1"}}
 	})
 	e.Core.RevalidateUser(context.Background(), u.ID)
 	if _, ok := e.Core.SessionByIP(lat.VPNIP); ok {
@@ -208,7 +208,7 @@ func TestGroupChanges(t *testing.T) {
 func TestBackchannelLogout(t *testing.T) {
 	e := testutil.NewEnv(t, nil)
 	u, pw := e.Login(t)
-	connect(t, e, config.OpenVPN, "alice@vpn-lat", pw)
+	connect(t, e, config.OpenVPN, "alice@vpn-dc1", pw)
 	lc, err := e.Core.OIDC.VerifyLogoutToken(context.Background(), e.IdP.LogoutToken("sid-1"))
 	if err != nil {
 		t.Fatal(err)

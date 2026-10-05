@@ -20,3 +20,5 @@ test/e2e/e2e.env
 /test/e2e/.state/
 doc/fixes.md
 /vpngw
+__pycache__/
+*.pyc

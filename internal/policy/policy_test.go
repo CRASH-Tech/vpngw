@@ -65,8 +65,8 @@ func TestWiden(t *testing.T) {
 }
 
 func TestParseClaimFormats(t *testing.T) {
-	c, err := ParseClaim(json.RawMessage(`{"vpn-lat":{"vpnRoutes":["10.4.0.0/16","!10.4.5.0/24"],"vpnGateway":"tunlat","vpnDNS":["10.4.0.53"]},"vpn-inet":{"vpnRoutes":"0.0.0.0/0"}}`))
-	if err != nil || len(c.Groups) != 2 || c.Groups["vpn-lat"].Gateway != "tunlat" || c.Groups["vpn-inet"].Routes[0] != "0.0.0.0/0" {
+	c, err := ParseClaim(json.RawMessage(`{"vpn-dc1":{"vpnRoutes":["10.4.0.0/16","!10.4.5.0/24"],"vpnGateway":"dc1","vpnDNS":["10.4.0.53"]},"vpn-internet":{"vpnRoutes":"0.0.0.0/0"}}`))
+	if err != nil || len(c.Groups) != 2 || c.Groups["vpn-dc1"].Gateway != "dc1" || c.Groups["vpn-internet"].Routes[0] != "0.0.0.0/0" {
 		t.Fatalf("object format: %+v %v", c, err)
 	}
 	c, err = ParseClaim(json.RawMessage(`["10.1.0.0/16", "!10.1.5.0/24"]`))
@@ -84,14 +84,14 @@ func TestParseClaimFormats(t *testing.T) {
 }
 
 func TestBuildProfile(t *testing.T) {
-	p, err := Build("vpn-lat", []GroupRoutes{{Routes: []string{"10.4.0.0/16", "!10.4.5.0/24", "bogus", "fd00::/8"}, Gateway: "tunlat"}}, nil, "")
+	p, err := Build("vpn-dc1", []GroupRoutes{{Routes: []string{"10.4.0.0/16", "!10.4.5.0/24", "bogus", "fd00::/8"}, Gateway: "dc1"}}, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.FullTunnel || p.Gateway != "tunlat" || len(p.Allow) != 8 || len(p.Warnings) != 2 {
+	if p.FullTunnel || p.Gateway != "dc1" || len(p.Allow) != 8 || len(p.Warnings) != 2 {
 		t.Fatalf("profile %+v", p)
 	}
-	p2, _ := Build("other-name", []GroupRoutes{{Routes: []string{"10.4.128.0/17", "10.4.0.0/16", "!10.4.5.0/24"}, Gateway: "tunlat"}}, nil, "")
+	p2, _ := Build("other-name", []GroupRoutes{{Routes: []string{"10.4.128.0/17", "10.4.0.0/16", "!10.4.5.0/24"}, Gateway: "dc1"}}, nil, "")
 	if p.ID != p2.ID {
 		t.Fatal("profile id must depend only on routes, DNS and gateway")
 	}
@@ -108,9 +108,9 @@ func TestBuildProfile(t *testing.T) {
 }
 
 func TestResolve(t *testing.T) {
-	claim, _ := ParseClaim(json.RawMessage(`{"vpn-lat":{"vpnRoutes":["10.4.0.0/16"]},"vpn-inet":{"vpnRoutes":["0.0.0.0/0"]}}`))
-	p, err := Resolve("VPN-LAT", claim, nil, "")
-	if err != nil || p.Group != "vpn-lat" || !reflect.DeepEqual(strs(p.Allow), []string{"10.4.0.0/16"}) {
+	claim, _ := ParseClaim(json.RawMessage(`{"vpn-dc1":{"vpnRoutes":["10.4.0.0/16"]},"vpn-internet":{"vpnRoutes":["0.0.0.0/0"]}}`))
+	p, err := Resolve("VPN-DC1", claim, nil, "")
+	if err != nil || p.Group != "vpn-dc1" || !reflect.DeepEqual(strs(p.Allow), []string{"10.4.0.0/16"}) {
 		t.Fatalf("group lookup is case-insensitive: %v %v", p, err)
 	}
 	if _, err = Resolve("vpn-riga", claim, nil, ""); err == nil {
@@ -119,8 +119,8 @@ func TestResolve(t *testing.T) {
 	if _, err = Resolve("", claim, nil, ""); !errors.Is(err, ErrNoGroup) {
 		t.Fatalf("several groups without suffix: %v", err)
 	}
-	single, _ := ParseClaim(json.RawMessage(`{"vpn-lat":{"vpnRoutes":["10.4.0.0/16"]}}`))
-	if p, err = Resolve("", single, nil, ""); err != nil || p.Group != "vpn-lat" {
+	single, _ := ParseClaim(json.RawMessage(`{"vpn-dc1":{"vpnRoutes":["10.4.0.0/16"]}}`))
+	if p, err = Resolve("", single, nil, ""); err != nil || p.Group != "vpn-dc1" {
 		t.Fatalf("single group default: %v %v", p, err)
 	}
 	if _, err = Resolve("", Claim{}, nil, ""); err == nil {
@@ -132,7 +132,7 @@ func TestSplitLogin(t *testing.T) {
 	for in, want := range map[string][2]string{
 		"v.pupkin@vpn-riga":         {"v.pupkin", "vpn-riga"},
 		"v.pupkin":                  {"v.pupkin", ""},
-		"v.pupkin@corp.com@vpn-lat": {"v.pupkin@corp.com", "vpn-lat"},
+		"v.pupkin@corp.com@vpn-dc1": {"v.pupkin@corp.com", "vpn-dc1"},
 	} {
 		u, g := SplitLogin(in)
 		if u != want[0] || g != want[1] {

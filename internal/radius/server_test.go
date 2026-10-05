@@ -45,7 +45,7 @@ func exchange(t *testing.T, srv *vr.Server, p *radius.Packet, addr string) *radi
 func TestPAP(t *testing.T) {
 	e, srv, pw := start(t)
 	req := radius.New(radius.CodeAccessRequest, srv.Secret)
-	_ = rfc2865.UserName_SetString(req, "alice@vpn-lat")
+	_ = rfc2865.UserName_SetString(req, "alice@vpn-dc1")
 	_ = rfc2865.UserPassword_SetString(req, pw)
 	_ = rfc2865.NASIdentifier_SetString(req, vr.NASAnyConnect)
 	_ = rfc2865.CallingStationID_SetString(req, "198.51.100.20")
@@ -84,7 +84,7 @@ func TestPAP(t *testing.T) {
 	}
 
 	bad := radius.New(radius.CodeAccessRequest, srv.Secret)
-	_ = rfc2865.UserName_SetString(bad, "alice@vpn-lat")
+	_ = rfc2865.UserName_SetString(bad, "alice@vpn-dc1")
 	_ = rfc2865.UserPassword_SetString(bad, "wrong")
 	if resp := exchange(t, srv, bad, srv.AuthAddr); resp.Code != radius.CodeAccessReject {
 		t.Fatal("wrong password must be rejected")
@@ -95,7 +95,7 @@ func TestPAP(t *testing.T) {
 // Message-Authenticator as a NAS would.
 func eapRequest(srv *vr.Server, msg *eap.Packet, state []byte) *radius.Packet {
 	p := radius.New(radius.CodeAccessRequest, srv.Secret)
-	_ = rfc2865.UserName_SetString(p, "alice@vpn-lat")
+	_ = rfc2865.UserName_SetString(p, "alice@vpn-dc1")
 	_ = rfc2865.NASIdentifier_SetString(p, vr.NASIKEv2)
 	for _, c := range eap.SplitEAPMessage(msg.Encode()) {
 		p.Add(79, c)
@@ -137,7 +137,7 @@ func msVendor(p *radius.Packet, typ byte) []byte {
 
 func TestEAPMSCHAPv2(t *testing.T) {
 	e, srv, pw := start(t)
-	login := "alice@vpn-lat"
+	login := "alice@vpn-dc1"
 
 	// 1. Identity → MSCHAPv2 challenge.
 	resp := exchange(t, srv, eapRequest(srv, &eap.Packet{Code: eap.CodeResponse, Identifier: 0, Type: eap.TypeIdentity, Data: []byte(login)}, nil), srv.AuthAddr)

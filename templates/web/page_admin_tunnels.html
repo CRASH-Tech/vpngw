@@ -78,7 +78,7 @@
   <form method="post" action="/admin/tunnels#edit" class="grid grid-2">
     <input type="hidden" name="csrf" value="{{$.CSRF}}">
     {{if $f.Edit}}<input type="hidden" name="edit" value="1">{{end}}
-    <div><label for="pf-name">Name</label><input id="pf-name" name="name" value="{{$f.Name}}" {{if $f.Edit}}readonly{{else}}required placeholder="dc-riga"{{end}}></div>
+    <div><label for="pf-name">Name</label><input id="pf-name" name="name" value="{{$f.Name}}" {{if $f.Edit}}readonly{{else}}required placeholder="dc1"{{end}}></div>
     <div><label for="pf-pub">Public key of the site</label>
       <div class="input-with-button">
         <input id="pf-pub" name="public_key" value="{{$f.PublicKey}}" required autocomplete="off" spellcheck="false">
@@ -92,9 +92,9 @@
         <div class="secret-box mt-8"><span class="value mono" id="pf-priv">{{$f.SitePrivate}}</span><button class="btn small" type="button" data-copy="pf-priv">Copy</button></div>
       </div>
     </div>
-    <div><label for="pf-ep">Endpoint (host:port; empty = the site connects here)</label><input id="pf-ep" name="endpoint" value="{{$f.Endpoint}}" placeholder="89.218.33.238:444"></div>
+    <div><label for="pf-ep">Endpoint (host:port; empty = the site connects here)</label><input id="pf-ep" name="endpoint" value="{{$f.Endpoint}}" placeholder="dc1.example.com:444"></div>
     <div><label for="pf-tr">Transport</label><select id="pf-tr" name="transport">{{range $d.Transports}}<option value="{{.}}" {{if eq . $f.Transport}}selected{{end}}>{{if .}}{{.}}{{else}}node default{{end}}</option>{{end}}</select></div>
-    <div><label for="pf-sub">Subnets behind the site</label><input id="pf-sub" name="subnets" value="{{$f.Subnets}}" placeholder="10.6.0.0/16"></div>
+    <div><label for="pf-sub">Subnets behind the site</label><input id="pf-sub" name="subnets" value="{{$f.Subnets}}" placeholder="10.20.0.0/16"></div>
     <div><label for="pf-psk">PSK ({{if $f.Edit}}empty = keep current{{else}}empty = TUNNEL_PSK{{end}})</label><input id="pf-psk" name="psk" type="password" value="{{$f.PSK}}" autocomplete="new-password"></div>
     <div><label for="pf-ka">Keepalive, s (0 = default)</label><input id="pf-ka" name="keepalive" value="{{if $f.Keepalive}}{{$f.Keepalive}}{{else}}0{{end}}"></div>
     <div class="row">

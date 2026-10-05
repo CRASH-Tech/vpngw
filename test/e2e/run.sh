@@ -23,8 +23,8 @@ EOT
 docker compose -f deploy/dev/docker-compose.yml up -d --force-recreate
 until docker exec vpngw vpngw healthcheck >/dev/null 2>&1; do sleep 2; done
 sleep 8
-[ -f test/e2e/e2e.env ] && . ./test/e2e/e2e.env
-export E2E_IDP_PASS E2E_ADMIN_PASS E2E_SECRETS E2E_REMOTE_TARGET
+# Site-specific values (IdP user, host names, targets): test/e2e/e2e.env
+if [ -f test/e2e/e2e.env ]; then set -a; . ./test/e2e/e2e.env; set +a; fi
 rc=0
 "${E2E_PYTHON:-python3}" test/e2e/e2e.py || rc=$?
 ./test/e2e/fakedc.sh down    # the fake site exists only for the tests

@@ -31,7 +31,7 @@ type Claim struct {
 
 // ParseClaim accepts:
 //
-//	{"vpn-lat": {"vpnRoutes": ["10.4.0.0/16"], "vpnGateway": "tunlat"}}
+//	{"vpn-dc1": {"vpnRoutes": ["10.4.0.0/16"], "vpnGateway": "dc1"}}
 //	["10.1.0.0/16", "!10.1.5.0/24"]
 //	{"vpnRoutes": [...], "vpnGateway": "..."}           (single, ungrouped)
 //

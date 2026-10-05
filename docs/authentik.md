@@ -29,7 +29,7 @@ the gateway's default route. A single string (`vpnRoutes: 10.4.0.0/16`)
 or a comma separated string is accepted as well.
 
 Users pick the group when connecting: the VPN login is `username@group`
-(for example `testuser@vpn-lat`). Only groups that have `vpnRoutes` can be
+(for example `alice@vpn-dc1`). Only groups that have `vpnRoutes` can be
 used.
 
 ## 2. Scope mapping `vpn`
@@ -80,8 +80,8 @@ Resulting claim:
 
 ```json
 "vpn": {
-  "vpn-lat":  {"vpnRoutes": ["10.4.0.0/16"], "vpnGateway": "tunlat"},
-  "vpn-inet": {"vpnRoutes": ["0.0.0.0/0"]}
+  "vpn-dc1":  {"vpnRoutes": ["10.4.0.0/16"], "vpnGateway": "dc1"},
+  "vpn-internet": {"vpnRoutes": ["0.0.0.0/0"]}
 }
 ```
 
@@ -92,7 +92,7 @@ The claim name is configurable in vpngw with `OIDC_ROUTES_CLAIM` (default `vpn`)
 *Applications → Providers → (your provider) → Edit*
 
 1. **Redirect URIs**: `https://<PORTAL_HOSTNAME>[:<PORTAL_PORT>]/oidc/callback`
-   (strict). Example: `https://vpn-test.rhost.io:8443/oidc/callback`.
+   (strict). Example: `https://vpn.example.com:8443/oidc/callback`.
 2. **Advanced protocol settings → Scopes**: keep the defaults
    (`openid`, `email`, `profile`) and add
    - `authentik default OAuth Mapping: OpenID 'offline_access'`

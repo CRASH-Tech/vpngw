@@ -137,9 +137,12 @@ func (m *Manager) syncPeerRoutes() {
 // subnets (sets transit_src and tunnel_dst, one nft transaction) and lets
 // it through Docker's FORWARD chain. Called with m.mu held.
 func (m *Manager) syncTransit(peerSubnets map[string]string) {
-	var srcs []netip.Prefix
+	var srcs, exits []netip.Prefix
 	if m.opt.TransitSources != nil {
 		srcs = m.opt.TransitSources()
+	}
+	if m.opt.ExitNetworks != nil {
+		exits = m.opt.ExitNetworks()
 	}
 	dst := make([]string, 0, len(peerSubnets))
 	for p := range peerSubnets {
@@ -147,7 +150,10 @@ func (m *Manager) syncTransit(peerSubnets map[string]string) {
 	}
 	sort.Strings(dst)
 	var b strings.Builder
-	fmt.Fprintf(&b, "flush set inet %s transit_src\nflush set inet %s tunnel_dst\n", table, table)
+	fmt.Fprintf(&b, "flush set inet %s transit_src\nflush set inet %s tunnel_dst\nflush set inet %s exit_dst\n", table, table, table)
+	if len(exits) > 0 {
+		fmt.Fprintf(&b, "add element inet %s exit_dst { %s }\n", table, setElems(exits))
+	}
 	if len(srcs) > 0 {
 		fmt.Fprintf(&b, "add element inet %s transit_src { %s }\n", table, setElems(srcs))
 	}
@@ -156,17 +162,18 @@ func (m *Manager) syncTransit(peerSubnets map[string]string) {
 	}
 	_ = m.nft(b.String())
 
-	sig := setElems(srcs)
+	sig := setElems(srcs) + "|" + setElems(exits)
 	if !m.opt.DockerCompat || sig == m.transitSig {
 		return
 	}
 	m.transitSig = sig
-	m.dockerTransit(srcs)
+	m.dockerTransit(srcs, exits)
 }
 
 // dockerTransit replaces the DOCKER-USER rules (comment vpngw-transit)
-// that accept transit traffic into the tunnels and its replies.
-func (m *Manager) dockerTransit(srcs []netip.Prefix) {
+// that accept transit traffic into the tunnels, traffic from the tunnels
+// into exit networks, and the replies.
+func (m *Manager) dockerTransit(srcs, exits []netip.Prefix) {
 	ctx := context.Background()
 	out, err := m.run(ctx, "iptables", "", "-w", "-S", "DOCKER-USER")
 	if err != nil {
@@ -185,6 +192,16 @@ func (m *Manager) dockerTransit(srcs []netip.Prefix) {
 		} {
 			if _, err := m.run(ctx, "iptables", "", append([]string{"-w", "-I", "DOCKER-USER", "1"}, rule...)...); err != nil {
 				slog.Warn("cannot add DOCKER-USER transit rule", "err", err)
+			}
+		}
+	}
+	for _, p := range exits {
+		for _, rule := range [][]string{
+			{"-i", "gp-+", "-d", p.String(), "-m", "comment", "--comment", "vpngw-transit", "-j", "ACCEPT"},
+			{"-o", "gp-+", "-s", p.String(), "-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED", "-m", "comment", "--comment", "vpngw-transit", "-j", "ACCEPT"},
+		} {
+			if _, err := m.run(ctx, "iptables", "", append([]string{"-w", "-I", "DOCKER-USER", "1"}, rule...)...); err != nil {
+				slog.Warn("cannot add DOCKER-USER exit rule", "err", err)
 			}
 		}
 	}
@@ -224,7 +241,7 @@ func (m *Manager) ensureGateway(gw string) {
 		slog.Warn("gateway routing not ready, will retry", "gateway", gw, "err", err)
 	}
 	// NAT for traffic leaving through a non-tunnel gateway interface.
-	_ = m.nft(fmt.Sprintf("flush chain inet %[1]s postrouting\nadd rule inet %[1]s postrouting %[2]s\n", table, m.postroutingRule()))
+	_ = m.nft(m.postroutingScript())
 }
 
 func (m *Manager) applyGateway(gw string, idx int) error {
@@ -265,7 +282,7 @@ func (m *Manager) Reconcile() {
 			slog.Debug("gateway routing not ready", "gateway", gw, "err", err)
 		}
 	}
-	_ = m.nft(fmt.Sprintf("flush chain inet %[1]s postrouting\nadd rule inet %[1]s postrouting %[2]s\n", table, m.postroutingRule()))
+	_ = m.nft(m.postroutingScript())
 }
 
 // GatewayStatus returns gateways and whether their route is installed.

@@ -171,6 +171,7 @@ func run() error {
 			return firewall.Target{}
 		},
 		TransitSources: cfg.TransitSources,
+		ExitNetworks:   cfg.ExitNetworks,
 		PeerRoutes: func() []firewall.PeerRoute {
 			var out []firewall.PeerRoute
 			for _, r := range tun.Routes() {
@@ -282,7 +283,7 @@ func run() error {
 			switch k {
 			case "LOG_LEVEL":
 				logx.SetLevel(cfg.Str("LOG_LEVEL"))
-			case "TUNNEL_TRANSIT_SOURCES":
+			case "TUNNEL_TRANSIT_SOURCES", "TUNNEL_EXIT_NETWORKS":
 				fw.Reconcile()
 				continue
 			case "CLIENT_TO_CLIENT", "VPN_EGRESS_IFACE":

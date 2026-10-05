@@ -2,16 +2,16 @@
 """End-to-end scenarios against a running gateway and a real IdP.
 
 Environment:
-  E2E_PORTAL      portal URL (https://vpn-test.rhost.io:8443)
-  E2E_VPN_HOST    VPN host name (vpn-test.rhost.io)
+  E2E_PORTAL      portal URL (https://vpn.example.com:8443)
+  E2E_VPN_HOST    VPN host name (vpn.example.com)
   E2E_VPN_IP      address the host name resolves to inside the client
   E2E_IDP_USER / E2E_IDP_PASS       IdP test user
-  E2E_GROUP       group with a vpnGateway route (vpn-lat)
+  E2E_GROUP       group with a vpnGateway route (vpn-dc1)
   E2E_ALLOWED     address reachable for E2E_GROUP (10.4.0.1)
   E2E_EXCLUDED    address inside an excluded network (10.4.5.1)
-  E2E_FORBIDDEN   address outside the profile (10.171.121.254)
-  E2E_INET_GROUP  full-tunnel group without vpnGateway (vpn-inet)
-  E2E_REMOTE_TARGET  optional address behind a real remote site (10.6.20.254)
+  E2E_FORBIDDEN   address outside the profile (192.0.2.1)
+  E2E_INET_GROUP  full-tunnel group without vpnGateway (vpn-internet)
+  E2E_REMOTE_TARGET  optional address behind a real remote site
   E2E_ADMIN_USER / E2E_ADMIN_PASS   emergency admin
   E2E_SECRETS     extra comma separated values that must not appear in logs
 """
@@ -27,14 +27,14 @@ sys.path.insert(0, os.path.dirname(__file__))
 from portal import Portal  # noqa: E402
 
 E = os.environ.get
-PORTAL = E("E2E_PORTAL", "https://vpn-test.rhost.io:8443")
-HOST = E("E2E_VPN_HOST", "vpn-test.rhost.io")
-HOST_IP = E("E2E_VPN_IP", "10.171.121.200")
-USER, UPASS = E("E2E_IDP_USER", "testuser"), E("E2E_IDP_PASS", "")
-GROUP = E("E2E_GROUP", "vpn-lat")
-ALLOWED, EXCLUDED, FORBIDDEN = E("E2E_ALLOWED", "10.4.0.1"), E("E2E_EXCLUDED", "10.4.5.1"), E("E2E_FORBIDDEN", "10.171.121.254")
+PORTAL = E("E2E_PORTAL", "https://vpn.example.com:8443")
+HOST = E("E2E_VPN_HOST", "vpn.example.com")
+HOST_IP = E("E2E_VPN_IP", "192.0.2.10")
+USER, UPASS = E("E2E_IDP_USER", "alice"), E("E2E_IDP_PASS", "")
+GROUP = E("E2E_GROUP", "vpn-dc1")
+ALLOWED, EXCLUDED, FORBIDDEN = E("E2E_ALLOWED", "10.4.0.1"), E("E2E_EXCLUDED", "10.4.5.1"), E("E2E_FORBIDDEN", "192.0.2.1")
 ADMIN, APASS = E("E2E_ADMIN_USER", "superadmin"), E("E2E_ADMIN_PASS", "")
-INET_GROUP = E("E2E_INET_GROUP", "vpn-inet")
+INET_GROUP = E("E2E_INET_GROUP", "vpn-internet")
 REMOTE = E("E2E_REMOTE_TARGET", "")
 POOLS = {"anyconnect": "10.250.0.", "openvpn": "10.250.16.", "ikev2": "10.250.32."}
 HERE = os.path.dirname(os.path.abspath(__file__))

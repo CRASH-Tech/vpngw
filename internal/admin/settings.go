@@ -48,7 +48,16 @@ func (a *Admin) settings(w http.ResponseWriter, r *http.Request) {
 		}
 		groups[i].Settings = append(groups[i].Settings, sv)
 	}
-	a.Render(w, r, http.StatusOK, "admin_settings", &portal.Page{Title: "Settings", Nav: "settings", Data: map[string]any{"Groups": groups}})
+	// Tabs in a fixed order; OIDC-dependent groups are hidden without user VPN.
+	order := []string{"General", "OIDC", "Tunnels", "Network", "Protocols", "Certificates", "Admin", "Security"}
+	vpnOnly := map[string]bool{"Network": true, "Protocols": true}
+	var tabs []settingGroup
+	for _, name := range order {
+		if i, ok := idx[name]; ok && (a.Cfg.VPNEnabled() || !vpnOnly[name]) {
+			tabs = append(tabs, groups[i])
+		}
+	}
+	a.Render(w, r, http.StatusOK, "admin_settings", &portal.Page{Title: "Settings", Nav: "settings", Data: map[string]any{"Groups": tabs}})
 }
 
 func (a *Admin) settingsSave(w http.ResponseWriter, r *http.Request) {

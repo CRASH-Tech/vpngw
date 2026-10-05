@@ -1,7 +1,7 @@
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 IMAGE   ?= vpngw:latest
 
-.PHONY: build test lint image run-dev e2e clean
+.PHONY: build test lint image run-dev e2e e2e-sites clean
 
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/vpngw ./cmd/vpngw
@@ -22,6 +22,12 @@ run-dev: image
 
 e2e: image
 	./test/e2e/run.sh
+
+# Two sites in containers: an exit node and a gateway for its hosts.
+e2e-sites: image
+	docker build -q -t vpngw-testclient test/e2e/client
+	docker build -q -t goproxy:dev go-proxy
+	./test/e2e/sites.sh
 
 clean:
 	rm -rf bin

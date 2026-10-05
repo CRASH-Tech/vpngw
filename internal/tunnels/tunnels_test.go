@@ -42,7 +42,7 @@ func TestPeersAndRoutes(t *testing.T) {
 	t.Setenv("TUNNEL_PEER_ENVDC_SUBNETS", "10.7.0.0/16, 10.8.0.0/24")
 	t.Setenv("TUNNEL_PEER_ENVDC_EXIT", "true")
 	pools := []netip.Prefix{netip.MustParsePrefix("10.250.0.0/16")}
-	p := Peer{Name: "lat", PublicKey: pub(t), Endpoint: "89.218.33.238:444", PSK: "secret", NAT: true,
+	p := Peer{Name: "lat", PublicKey: pub(t), Endpoint: "203.0.113.10:444", PSK: "secret", NAT: true,
 		Subnets: []netip.Prefix{netip.MustParsePrefix("10.6.0.0/16")}, Source: "admin"}
 	if err := m.Validate(p, pools); err != nil {
 		t.Fatal(err)

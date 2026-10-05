@@ -44,10 +44,10 @@ type IdP struct {
 func NewIdP(t *testing.T) *IdP {
 	idp := &IdP{Mode: "ok", Claims: map[string]any{
 		"sub": "sub-1", "preferred_username": "alice", "email": "alice@example.com", "sid": "sid-1",
-		"groups": []string{"vpn-lat", "vpn-inet"},
+		"groups": []string{"vpn-dc1", "vpn-internet"},
 		"vpn": map[string]any{
-			"vpn-lat":  map[string]any{"vpnRoutes": []string{"10.4.0.0/16", "!10.4.5.0/24"}, "vpnGateway": "tunlat"},
-			"vpn-inet": map[string]any{"vpnRoutes": []string{"0.0.0.0/0"}},
+			"vpn-dc1":  map[string]any{"vpnRoutes": []string{"10.4.0.0/16", "!10.4.5.0/24"}, "vpnGateway": "dc1"},
+			"vpn-internet": map[string]any{"vpnRoutes": []string{"0.0.0.0/0"}},
 		},
 	}}
 	mux := http.NewServeMux()

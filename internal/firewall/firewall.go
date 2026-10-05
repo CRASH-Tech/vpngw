@@ -42,6 +42,9 @@ type Options struct {
 	// TransitSources returns source networks whose forwarded traffic to
 	// peer subnets is routed into the tunnels.
 	TransitSources func() []netip.Prefix
+	// ExitNetworks returns networks that traffic arriving from tunnels may
+	// reach (masqueraded); other new connections from tunnels are dropped.
+	ExitNetworks func() []netip.Prefix
 }
 
 type profileState struct {
@@ -186,41 +189,76 @@ func (m *Manager) postroutingRule() string {
 	return fmt.Sprintf("ip saddr @pools ip daddr != @pools oifname { %s } counter masquerade", strings.Join(ifs, ", "))
 }
 
-func (m *Manager) baseScript() string {
+// forwardRules filter forwarded traffic: VPN clients see only their
+// profile, and new connections arriving from tunnels may only reach
+// TUNNEL_EXIT_NETWORKS.
+func (m *Manager) forwardRules() []string {
 	c2c := "ip saddr @pools ip daddr @pools counter name c2c_dropped drop"
 	if m.opt.ClientToClient {
 		c2c = "ip saddr @pools ip daddr @pools accept"
 	}
+	return []string{
+		`iifname "gp-*" ct state new ip daddr != @exit_dst counter name tunnel_in_dropped drop`,
+		c2c,
+		"ip daddr @pools ct state established,related accept",
+		"ip daddr @pools counter name inbound_dropped drop",
+		"ip saddr @pools ip saddr vmap @sess",
+		"ip saddr @pools counter name dropped drop",
+	}
+}
+
+// steerRules mark packets for policy routing (rules 150xx).
+func (m *Manager) steerRules() []string {
+	mark := fmt.Sprintf("0x%x", markBase)
+	return []string{
+		"ip saddr @pools meta mark set ip saddr map @sessmark",
+		"ip saddr @transit_src ip daddr @tunnel_dst meta mark set " + mark,
+		// Connections from a tunnel into exit networks: replies go back into
+		// the tunnel of the sender (rule 15000, peer subnets).
+		`iifname "gp-*" ct state new ct mark set ` + mark,
+		"ct direction reply ct mark " + mark + " meta mark set " + mark,
+	}
+}
+
+func (m *Manager) postroutingRules() []string {
+	return []string{
+		m.postroutingRule(),
+		`iifname "gp-*" oifname != "gp-*" ip daddr @exit_dst counter masquerade`,
+	}
+}
+
+func chainBody(rules []string) string {
+	return "\t\t" + strings.Join(rules, "\n\t\t")
+}
+
+func (m *Manager) baseScript() string {
 	return fmt.Sprintf(`add table inet %[1]s
 delete table inet %[1]s
 table inet %[1]s {
 	counter dropped { }
 	counter c2c_dropped { }
 	counter inbound_dropped { }
+	counter tunnel_in_dropped { }
 	set pools { type ipv4_addr; flags interval; elements = { %[2]s } }
 	map sess { type ipv4_addr : verdict; }
 	map sessmark { type ipv4_addr : mark; }
 	set transit_src { type ipv4_addr; flags interval; auto-merge; }
 	set tunnel_dst { type ipv4_addr; flags interval; auto-merge; }
+	set exit_dst { type ipv4_addr; flags interval; auto-merge; }
 	chain forward {
 		type filter hook forward priority filter - 10; policy accept;
-		%[3]s
-		ip daddr @pools ct state established,related accept
-		ip daddr @pools counter name inbound_dropped drop
-		ip saddr @pools ip saddr vmap @sess
-		ip saddr @pools counter name dropped drop
+%[3]s
 	}
 	chain steer {
 		type filter hook prerouting priority mangle; policy accept;
-		ip saddr @pools meta mark set ip saddr map @sessmark
-		ip saddr @transit_src ip daddr @tunnel_dst meta mark set 0x%[5]x
+%[4]s
 	}
 	chain postrouting {
 		type nat hook postrouting priority srcnat; policy accept;
-		%[4]s
+%[5]s
 	}
 }
-`, table, setElems(m.opt.Pools), c2c, m.postroutingRule(), markBase)
+`, table, setElems(m.opt.Pools), chainBody(m.forwardRules()), chainBody(m.steerRules()), chainBody(m.postroutingRules()))
 }
 
 // Reconfigure updates NAT and client-to-client settings without touching sessions.
@@ -232,23 +270,20 @@ func (m *Manager) Reconfigure(egress string, c2c bool) error {
 	if m.egress == "" && !m.opt.DryRun {
 		m.egress = DefaultRouteIface()
 	}
-	return m.nft(m.rebuildChainsScript())
+	return m.nft(m.chainScript("forward", m.forwardRules()) + m.postroutingScript())
 }
 
-func (m *Manager) rebuildChainsScript() string {
-	c2c := "ip saddr @pools ip daddr @pools counter name c2c_dropped drop"
-	if m.opt.ClientToClient {
-		c2c = "ip saddr @pools ip daddr @pools accept"
+func (m *Manager) chainScript(chain string, rules []string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "flush chain inet %s %s\n", table, chain)
+	for _, r := range rules {
+		fmt.Fprintf(&b, "add rule inet %s %s %s\n", table, chain, r)
 	}
-	return fmt.Sprintf(`flush chain inet %[1]s forward
-add rule inet %[1]s forward %[2]s
-add rule inet %[1]s forward ip daddr @pools ct state established,related accept
-add rule inet %[1]s forward ip daddr @pools counter name inbound_dropped drop
-add rule inet %[1]s forward ip saddr @pools ip saddr vmap @sess
-add rule inet %[1]s forward ip saddr @pools counter name dropped drop
-flush chain inet %[1]s postrouting
-add rule inet %[1]s postrouting %[3]s
-`, table, c2c, m.postroutingRule())
+	return b.String()
+}
+
+func (m *Manager) postroutingScript() string {
+	return m.chainScript("postrouting", m.postroutingRules())
 }
 
 // Session describes one client address in the firewall.
@@ -452,6 +487,6 @@ func (m *Manager) Shutdown() {
 	_ = m.nft(fmt.Sprintf("add table inet %[1]s\ndelete table inet %[1]s\n", table))
 	m.cleanupRules()
 	if m.opt.DockerCompat && !m.opt.DryRun {
-		m.dockerTransit(nil)
+		m.dockerTransit(nil, nil)
 	}
 }

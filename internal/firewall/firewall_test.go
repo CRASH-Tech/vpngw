@@ -28,13 +28,13 @@ func TestScripts(t *testing.T) {
 			t.Errorf("base script lacks %q:\n%s", want, base)
 		}
 	}
-	s := Session{IP: netip.MustParseAddr("10.250.0.2"), Profile: "rp-abc", Allow: []netip.Prefix{netip.MustParsePrefix("10.4.0.0/16")}, Gateway: "tunlat"}
+	s := Session{IP: netip.MustParseAddr("10.250.0.2"), Profile: "rp-abc", Allow: []netip.Prefix{netip.MustParsePrefix("10.4.0.0/16")}, Gateway: "wan2"}
 	if err := m.AddSession(s); err != nil {
 		t.Fatal(err)
 	}
 	all := strings.Join(m.Log, "\n")
 	for _, want := range []string{"add set inet vpngw a_abc", "add element inet vpngw a_abc { 10.4.0.0/16 }", "10.250.0.2 : jump p_abc",
-		"sessmark { 10.250.0.2 : 0x76670001 }", "priority 15011 fwmark 0x76670001 lookup 15101", "default dev tunlat table 15101", `"tunlat"`,
+		"sessmark { 10.250.0.2 : 0x76670001 }", "priority 15011 fwmark 0x76670001 lookup 15101", "default dev wan2 table 15101", `"wan2"`,
 		"priority 15000 fwmark 0x76670000/0xffff0000 lookup 15100", "lookup main suppress_prefixlength 0",
 		"route replace 10.6.0.0/16 dev gp-dc1 table 15100"} {
 		if !strings.Contains(all, want) {
@@ -43,7 +43,7 @@ func TestScripts(t *testing.T) {
 	}
 	// A second session with the same profile reuses set and chain.
 	n := len(m.Log)
-	_ = m.AddSession(Session{IP: netip.MustParseAddr("10.250.0.3"), Profile: "rp-abc", Allow: s.Allow, Gateway: "tunlat"})
+	_ = m.AddSession(Session{IP: netip.MustParseAddr("10.250.0.3"), Profile: "rp-abc", Allow: s.Allow, Gateway: "wan2"})
 	if strings.Contains(strings.Join(m.Log[n:], "\n"), "add set") {
 		t.Error("profile set must be created once")
 	}
@@ -87,6 +87,25 @@ func TestTransit(t *testing.T) {
 		"route replace 10.6.0.0/16 dev gp-lat table 15100"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("missing %q in:\n%s", want, all)
+		}
+	}
+}
+
+func TestExitNetworks(t *testing.T) {
+	m := New(Options{Pools: []netip.Prefix{netip.MustParsePrefix("10.250.0.0/20")}, DryRun: true,
+		ExitNetworks: func() []netip.Prefix { return []netip.Prefix{netip.MustParsePrefix("10.6.0.0/16")} },
+	})
+	_ = m.Init()
+	all := strings.Join(m.Log, "\n")
+	for _, want := range []string{
+		`iifname "gp-*" ct state new ip daddr != @exit_dst counter name tunnel_in_dropped drop`,
+		`iifname "gp-*" ct state new ct mark set 0x76670000`,
+		"ct direction reply ct mark 0x76670000 meta mark set 0x76670000",
+		`iifname "gp-*" oifname != "gp-*" ip daddr @exit_dst counter masquerade`,
+		"add element inet vpngw exit_dst { 10.6.0.0/16 }",
+	} {
+		if !strings.Contains(all, want) {
+			t.Errorf("missing %q", want)
 		}
 	}
 }
