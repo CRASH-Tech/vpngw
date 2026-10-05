@@ -74,5 +74,5 @@ check "site B returned the replies into the tunnel they came from" "docker exec 
 check "host of site B reaches site A's internet via TUNNEL_TRANSIT_GATEWAY" "docker exec $P-host-b ping -c3 -W3 10.88.0.10 >/dev/null"
 check "site B node itself does not use the tunnel" "! docker exec $P-b ping -c1 -W2 10.66.0.10 >/dev/null"
 
-cleanup
+[ -n "${KEEP:-}" ] || cleanup
 exit $fail

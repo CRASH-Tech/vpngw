@@ -132,8 +132,10 @@ Tunnel addresses need no configuration:
   it accepts sites (`TUNNEL_LISTEN`): sites see that address as the source of
   its traffic, so it must not equal their own. `TUNNEL_ADDRESS` sets it
   explicitly.
-- A site that connects to us gets an address from our /24 in the handshake
-  (shown as *our address there* on its side, *connects here as* on ours).
+- A site that connects to us gets an address from our /24 in the handshake.
+  The *Sites* table shows it as *tunnel address* on both sides; it is
+  internal to the tunnel. The public address a site connects from is shown
+  as *connects from*.
 - Packets from a site are accepted from any source; what the site may reach
   is decided by its `ALLOW` (nftables set `site_allow`). Replies to
   connections a site opened go back into the tunnel they came from (conntrack

@@ -57,7 +57,9 @@
           {{else if .Connected}}{{range .Links}}<div><span class="pill ok"><span class="dot"></span>{{.Direction}}</span> <span class="faint">{{.Remote}} · {{ago .Since}}{{if .LastRx}} · rx {{ago .LastRx}}{{end}}</span></div>{{end}}
           {{else}}<span class="pill bad"><span class="dot"></span>down</span>{{end}}
           {{if and (not .Disabled) (not .InterfaceUp)}}<div><span class="pill warn">no interface</span></div>{{end}}</td>
-      <td>{{if .Endpoint}}<span class="faint">we connect to</span> <span class="mono">{{.Endpoint}}</span>{{range .Links}}{{if .TunnelIP}}<div class="faint">our address there: <span class="mono">{{.TunnelIP}}</span></div>{{end}}{{end}}{{else}}<span class="faint">connects here as</span> <span class="mono">{{.Address}}</span>{{end}}{{if .Transport}} <span class="faint">· {{.Transport}}</span>{{end}}</td>
+      <td>{{if .Endpoint}}<span class="faint">we connect to</span> <span class="mono">{{.Endpoint}}</span>{{range .Links}}{{if .TunnelIP}}<div class="faint" title="Address this site assigned to us inside the tunnel">tunnel address <span class="mono">{{.TunnelIP}}</span></div>{{end}}{{end}}
+          {{else}}{{if .From}}<span class="faint">connects from</span> <span class="mono">{{.From}}</span>{{else}}<span class="faint">waits for the site to connect</span>{{end}}
+          <div class="faint" title="Address this node assigns to the site inside the tunnel">tunnel address <span class="mono">{{.Address}}</span></div>{{end}}{{if .Transport}} <span class="faint">· {{.Transport}}</span>{{end}}</td>
       <td>{{range .Subnets}}<span class="tag">{{.}}</span>{{end}}{{if .Exit}}<span class="pill ok">internet exit</span>{{end}}{{if not (or .Subnets .Exit)}}<span class="faint">—</span>{{end}}</td>
       <td>{{range .Allow}}{{if eq .Bits 0}}<span class="pill warn">our internet</span>{{else}}<span class="tag">{{.}}</span>{{end}}{{else}}<span class="faint">nothing</span>{{end}}</td>
       <td class="num"><div>↓ {{bytes .RxBytes}}</div><div class="faint">↑ {{bytes .TxBytes}}</div></td>

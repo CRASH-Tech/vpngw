@@ -704,6 +704,8 @@ type PeerStatus struct {
 	Links       []node.LinkInfo
 	RxBytes     uint64
 	TxBytes     uint64
+	// From is the public address a connected incoming site uses.
+	From string
 }
 
 // Status describes the node.
@@ -739,6 +741,12 @@ func (m *Manager) Status() Status {
 			for _, l := range pi.Links {
 				ps.RxBytes += l.RxBytes
 				ps.TxBytes += l.TxBytes
+				if l.Direction == "in" {
+					ps.From = l.Remote
+					if h, _, err := net.SplitHostPort(l.Remote); err == nil {
+						ps.From = h
+					}
+				}
 			}
 		}
 		st.Peers = append(st.Peers, ps)
