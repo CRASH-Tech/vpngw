@@ -7,18 +7,16 @@
     {{if eq $u.Status "active"}}<form method="post" action="/admin/users/{{$u.ID}}/revoke" class="inline-form" data-confirm="Disconnect {{$u.Username}} and revoke the VPN password?"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn danger">Disconnect user</button></form>{{end}}
   </div>
 </div>
-<div class="grid grid-2 section">
+<div class="grid grid-2 section align-start">
   <section class="card glass">
     <h2>Identity</h2>
     <dl class="kv">
       <dt>Subject</dt><dd class="mono">{{$u.Sub}}</dd>
       <dt>VPN groups</dt><dd>{{range $d.VPNGroups}}<span class="tag">{{.}}</span>{{else}}—{{end}}</dd>
       <dt>Portal sign-in</dt><dd>{{ts $u.LastLoginAt}}</dd>
-      <dt>IdP auth time</dt><dd>{{ts $u.AuthTime}}</dd>
       <dt>Password issued</dt><dd>{{ts $u.PwIssuedAt}}</dd>
-      <dt>IdP session ends</dt><dd>{{if isZero $u.SessionExpiresAt}}<span class="faint">unknown (no introspection)</span>{{else}}{{ts $u.SessionExpiresAt}} (in {{until $u.SessionExpiresAt}}){{end}}</dd>
-      <dt>Last IdP check</dt><dd>{{ts $u.LastCheckAt}}</dd>
-      <dt>Last successful</dt><dd>{{ts $u.LastCheckOKAt}}</dd>
+      <dt>Session ends</dt><dd>{{if isZero $u.SessionExpiresAt}}<span class="faint">unknown</span>{{else}}in {{until $u.SessionExpiresAt}} <span class="faint">{{ts $u.SessionExpiresAt}}</span>{{end}}</dd>
+      <dt>IdP check</dt><dd>{{ago $u.LastCheckAt}}{{if ne $u.LastCheckAt.Unix $u.LastCheckOKAt.Unix}} <span class="faint">· last success {{ago $u.LastCheckOKAt}}</span>{{end}}</dd>
       {{if $u.LastCheckError}}<dt>Last error</dt><dd><span class="pill warn">{{$u.LastCheckError}}</span></dd>{{end}}
       {{if not (isZero $u.IdPFailSince)}}<dt>IdP failing since</dt><dd>{{ts $u.IdPFailSince}}</dd>{{end}}
     </dl>
@@ -43,23 +41,25 @@
   </section>
 </div>
 
-<section class="card glass section">
-  <div class="row between"><h2>Traffic, last 48 hours</h2>
+<div class="grid grid-2 section">
+<section class="card glass">
+  <div class="row between"><h2>Traffic, 48 hours</h2>
     <div class="legend"><span><i class="rx-i"></i>received {{bytes (uint (index $d.HourChart.Total 0))}}</span><span><i class="tx-i"></i>sent {{bytes (uint (index $d.HourChart.Total 1))}}</span></div></div>
   {{template "chart" $d.HourChart}}
 </section>
-<section class="card glass section">
-  <div class="row between"><h2>Traffic, last 30 days</h2>
+<section class="card glass">
+  <div class="row between"><h2>Traffic, 30 days</h2>
     <div class="legend"><span><i class="rx-i"></i>received {{bytes (uint (index $d.DayChart.Total 0))}}</span><span><i class="tx-i"></i>sent {{bytes (uint (index $d.DayChart.Total 1))}}</span></div></div>
   {{template "chart" $d.DayChart}}
 </section>
+</div>
 
 <section class="card glass section">
   <h2>Sessions</h2>
   <div class="table-wrap"><table>
     <thead><tr><th>Protocol</th><th>Login</th><th>Client IP</th><th>VPN IP</th><th>Start</th><th>End</th><th class="num">Received</th><th class="num">Sent</th><th>Reason</th></tr></thead>
     <tbody>
-    {{range $d.History}}<tr><td>{{proto .Protocol}}</td><td class="mono">{{.Login}}</td><td class="mono">{{.ClientIP}}</td><td class="mono">{{.VPNIP}}</td>
+    {{range $d.History}}<tr><td>{{proto .Protocol}}</td><td class="mono nowrap">{{.Login}}</td><td class="mono">{{.ClientIP}}</td><td class="mono">{{.VPNIP}}</td>
       <td>{{ts .StartedAt}}</td><td>{{if isZero .EndedAt}}<span class="pill ok">active</span>{{else}}{{ts .EndedAt}}{{end}}</td>
       <td class="num">{{bytes (uint .BytesIn)}}</td><td class="num">{{bytes (uint .BytesOut)}}</td><td class="faint">{{.EndReason}}</td></tr>
     {{else}}<tr><td colspan="9" class="muted">No sessions.</td></tr>{{end}}

@@ -52,11 +52,11 @@
 <div class="tab-panel" id="ac-linux" data-tab-group="pf-ac">
   <p><b>NetworkManager</b> (package <code>network-manager-openconnect-gnome</code>): <i>Settings → Network → VPN → + → Multi-protocol VPN client (openconnect)</i></p>
   {{template "fields" (list
-    (field "Name" (profileNames .Host .LoginNames) "one connection per network (login)")
+    (field "Name" (profileNames .Host .LoginNames) "")
     (field "VPN Protocol" "!Cisco AnyConnect or openconnect" "")
     (field "Gateway" .Host "")
-    (field "User name (asked when connecting)" .LoginNames "")
-    (field "Password (asked when connecting)" "!the VPN password from this page" ""))}}
+    (field "User name" .LoginNames "")
+    (field "Password" "!the VPN password from this page" ""))}}
   <p class="mt-16">Or in a terminal:</p>
   <pre class="cmd">sudo openconnect --protocol=anyconnect --user={{template "first-login" .}} {{.Host}}</pre>
 </div>
@@ -66,10 +66,10 @@
     <li><i>Connections → Add VPN Connection</i>:</li>
   </ol>
   {{template "fields" (list
-    (field "Description" (profileNames .Host .LoginNames) "one connection per network (login)")
+    (field "Description" (profileNames .Host .LoginNames) "")
     (field "Server Address" .Host "")
-    (field "Username (asked when connecting)" .LoginNames "")
-    (field "Password (asked when connecting)" "!the VPN password from this page" ""))}}
+    (field "Username" .LoginNames "")
+    (field "Password" "!the VPN password from this page" ""))}}
 </div>
 <div class="tab-panel" id="ac-android" data-tab-group="pf-ac">
   <ol class="steps">
@@ -77,10 +77,10 @@
     <li><i>Connections → Add New VPN Connection</i>:</li>
   </ol>
   {{template "fields" (list
-    (field "Description" (profileNames .Host .LoginNames) "one connection per network (login)")
+    (field "Description" (profileNames .Host .LoginNames) "")
     (field "Server Address" .Host "")
-    (field "Username (asked when connecting)" .LoginNames "")
-    (field "Password (asked when connecting)" "!the VPN password from this page" ""))}}
+    (field "Username" .LoginNames "")
+    (field "Password" "!the VPN password from this page" ""))}}
 </div>
 {{end}}
 
@@ -159,7 +159,7 @@
     <p class="mt-8"><i>Settings → Network &amp; Internet → VPN → Add VPN</i>:</p>
     {{template "fields" (list
       (field "VPN provider" "!Windows (built-in)" "")
-      (field "Connection name" (profileNames .Host .LoginNames) "one connection per network (login)")
+      (field "Connection name" (profileNames .Host .LoginNames) "")
       (field "Server name or address" .Host "")
       (field "VPN type" "!IKEv2" "")
       (field "Type of sign-in info" "!User name and password" "")
@@ -177,7 +177,7 @@
   <details class="mt-16"><summary>Manual setup</summary>
     <p class="mt-8"><i>System Settings → VPN → Add VPN Configuration → IKEv2</i>:</p>
     {{template "fields" (list
-      (field "Display name" (profileNames .Host .LoginNames) "one connection per network (login)")
+      (field "Display name" (profileNames .Host .LoginNames) "")
       (field "Server address" .Host "")
       (field "Remote ID" .IKEID "")
       (field "Local ID" .LoginNames "the same as the user name")
@@ -189,7 +189,7 @@
 <div class="tab-panel" id="ike-linux" data-tab-group="pf-ike">
   <p><b>NetworkManager</b> (package <code>network-manager-strongswan</code>): <i>Settings → Network → VPN → + → IPsec/IKEv2 (strongswan)</i></p>
   {{template "fields" (list
-    (field "Name" (profileNames .Host .LoginNames) "one connection per network (login)")
+    (field "Name" (profileNames .Host .LoginNames) "")
     (field "Server › Address" .Host "")
     (field "Server › Certificate" "!leave empty" "the system CAs verify the server")
     (field "Server › Identity" .IKEID "")
@@ -212,7 +212,7 @@
     <p class="mt-8"><i>Settings → General → VPN &amp; Device Management → VPN → Add VPN Configuration</i>:</p>
     {{template "fields" (list
       (field "Type" "!IKEv2" "")
-      (field "Description" (profileNames .Host .LoginNames) "one connection per network (login)")
+      (field "Description" (profileNames .Host .LoginNames) "")
       (field "Server" .Host "")
       (field "Remote ID" .IKEID "")
       (field "Local ID" .LoginNames "the same as the user name")
@@ -233,13 +233,13 @@
       (field "Username" .LoginNames "")
       (field "Password" "!the VPN password from this page" "")
       (field "CA certificate" "!Select automatically" "")
-      (field "Profile name" (profileNames .Host .LoginNames) "one connection per network (login)")
+      (field "Profile name" (profileNames .Host .LoginNames) "")
       (field "Advanced › Server identity" .IKEID ""))}}
   </details>
   <details class="mt-8"><summary>Manual setup in Android settings (Android 11+)</summary>
     <p class="mt-8"><i>Settings → Network &amp; internet → VPN → +</i>:</p>
     {{template "fields" (list
-      (field "Name" (profileNames .Host .LoginNames) "one connection per network (login)")
+      (field "Name" (profileNames .Host .LoginNames) "")
       (field "Type" "!IKEv2/IPSec MSCHAPv2" "")
       (field "Server address" .Host "")
       (field "IPSec identifier" .LoginNames "the same as the user name")

@@ -235,7 +235,7 @@ def main():
     if REMOTE:
         step("tunnels: full-tunnel client reaches the real site's network", c.ping(REMOTE))
     out = c.ex("curl", "-s", "-m", "20", "-o", "/dev/null", "-w", "%{http_code}", "https://speed.cloudflare.com/__down?bytes=100000").stdout
-    step("tunnels: internet without vpnGateway goes via the host", out == "200", out)
+    step("tunnels: internet without vpnGateway goes via the host", ip is not None and out == "200", out)
     disconnect(c)
     if REMOTE:
         ip = connect(c, "openvpn", login, password)

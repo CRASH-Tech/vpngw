@@ -241,7 +241,7 @@ func (a *Admin) user(w http.ResponseWriter, r *http.Request) {
 	hours, _ := a.Store.Traffic(id, "hour", time.Now().Add(-48*time.Hour))
 	days, _ := a.Store.Traffic(id, "day", time.Now().AddDate(0, 0, -30))
 	hist, _ := a.Store.RecentSessions(id, 30)
-	journal, _ := a.Store.Audit(store.AuditFilter{Username: u.Username, Limit: 50})
+	journal, _ := a.Store.Audit(store.AuditFilter{Username: u.Username, Limit: 15})
 	var logins []loginRouting
 	for _, o := range a.Core.AvailableLogins(u) {
 		lr := loginRouting{LoginOption: o}
@@ -285,7 +285,7 @@ func (a *Admin) auditFilter(r *http.Request) store.AuditFilter {
 
 func (a *Admin) audit(w http.ResponseWriter, r *http.Request) {
 	f := a.auditFilter(r)
-	f.Limit = 200
+	f.Limit = 50
 	entries, err := a.Store.Audit(f)
 	if err != nil {
 		a.Error(w, r, http.StatusInternalServerError, err.Error())
@@ -300,7 +300,7 @@ func (a *Admin) audit(w http.ResponseWriter, r *http.Request) {
 	csvq := r.URL.Query()
 	csvq.Del("before")
 	a.Render(w, r, http.StatusOK, "admin_audit", &portal.Page{Title: "Journal", Nav: "audit", Data: map[string]any{
-		"Entries": entries, "F": r.URL.Query(), "Next": next, "CSV": "/admin/audit.csv?" + csvq.Encode(), "Protocols": config.Protocols,
+		"Entries": entries, "F": r.URL.Query(), "Next": next, "Paged": f.BeforeID != 0, "First": "/admin/audit?" + csvq.Encode(), "CSV": "/admin/audit.csv?" + csvq.Encode(), "Protocols": config.Protocols,
 		"Events": []string{"portal.", "password.", "vpn.connect", "vpn.disconnect", "vpn.denied", "vpn.kill", "user.revoked", "oidc.", "auth.blocked", "policy.", "admin."},
 	}})
 }
@@ -358,16 +358,26 @@ func (a *Admin) status(w http.ResponseWriter, r *http.Request) {
 		"Cert": a.TLS.Info(), "Uncovered": a.TLS.Uncovered(), "Endpoints": a.Cfg.Endpoints(), "Blocks": blocks, "BlockKeys": keys, "Issuer": a.Cfg.Str("OIDC_ISSUER"),
 	}
 	if a.Hooks.FirewallCounters != nil {
-		data["Counters"] = a.Hooks.FirewallCounters()
+		labels := map[string]string{
+			"dropped":           "Blocked by profile",
+			"c2c_dropped":       "Blocked client to client",
+			"inbound_dropped":   "Blocked inbound to clients",
+			"tunnel_in_dropped": "Blocked from sites",
+		}
+		counters := map[string][2]uint64{}
+		for k, v := range a.Hooks.FirewallCounters() {
+			if l, ok := labels[k]; ok {
+				k = l
+			}
+			counters[k] = v
+		}
+		data["Counters"] = counters
 	}
 	if a.Hooks.Gateways != nil {
 		data["Gateways"] = a.Hooks.Gateways()
 	}
 	if a.Hooks.EgressIface != nil {
 		data["Egress"] = a.Hooks.EgressIface()
-	}
-	if a.Hooks.StrongswanConns != nil {
-		data["Conns"] = a.Hooks.StrongswanConns()
 	}
 	if r.URL.Query().Get("ruleset") == "1" && a.Hooks.FirewallRuleset != nil {
 		data["Ruleset"] = a.Hooks.FirewallRuleset()

@@ -3,24 +3,26 @@
   <h1>Tunnels</h1>
   <form method="post" action="/admin/tunnels/restart" class="inline-form" data-confirm="Restart the tunnel node? All tunnels reconnect."><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn">Restart node</button></form>
 </div>
-<p class="muted">Links to other sites (data centers, offices). For each site you say <b>what is behind it</b> — those networks are routed into its tunnel for every VPN client whose profile allows them — and <b>what it may reach here</b> through this gateway. A site marked as internet exit can be named in <code>vpnGateway</code> to send a group's internet through it.</p>
 
 <div class="grid grid-2 section">
   <section class="card glass">
-    <h2>This node <span class="faint node-name">{{$.Node}}</span></h2>
+    <h2>This node</h2>
     <dl class="kv">
-      <dt>Name</dt><dd><span class="mono">{{$d.SiteName}}</span> <div class="faint">other sites call this node so (NODE_NAME)</div></dd>
-      <dt>State</dt><dd>{{if $st.Running}}<span class="pill ok"><span class="dot"></span>running</span> <span class="faint">since {{ago $st.Since}}</span>{{else if $st.Peers}}<span class="pill bad"><span class="dot"></span>stopped</span>{{else}}<span class="pill">idle — no peers</span>{{end}}</dd>
+      <dt>Name</dt><dd class="mono">{{$d.SiteName}}</dd>
+      <dt>State</dt><dd>{{if $st.Running}}<span class="pill ok"><span class="dot"></span>running</span> <span class="faint">since {{ago $st.Since}}</span>{{else if $st.Peers}}<span class="pill bad"><span class="dot"></span>stopped</span>{{else}}<span class="pill">idle — no sites</span>{{end}}</dd>
       {{if $st.Error}}<dt>Error</dt><dd><span class="pill bad">{{$st.Error}}</span></dd>{{end}}
       <dt>Public key</dt><dd><span class="mono key-wrap" id="node-pub">{{$st.PublicKey}}</span>
         <div class="row mt-8"><button class="btn small" type="button" data-copy="node-pub">Copy</button>
         {{if $d.KeyConfigured}}<span class="faint">set with TUNNEL_PRIVATE_KEY</span>
         {{else}}<form method="post" action="/admin/tunnels/regenerate-key" class="inline-form" data-confirm="Generate a new key pair for this node? All tunnels stay down until every site is given the new public key."><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn small danger">Regenerate</button></form>{{end}}</div></dd>
-      <dt>Tunnel address</dt><dd><span class="mono">{{$d.Address}}</span>{{if $d.AddressAuto}} <span class="pill">automatic</span>{{end}}<div class="faint">sites that connect here get addresses from its /24</div></dd>
-      <dt>Listen</dt><dd class="mono">{{if $d.Listen}}{{$d.Listen}} ({{$d.Transport}}){{else}}— (connects out only){{end}}</dd>
+      <dt>Tunnel address</dt><dd><span class="mono">{{$d.Address}}</span>{{if $d.AddressAuto}} <span class="pill">automatic</span>{{end}}</dd>
+      <dt>Listen</dt><dd class="mono">{{if $d.Listen}}{{$d.Listen}} ({{$d.Transport}}){{else}}—{{end}}</dd>
     </dl>
-    <h3 class="mt-16">Internet for routed hosts</h3>
-    <p class="faint">Hosts that use this node as their gateway{{if $d.TransitSources}} (<span class="mono">{{$d.TransitSources}}</span>){{else}} (none yet: set TUNNEL_TRANSIT_SOURCES){{end}} reach the sites' networks through the tunnels; their other traffic leaves via:</p>
+  </section>
+  <section class="card glass">
+    <h2>Internet exits</h2>
+    <h3>Routed hosts</h3>
+    <p class="faint">{{if $d.TransitSources}}<span class="mono">{{$d.TransitSources}}</span> reach the internet via:{{else}}Set TUNNEL_TRANSIT_SOURCES to route hosts through this node.{{end}}</p>
     <form method="post" action="/admin/tunnels/transit-gateway" class="input-with-button mt-8">
       <input type="hidden" name="csrf" value="{{$.CSRF}}">
       <select name="gateway" aria-label="Internet exit for routed hosts">
@@ -31,20 +33,8 @@
       <button class="btn small">Apply</button>
     </form>
     {{with $d.TransitGatewayInfo}}{{if .Missing}}<div class="alert bad mt-8">{{.Desc}}</div>{{end}}{{end}}
-    {{if not $d.Exits}}<p class="hint">Mark a site as internet exit to choose it here.</p>{{end}}
-    <p class="faint mt-16">Node settings (TUNNEL_*) are on the <a href="/admin/settings">Settings</a> page.</p>
-  </section>
-  <section class="card glass">
-    <h2>Routes into tunnels</h2>
-    <div class="table-wrap"><table>
-      <thead><tr><th>Network</th><th>Site</th><th>Interface</th></tr></thead>
-      <tbody>
-      {{range $d.Routes}}<tr><td class="mono">{{.Prefix}}</td><td>{{.Peer}}</td>
-        <td>{{if eq .State "unreachable"}}<span class="pill bad">unreachable</span>{{else if .State}}<span class="pill ok">{{.State}}</span>{{else}}<span class="pill warn">pending</span>{{end}}</td></tr>
-      {{else}}<tr><td colspan="3" class="muted">No networks behind sites.</td></tr>{{end}}
-      </tbody></table></div>
-    {{if $d.Gateways}}<h3 class="mt-16">vpnGateway in use</h3>
-    <dl class="kv">{{range $gw, $g := $d.Gateways}}<dt class="mono">{{$gw}}</dt><dd>{{if $g.Missing}}<span class="pill bad">not found</span> {{end}}{{$g.Desc}}</dd>{{end}}</dl>{{end}}
+    {{if $d.Gateways}}<h3 class="mt-16">vpnGateway of groups</h3>
+    <dl class="kv">{{range $gw, $g := $d.Gateways}}<dt class="mono">{{$gw}}</dt><dd>{{if $g.Missing}}<span class="pill bad">not found</span> <span class="faint">traffic is dropped</span>{{else}}{{$g.Desc}}{{end}}</dd>{{end}}</dl>{{end}}
   </section>
 </div>
 

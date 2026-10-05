@@ -70,6 +70,9 @@ func New(d Deps) (*Server, error) {
 		fileServer.ServeHTTP(w, r)
 	}))
 	s.Mux.HandleFunc("GET /{$}", s.handleHome)
+	s.Mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		s.Error(w, r, http.StatusNotFound, "Page not found.")
+	})
 	s.Mux.HandleFunc("GET /login", s.handleLogin)
 	s.Mux.HandleFunc("GET /oidc/callback", s.handleCallback)
 	s.Mux.HandleFunc("POST /oidc/backchannel-logout", s.handleBackchannel)

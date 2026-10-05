@@ -61,13 +61,6 @@ func formFromRequest(r *http.Request) peerForm {
 	}
 }
 
-type tunnelRoute struct {
-	Prefix string
-	Peer   string
-	Dev    string
-	State  string // installed interface or "unreachable"
-}
-
 func (a *Admin) pools() []netip.Prefix {
 	var out []netip.Prefix
 	for _, p := range a.Cfg.Pools() {
@@ -84,16 +77,8 @@ func (a *Admin) tunnelsPage(w http.ResponseWriter, r *http.Request) {
 func (a *Admin) renderTunnels(w http.ResponseWriter, r *http.Request, status int, form *peerForm, formErr string) {
 	t := a.Hooks.Tunnels
 	st := t.Status()
-	installed := map[string]string{}
-	if a.Hooks.PeerRoutes != nil {
-		installed = a.Hooks.PeerRoutes()
-	}
-	var routes []tunnelRoute
-	for _, rt := range t.Routes() {
-		routes = append(routes, tunnelRoute{Prefix: rt.Prefix.String(), Peer: rt.Peer, Dev: rt.Dev, State: installed[rt.Prefix.String()]})
-	}
 	nodeAddr, nodeAuto := t.NodeAddress()
-	data := map[string]any{"Status": st, "Routes": routes, "Transports": []string{"", "udp", "aead", "tls"},
+	data := map[string]any{"Status": st, "Transports": []string{"", "udp", "aead", "tls"},
 		"KeyConfigured": t.KeyConfigured(), "SiteName": t.SiteName(), "Listen": a.Cfg.Str("TUNNEL_LISTEN"), "Address": nodeAddr.String(), "AddressAuto": nodeAuto, "Transport": a.Cfg.Str("TUNNEL_TRANSPORT"),
 		"Gateways": a.gatewayUsage(), "TransitSources": prefixesString(a.Cfg.TransitSources()),
 		"TransitGateway": a.Cfg.Str("TUNNEL_TRANSIT_GATEWAY")}

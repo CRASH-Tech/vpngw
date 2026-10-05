@@ -1,8 +1,5 @@
 {{define "content"}}{{$d := .Data}}
-<div class="row between">
-  <h1>Active sessions <span class="pill" id="session-count">{{$d.Totals.Count}}</span></h1>
-  <span class="faint">Updates every 5 seconds</span>
-</div>
+<h1>Active sessions <span class="pill" id="session-count">{{$d.Totals.Count}}</span></h1>
 <section class="card glass section">
   <form class="filters" method="get" action="/admin">
     <div><label for="f-user">User</label><input id="f-user" name="user" value="{{$d.User}}" placeholder="name, e-mail or login" data-sse-filter></div>
@@ -31,6 +28,6 @@
     <tfoot>{{template "session-foot" $d.Totals}}</tfoot>
   </table>
   </div>
-  <p class="faint mt-16">Received = traffic from the client, Sent = traffic to the client; below each, the current rate.</p>
+  <p class="faint mt-16">Received: from the client · Sent: to the client.</p>
 </section>
 {{end}}

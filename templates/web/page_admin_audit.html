@@ -25,6 +25,6 @@
       <td class="faint">{{.Actor}}</td>
     </tr>{{else}}<tr><td colspan="7" class="muted">No entries.</td></tr>{{end}}
     </tbody></table></div>
-  {{if $d.Next}}<p class="mt-16"><a class="btn" href="{{$d.Next}}">Older entries</a></p>{{end}}
+  <div class="row mt-16">{{if $d.Paged}}<a class="btn" href="{{$d.First}}">Newest</a>{{end}}{{if $d.Next}}<a class="btn" href="{{$d.Next}}">Older entries</a>{{end}}</div>
 </section>
 {{end}}

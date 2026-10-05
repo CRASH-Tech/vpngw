@@ -4,72 +4,47 @@
     <h1>My VPN</h1>
     <p class="muted">{{if $d.Emergency}}Emergency administrator — works without the identity provider.{{else}}{{$d.Username}}{{if $d.Email}} · {{$d.Email}}{{end}}{{end}}</p>
   </div>
-  <div class="row">
-    {{if $d.Emergency}}<span class="pill warn"><span class="dot"></span>Local account</span>
-    {{else if $d.Password}}<span class="pill ok"><span class="dot"></span>Access active</span>
-    {{else}}<span class="pill bad"><span class="dot"></span>No VPN password</span>{{end}}
-    {{if $d.Sessions}}<span class="pill ok">{{len $d.Sessions}} connected</span>{{end}}
-  </div>
 </div>
 
 {{if $d.SelfSigned}}<div class="alert warn">The gateway uses a temporary self-signed certificate. Cisco Secure Client and built-in IKEv2 clients will refuse to connect until a trusted certificate is installed.</div>{{end}}
 {{if $d.RoutesWidened}}<div class="alert ok">Your access was extended. Reconnect to receive the new routes{{if $d.Enabled.ikev2}} (on Windows IKEv2, run the setup script again){{end}}.</div>{{end}}
 {{if $d.NoRoutes}}<div class="alert bad">None of your groups grants VPN routes. Ask the administrator to add you to a VPN group.</div>{{end}}
 
-<div class="grid grid-2 section">
-  <section class="card glass">
-    <h2>Credentials</h2>
+{{if $d.LastCheckErr}}<div class="alert warn">The identity provider check failed: {{$d.LastCheckErr}}</div>{{end}}
+
+<section class="card glass section">
+  <div class="row between"><h2>Credentials</h2>
+    {{if not $d.Emergency}}<form method="post" action="/password/reissue" class="inline-form" data-confirm="Issue a new password? The current password stops working and all your VPN sessions are disconnected.">
+      <input type="hidden" name="csrf" value="{{$.CSRF}}">
+      <button class="btn small danger">Reissue password</button>
+    </form>{{end}}
+  </div>
+  <div class="grid grid-2">
     <div class="field">
       <label>VPN login</label>
       <div class="secret-box">
         <span class="value" id="vpn-login">{{$d.Username}}</span>
         <button class="btn small" data-copy="vpn-login" type="button">Copy</button>
       </div>
-      {{if not $d.Emergency}}<p class="faint mt-8">Connects you to all your networks. For internet access through the VPN, or one network only, use <code>{{$d.Username}}@group</code> — see <i>My networks</i>.</p>{{end}}
+      {{if not $d.Emergency}}<p class="faint mt-8">Add <code>@group</code> for one network or internet access — see <i>My networks</i>.</p>{{end}}
     </div>
     <div class="field">
       <label>Password</label>
       {{if $d.Emergency}}
-      <p class="muted">Use the emergency administrator password (EMERGENCY_PASS).</p>
+      <p class="muted">The emergency administrator password (EMERGENCY_PASS).</p>
       {{else if $d.Password}}
       <div class="secret-box">
         <span class="value" id="vpn-password" data-value="{{$d.Password}}" data-hidden="true">••••••••••••••••••••••••</span>
         <button class="btn small" type="button" data-toggle-secret="vpn-password">Show</button>
         <button class="btn small" type="button" data-copy="vpn-password">Copy</button>
       </div>
-      {{if isZero $d.SessionExpires}}<p class="faint mt-8">Valid while your company sign-in session is active.</p>
-      {{else}}<p class="mt-8 session-left">Valid for <b>{{until $d.SessionExpires}}</b> <span class="faint">— until {{ts $d.SessionExpires}}. Sign in to this portal again before then to extend it; the password stays the same.</span></p>{{end}}
+      <p class="faint mt-8">{{if isZero $d.SessionExpires}}Valid while your company sign-in is active{{else}}Valid for <b>{{until $d.SessionExpires}}</b>; signing in here again extends it{{end}} · verified {{ago $d.LastCheckOK}}</p>
       {{else}}
       <p class="muted">No active password. Sign out and sign in again to get a new one.</p>
       {{end}}
     </div>
-    {{if not $d.Emergency}}
-    <form method="post" action="/password/reissue" data-confirm="Issue a new password? The current password stops working and all your VPN sessions are disconnected.">
-      <input type="hidden" name="csrf" value="{{$.CSRF}}">
-      <button class="btn danger">Reissue password</button>
-    </form>
-    {{end}}
-  </section>
-
-  <section class="card glass">
-    <h2>Status</h2>
-    <dl class="kv">
-      {{if not $d.Emergency}}
-      <dt>Session verified</dt><dd>{{ago $d.LastCheckOK}}</dd>
-      {{if not (isZero $d.SessionExpires)}}<dt>Session ends</dt><dd>in {{until $d.SessionExpires}}</dd>{{end}}
-      {{if not (isZero $d.NextCheck)}}<dt>Next check</dt><dd>in {{until $d.NextCheck}}</dd>{{end}}
-      {{if $d.LastCheckErr}}<dt>Last error</dt><dd><span class="pill warn">{{$d.LastCheckErr}}</span></dd>{{end}}
-      <dt>VPN groups</dt><dd>{{range $d.Groups}}<span class="tag">{{.}}</span>{{else}}—{{end}}</dd>
-      {{end}}
-      <dt>{{if gt (len $d.Endpoints) 1}}Servers{{else}}Server{{end}}</dt><dd>
-        {{range $i, $e := $d.Endpoints}}<div class="row endpoint"><span class="mono" id="ep-{{$i}}">{{$e.Host}}</span>{{if $e.Label}} <span class="faint">{{$e.Label}}</span>{{end}}
-          <button class="btn small" type="button" data-copy="ep-{{$i}}">Copy</button></div>{{end}}
-      </dd>
-      <dt>Session limit</dt><dd>{{len $d.Sessions}} of {{$d.SessionLimit}} in use</dd>
-    </dl>
-    {{if $d.IsAdmin}}<p class="mt-16"><a class="btn" href="/admin">Open admin panel</a></p>{{end}}
-  </section>
-</div>
+  </div>
+</section>
 
 <section class="card glass section">
   <h2>My networks</h2>
@@ -97,7 +72,7 @@
 </section>
 
 <section class="card glass section">
-  <div class="row between"><h2>Active connections</h2></div>
+  <div class="row between"><h2>Active connections</h2><span class="faint">{{len $d.Sessions}} of {{$d.SessionLimit}} allowed</span></div>
   <div class="table-wrap">
   <table>
     <thead><tr><th>Protocol</th><th>Login</th><th>From</th><th>VPN address</th><th>Connected</th><th class="num">Received</th><th class="num">Sent</th><th></th></tr></thead>
@@ -134,9 +109,8 @@
   </div>
   {{if gt (len $d.Endpoints) 1}}
   <div class="row mt-16"><span class="faint">Server:</span>
-    <div class="tabs">{{range $i, $e := $d.Endpoints}}<a href="?ep={{$i}}#connect" class="{{if eq $i $d.EP}}active{{end}}">{{if $e.Label}}{{$e.Label}}{{else}}{{$e.Host}}{{end}}</a>{{end}}</div>
+    <div class="tabs">{{range $i, $e := $d.Endpoints}}<a href="?ep={{$i}}#connect" title="{{$e.Host}}" class="{{if eq $i $d.EP}}active{{end}}">{{if $e.Label}}{{$e.Label}}{{else}}{{$e.Host}}{{end}}</a>{{end}}</div>
   </div>
-  <p class="faint mt-8">Instructions and profiles below use <code>{{$d.Host}}</code>. The OpenVPN profile lists every server and switches to the next one when a server is unreachable.</p>
   {{end}}
   {{if $d.Enabled.anyconnect}}
   <div class="tab-panel" id="p-anyconnect" data-tab-group="proto">
