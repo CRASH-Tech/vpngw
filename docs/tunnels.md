@@ -55,6 +55,14 @@ peers' subnets too: list their networks in `TUNNEL_TRANSIT_SOURCES`
 subnet are marked in the `steer` chain (sets `transit_src` and `tunnel_dst`)
 and follow rule 15000 into the tunnel; with `NAT` the site sees them as this
 node. Other sources and the host's own traffic keep the host's normal routes.
+
+Their remaining traffic (the internet) leaves through the host's default
+gateway, or through a site marked as internet exit: choose it under
+*Tunnels → This node → Internet for routed hosts*, or set
+`TUNNEL_TRANSIT_GATEWAY=<site>`. The exit site must allow `0.0.0.0/0` for
+this node. Destinations the host has specific routes for (its LANs) stay
+local; if the chosen site is down, that traffic is dropped rather than sent
+through the host's default gateway.
 With Docker installed, vpngw adds `DOCKER-USER` rules (comment
 `vpngw-transit`) so these packets pass Docker's `FORWARD` policy.
 

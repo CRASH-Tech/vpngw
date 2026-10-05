@@ -64,6 +64,9 @@ class Portal:
         html = self.page()
         if kind == "ovpn":
             m = re.search(r'href="(/dl/[^"]+)">Download', html)
+        elif kind == "ovpn-saved":
+            group = login.split("@", 1)[1]
+            m = re.search(r'href="(/dl/[^"]+)">[^<]* \(' + re.escape(group) + r'\)</a>', html)
         else:
             labels = {"ps1": "PowerShell script", "mobileconfig": "macOS profile", "sswan": "strongSwan profile", "swanctl": "swanctl.conf"}
             m = re.search(r'href="(/dl/[^"]+)">' + re.escape(labels[kind]) + r' · ' + re.escape(login) + '<', html)

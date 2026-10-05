@@ -81,6 +81,7 @@ type Tokens struct {
 	// (refresh_expires_in); see also RefreshTokenExpiry.
 	RefreshExpiry time.Time
 	Identity      Identity
+	IDToken       string // signed ID token of the login (id_token_hint)
 }
 
 func refreshExpiry(tok *oauth2.Token) time.Time {
@@ -331,7 +332,8 @@ func (c *Client) Exchange(ctx context.Context, code string, req AuthRequest) (*T
 	if err != nil {
 		return nil, err
 	}
-	return &Tokens{AccessToken: tok.AccessToken, RefreshToken: tok.RefreshToken, Expiry: tok.Expiry, RefreshExpiry: refreshExpiry(tok), Identity: *ident}, nil
+	return &Tokens{AccessToken: tok.AccessToken, RefreshToken: tok.RefreshToken, Expiry: tok.Expiry, RefreshExpiry: refreshExpiry(tok),
+		Identity: *ident, IDToken: raw}, nil
 }
 
 // identity merges ID token claims with userinfo.
@@ -490,8 +492,10 @@ func (c *Client) Introspect(ctx context.Context, accessToken string) (bool, erro
 	return r.Active, nil
 }
 
-// EndSessionURL returns the RP-initiated logout URL, if supported.
-func (c *Client) EndSessionURL(ctx context.Context, postLogout string) string {
+// EndSessionURL returns the RP-initiated logout URL, if supported. The IdP
+// redirects to postLogout only with a valid id_token_hint and when the URL
+// is registered with it (Authentik: "Post logout redirect URIs", 2026.5+).
+func (c *Client) EndSessionURL(ctx context.Context, postLogout, idTokenHint string) string {
 	if c.init(ctx) != nil || c.endSession == "" {
 		return ""
 	}
@@ -501,8 +505,11 @@ func (c *Client) EndSessionURL(ctx context.Context, postLogout string) string {
 	}
 	q := u.Query()
 	q.Set("client_id", c.cfg.ClientID)
-	if postLogout != "" {
-		q.Set("post_logout_redirect_uri", postLogout)
+	if idTokenHint != "" {
+		q.Set("id_token_hint", idTokenHint)
+		if postLogout != "" {
+			q.Set("post_logout_redirect_uri", postLogout)
+		}
 	}
 	u.RawQuery = q.Encode()
 	return u.String()

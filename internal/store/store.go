@@ -155,6 +155,8 @@ var migrations = []string{
 	// Tunnel peers: address handed to the site, networks it may reach here.
 	`ALTER TABLE tunnel_peers ADD COLUMN address TEXT NOT NULL DEFAULT '';
 	ALTER TABLE tunnel_peers ADD COLUMN allow TEXT NOT NULL DEFAULT '[]';`,
+	// ID token of a portal session (sealed), for RP-initiated logout.
+	`ALTER TABLE web_sessions ADD COLUMN id_token BLOB;`,
 }
 
 // Open opens (and migrates) the database at path.

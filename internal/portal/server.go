@@ -36,8 +36,9 @@ type Deps struct {
 	TLS       *tlsmgr.Manager
 	Configs   *backend.Configs
 	Processes []*supervisor.Process
-	// OVPNProfile renders an .ovpn profile for (username, tls metadata, remotes).
-	OVPNProfile func(username, meta string, remotes []string) (string, error)
+	// OVPNProfile renders an .ovpn profile for (username, tls metadata,
+	// remotes, connection name, saved login, saved password).
+	OVPNProfile func(username, meta string, remotes []string, name, login, password string) (string, error)
 	Version     string
 }
 
@@ -51,7 +52,9 @@ type Server struct {
 const (
 	sessionCookie = "vpngw_session"
 	authCookie    = "vpngw_auth"
-	sessionTTL    = 12 * time.Hour
+	// signedOutCookie makes the next SSO sign-in ask for credentials.
+	signedOutCookie = "vpngw_signed_out"
+	sessionTTL      = 12 * time.Hour
 )
 
 // New builds the server and registers portal routes.
@@ -274,10 +277,13 @@ func (s *Server) CurrentSession(r *http.Request) *Session {
 
 type ctxSession struct{}
 
-func (s *Server) startSession(w http.ResponseWriter, userID int64, emergency bool, authTime time.Time) error {
+func (s *Server) startSession(w http.ResponseWriter, userID int64, emergency bool, authTime time.Time, idToken string) error {
 	token := secret.RandomToken(32)
 	ws := &store.WebSession{ID: hashToken(token), UserID: userID, Emergency: emergency, CSRF: secret.RandomToken(24),
 		AuthTime: authTime, CreatedAt: time.Now(), ExpiresAt: time.Now().Add(sessionTTL)}
+	if idToken != "" {
+		ws.IDToken = s.Core.Box.Seal([]byte(idToken), "idtoken:"+ws.ID)
+	}
 	if err := s.Store.CreateWebSession(ws); err != nil {
 		return err
 	}

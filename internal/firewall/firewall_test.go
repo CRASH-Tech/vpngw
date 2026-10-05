@@ -113,3 +113,22 @@ func TestSiteAllow(t *testing.T) {
 		}
 	}
 }
+
+func TestTransitGateway(t *testing.T) {
+	m := New(Options{Pools: []netip.Prefix{netip.MustParsePrefix("10.250.0.0/20")}, DryRun: true,
+		Resolve:        func(gw string) Target { return Target{Dev: "gp-" + strings.ToLower(gw), Tunnel: true} },
+		TransitSources: func() []netip.Prefix { return []netip.Prefix{netip.MustParsePrefix("192.168.10.0/24")} },
+		TransitGateway: func() string { return "DC2" },
+	})
+	_ = m.Init()
+	all := strings.Join(m.Log, "\n")
+	for _, want := range []string{
+		"ip saddr @transit_src ip daddr != @tunnel_dst meta mark set ip saddr map @transit_gw",
+		"add element inet vpngw transit_gw { 192.168.10.0/24 : 0x76670001 }",
+		"rule add priority 15011 fwmark 0x76670001 lookup 15101", "route replace default dev gp-dc2 table 15101",
+	} {
+		if !strings.Contains(all, want) {
+			t.Errorf("missing %q in:\n%s", want, all)
+		}
+	}
+}

@@ -85,13 +85,24 @@
 {{end}}
 
 {{define "instructions-openvpn"}}
-<p class="muted">OpenVPN Connect or OpenVPN 2.6. The profile contains your personal key; the password is entered in the client.</p>
-<p><a class="btn primary" href="{{.OVPNDownload}}">Download {{.Host}}.ovpn</a> <span class="faint">link valid for 10 minutes, single use</span></p>
+<p class="muted">OpenVPN Connect or OpenVPN 2.6. Each profile contains your personal key.</p>
+{{$saved := false}}{{range .Logins}}{{if index .Downloads "ovpn"}}{{$saved = true}}{{end}}{{end}}
+{{if $saved}}
+<p><b>Ready to connect</b> — login and password saved in the profile, one per network:</p>
+{{range .Logins}}{{if index .Downloads "ovpn"}}
+<div class="row mt-8"><a class="btn primary" href="{{index .Downloads "ovpn"}}">{{profileName $.Host .Login}}</a></div>
+{{end}}{{end}}
+<p class="faint mt-8">These files contain your VPN password: keep them private. They stop working when the password is reissued.</p>
+<p class="mt-16"><a class="btn" href="{{.OVPNDownload}}">Download {{.Host}}.ovpn</a> <span class="faint">without saved credentials — the client asks for them</span></p>
+{{else}}
+<p><a class="btn primary" href="{{.OVPNDownload}}">Download {{.Host}}.ovpn</a></p>
+{{end}}
+<p class="faint">Download links are valid for 10 minutes and work once; reload the page for new ones.</p>
 {{template "platform-tabs" (dict "Group" "pf-ovpn" "Prefix" "ovpn-")}}
 <div class="tab-panel" id="ovpn-windows" data-tab-group="pf-ovpn">
   <ol class="steps">
     <li>Install <a href="https://openvpn.net/client/" rel="noopener">OpenVPN Connect</a>.</li>
-    <li>Import the downloaded <code>.ovpn</code> file (<i>Upload file</i>), then connect:</li>
+    <li>Import the downloaded <code>.ovpn</code> file (<i>Upload file</i>) and connect. Without saved credentials, enter:</li>
   </ol>
   {{template "fields" (list (field "Username" .LoginNames "") (field "Password" "!the VPN password from this page" ""))}}
 </div>

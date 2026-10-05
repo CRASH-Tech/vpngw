@@ -197,6 +197,7 @@ func run() error {
 			return firewall.Target{}
 		},
 		TransitSources: cfg.TransitSources,
+		TransitGateway: func() string { return cfg.Str("TUNNEL_TRANSIT_GATEWAY") },
 		Allowances: func() []firewall.Allowance {
 			var out []firewall.Allowance
 			for _, a := range tun.Allowances() {
@@ -316,7 +317,7 @@ func run() error {
 			switch k {
 			case "LOG_LEVEL":
 				logx.SetLevel(cfg.Str("LOG_LEVEL"))
-			case "TUNNEL_TRANSIT_SOURCES":
+			case "TUNNEL_TRANSIT_SOURCES", "TUNNEL_TRANSIT_GATEWAY":
 				fw.Reconcile()
 				continue
 			case "CLIENT_TO_CLIENT", "VPN_EGRESS_IFACE":
@@ -354,7 +355,9 @@ func run() error {
 	// 5. Portal and admin panel.
 	deps := portal.Deps{Core: c, Cfg: cfg, Store: st, OIDC: oc, TLS: tlsm, Configs: configs, Processes: procs, Version: version}
 	if ovpn != nil {
-		deps.OVPNProfile = ovpn.Profile
+		deps.OVPNProfile = func(username, meta string, remotes []string, name, login, password string) (string, error) {
+			return ovpn.Profile(username, meta, remotes, openvpn.ProfileOptions{Name: name, Login: login, Password: password})
+		}
 	}
 	srv, err := portal.New(deps)
 	if err != nil {

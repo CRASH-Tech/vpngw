@@ -25,6 +25,7 @@ func (a *Admin) registerTunnels() {
 	m.HandleFunc("POST /admin/tunnels/toggle", a.RequireAdmin(a.tunnelToggle))
 	m.HandleFunc("POST /admin/tunnels/restart", a.RequireAdmin(a.tunnelRestart))
 	m.HandleFunc("POST /admin/tunnels/keypair", a.RequireAdmin(a.tunnelKeypair))
+	m.HandleFunc("POST /admin/tunnels/transit-gateway", a.RequireAdmin(a.tunnelTransitGateway))
 }
 
 // peerForm holds the add/edit form, also to show it again after an error.
@@ -101,7 +102,18 @@ func (a *Admin) renderTunnels(w http.ResponseWriter, r *http.Request, status int
 	nodeAddr, nodeAuto := t.NodeAddress()
 	data := map[string]any{"Status": st, "Routes": routes, "Transports": []string{"", "udp", "aead", "tls"},
 		"Listen": a.Cfg.Str("TUNNEL_LISTEN"), "Address": nodeAddr.String(), "AddressAuto": nodeAuto, "Transport": a.Cfg.Str("TUNNEL_TRANSPORT"),
-		"Gateways": a.gatewayUsage()}
+		"Gateways": a.gatewayUsage(), "TransitSources": prefixesString(a.Cfg.TransitSources()),
+		"TransitGateway": a.Cfg.Str("TUNNEL_TRANSIT_GATEWAY")}
+	var exits []string
+	for _, p := range st.Peers {
+		if p.Exit && !p.Disabled {
+			exits = append(exits, p.Name)
+		}
+	}
+	data["Exits"] = exits
+	if gw := a.Cfg.Str("TUNNEL_TRANSIT_GATEWAY"); gw != "" {
+		data["TransitGatewayInfo"] = a.gatewayInfo(gw)
+	}
 	if form == nil {
 		form = &peerForm{NAT: true}
 		if name := r.URL.Query().Get("edit"); name != "" {
@@ -313,6 +325,35 @@ func (a *Admin) tunnelToggle(w http.ResponseWriter, r *http.Request) {
 		a.Core.Audit("info", "admin.tunnels", a.actor(r), "", "", portal.ClientIP(r), "tunnel peer "+p.Name+" "+state)
 		portal.Flash(w, "ok", "Peer "+p.Name+" "+state+".")
 	}
+	http.Redirect(w, r, "/admin/tunnels", http.StatusSeeOther)
+}
+
+// tunnelTransitGateway sets TUNNEL_TRANSIT_GATEWAY: the internet exit for
+// hosts that route through this node.
+func (a *Admin) tunnelTransitGateway(w http.ResponseWriter, r *http.Request) {
+	gw := strings.TrimSpace(r.FormValue("gateway"))
+	if gw != "" {
+		if p, ok := a.Hooks.Tunnels.Find(gw); !ok || !p.Exit {
+			portal.Flash(w, "bad", "Choose a site marked as internet exit.")
+			http.Redirect(w, r, "/admin/tunnels", http.StatusSeeOther)
+			return
+		}
+	}
+	if err := a.Store.SetSetting("TUNNEL_TRANSIT_GATEWAY", &gw, a.actor(r)); err != nil {
+		a.Error(w, r, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if err := a.Cfg.Apply(map[string]*string{"TUNNEL_TRANSIT_GATEWAY": &gw}); err != nil {
+		portal.Flash(w, "bad", err.Error())
+		http.Redirect(w, r, "/admin/tunnels", http.StatusSeeOther)
+		return
+	}
+	desc := "the host's default gateway"
+	if gw != "" {
+		desc = "site " + gw
+	}
+	a.Core.Audit("info", "admin.tunnels", a.actor(r), "", "", portal.ClientIP(r), "internet of routed hosts via "+desc)
+	portal.Flash(w, "ok", "Routed hosts now reach the internet via "+desc+".")
 	http.Redirect(w, r, "/admin/tunnels", http.StatusSeeOther)
 }
 

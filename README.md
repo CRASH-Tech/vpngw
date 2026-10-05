@@ -126,6 +126,8 @@ environment until it is reset. Defaults:
 | `METRICS_TOKEN` | | bearer token for `/metrics` from non-local addresses |
 | `TUNNEL_*`, `TUNNEL_PEER_<NAME>_*` | | tunnels to remote sites, see [docs/tunnels.md](docs/tunnels.md) |
 | `TUNNEL_TRANSIT_SOURCES` | | source networks whose forwarded traffic is routed into the tunnels |
+| `TUNNEL_TRANSIT_GATEWAY` | | internet exit site for those networks (empty: the host's default gateway) |
+| `OIDC_LOGOUT` | `app` | sign-out returns to the portal and the next SSO sign-in asks for the password; `idp`: RP-initiated logout at the IdP |
 | `LOG_LEVEL` | `info` | |
 
 The full list with descriptions is in the admin panel and in

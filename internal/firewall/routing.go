@@ -160,8 +160,21 @@ func (m *Manager) syncTransit(peerSubnets map[string]string) {
 	}
 	sort.Strings(dst)
 	var b strings.Builder
-	fmt.Fprintf(&b, "flush set inet %s transit_src\nflush set inet %s tunnel_dst\nflush set inet %s site_allow\nflush map inet %s tunmark\n",
-		table, table, table, table)
+	fmt.Fprintf(&b, "flush set inet %s transit_src\nflush set inet %s tunnel_dst\nflush set inet %s site_allow\nflush map inet %s tunmark\nflush map inet %s transit_gw\n",
+		table, table, table, table, table)
+	gw := ""
+	if m.opt.TransitGateway != nil {
+		gw = m.opt.TransitGateway()
+	}
+	if gw != "" && len(srcs) > 0 {
+		m.ensureGateway(gw)
+		mark := markBase + uint32(m.gateways[gw])
+		el := make([]string, 0, len(srcs))
+		for _, p := range srcs {
+			el = append(el, fmt.Sprintf("%s : 0x%x", p.Masked(), mark))
+		}
+		fmt.Fprintf(&b, "add element inet %s transit_gw { %s }\n", table, strings.Join(el, ", "))
+	}
 	if len(allows) > 0 {
 		fmt.Fprintf(&b, "add element inet %s site_allow { %s }\n", table, allowElems(allows))
 		fmt.Fprintf(&b, "add element inet %s tunmark { %s }\n", table, m.syncReplies(allows))

@@ -113,6 +113,14 @@ The claim name is configurable in vpngw with `OIDC_ROUTES_CLAIM` (default `vpn`)
    **Logout Method**: `Back-channel`. Revocation then happens instantly instead
    of at the next periodic check.
 8. **Include claims in id_token**: enabled.
+9. **Sign-out** (`OIDC_LOGOUT`): with the default `app`, *Sign out* in the
+   portal ends the portal session and returns to its sign-in page; the next
+   *Sign in with SSO* asks Authentik for the password again (`prompt=login`).
+   With `idp` the portal sends the user to Authentik's end-session endpoint
+   with `id_token_hint`. Authentik 2026.5 and newer then return to the portal
+   if `https://<PORTAL_HOSTNAME>[:<PORTAL_PORT>]/` is listed under **Post
+   logout redirect URIs**; older versions ignore it and show their own
+   "logged out" page.
 
 ## 4. Admin group
 

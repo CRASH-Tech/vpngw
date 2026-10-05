@@ -15,6 +15,19 @@
       <dt>Tunnel address</dt><dd><span class="mono">{{$d.Address}}</span>{{if $d.AddressAuto}} <span class="pill">automatic</span>{{end}} <span class="faint">sites that connect here get addresses from its /24</span></dd>
       <dt>Listen</dt><dd class="mono">{{if $d.Listen}}{{$d.Listen}} ({{$d.Transport}}){{else}}— (connects out only){{end}}</dd>
     </dl>
+    <h3 class="mt-16">Internet for routed hosts</h3>
+    <p class="faint">Hosts that use this node as their gateway{{if $d.TransitSources}} (<span class="mono">{{$d.TransitSources}}</span>){{else}} (none yet: set TUNNEL_TRANSIT_SOURCES){{end}} reach the sites' networks through the tunnels; their other traffic leaves via:</p>
+    <form method="post" action="/admin/tunnels/transit-gateway" class="input-with-button mt-8">
+      <input type="hidden" name="csrf" value="{{$.CSRF}}">
+      <select name="gateway" aria-label="Internet exit for routed hosts">
+        <option value="">host default gateway</option>
+        {{range $d.Exits}}<option value="{{.}}" {{if eq . $d.TransitGateway}}selected{{end}}>site {{.}}</option>{{end}}
+        {{if $d.TransitGateway}}{{if $d.TransitGatewayInfo.Missing}}<option value="{{$d.TransitGateway}}" selected>{{$d.TransitGateway}} (not found)</option>{{end}}{{end}}
+      </select>
+      <button class="btn small">Apply</button>
+    </form>
+    {{with $d.TransitGatewayInfo}}{{if .Missing}}<div class="alert bad mt-8">{{.Desc}}</div>{{end}}{{end}}
+    {{if not $d.Exits}}<p class="hint">Mark a site as internet exit to choose it here.</p>{{end}}
     <p class="faint mt-16">Node settings (TUNNEL_*) are on the <a href="/admin/settings">Settings</a> page.</p>
   </section>
   <section class="card glass">

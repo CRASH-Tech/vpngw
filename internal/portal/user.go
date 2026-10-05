@@ -132,6 +132,10 @@ func (s *Server) loginViews(uid int64, opts []core.LoginOption, host string) []L
 	out := make([]LoginView, 0, len(opts))
 	for _, o := range opts {
 		v := LoginView{LoginOption: o, Downloads: map[string]string{}}
+		if uid != 0 && o.Profile != nil && s.Cfg.Bool("ENABLE_OPENVPN") {
+			// Profile with the login and password saved in it.
+			v.Downloads["ovpn"] = s.newDownload(uid, "ovpn|"+o.Login+"|"+host+"|saved")
+		}
 		if o.Profile != nil && s.Cfg.Bool("ENABLE_IKEV2") {
 			for _, kind := range []string{"ps1", "mobileconfig", "sswan", "swanctl"} {
 				v.Downloads[kind] = s.newDownload(uid, kind+"|"+o.Login+"|"+host)
@@ -228,13 +232,23 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 		if u != nil {
 			meta = core.TLSMeta(u.ID, u.TLSKeySerial)
 		}
-		txt, err := s.OVPNProfile(sess.Username, meta, remotes)
+		var saveLogin, savePassword string
+		fname = host + ".ovpn"
+		if login != "" && strings.HasPrefix(parts[3], "saved") && u != nil {
+			pw, err := s.Core.RevealPassword(u)
+			if err != nil {
+				s.Error(w, r, http.StatusForbidden, "You have no active VPN password.")
+				return
+			}
+			saveLogin, savePassword, fname = login, pw, base+".ovpn"
+		}
+		txt, err := s.OVPNProfile(sess.Username, meta, remotes, ProfileName(host, login), saveLogin, savePassword)
 		if err != nil {
 			slog.Error("ovpn profile", "err", err)
 			s.Error(w, r, http.StatusInternalServerError, "Cannot generate the profile.")
 			return
 		}
-		body, ctype, fname = []byte(txt), "application/x-openvpn-profile", host+".ovpn"
+		body, ctype = []byte(txt), "application/x-openvpn-profile"
 	case "ps1":
 		body, ctype, fname = WindowsScript(host, login, prof), "text/plain; charset=utf-8", base+".ps1"
 	case "mobileconfig":

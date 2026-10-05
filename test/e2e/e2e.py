@@ -199,6 +199,24 @@ def main():
         c.stop()
 
     unblock(a)
+    # OpenVPN profile with the login and password saved in it.
+    saved = os.path.join(TMP, "saved.ovpn")
+    p.download("ovpn-saved", login, saved)
+    body = open(saved).read()
+    step("openvpn: saved-credentials profile names the group", '"%s (%s)"' % (HOST, GROUP) in body and "<auth-user-pass>" in body)
+    c = Client("saved")
+    c.put(saved, "/saved.ovpn")
+    c.ex("sh", "-c", "openvpn --config /saved.ovpn --daemon --log /ovpn.log")
+    ip = None
+    for _ in range(15):
+        ip = c.tunnel_ip(POOLS["openvpn"])
+        if ip:
+            break
+        time.sleep(1)
+    step("openvpn: saved-credentials profile connects without asking", ip is not None, ip or "")
+    disconnect(c)
+    c.stop()
+
     # Tunnels to remote sites: subnets behind peers work for every client the
     # profile allows; vpnGateway picks the internet exit.
     c = Client("tunnels")

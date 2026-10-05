@@ -62,6 +62,7 @@ var Defs = []Def{
 	{Key: "OIDC_GRACE_PERIOD", Default: "15m", Kind: Duration, Group: "OIDC", Help: "How long sessions survive an IdP outage."},
 	{Key: "OIDC_MAX_CONCURRENCY", Default: "10", Kind: Int, Group: "OIDC", Help: "Parallel IdP requests."},
 	{Key: "OIDC_INTROSPECTION", Default: "false", Kind: Bool, Group: "OIDC", Help: "Also check access tokens (RFC 7662)."},
+	{Key: "OIDC_LOGOUT", Default: "app", Group: "OIDC", Help: "Sign-out: app (back to this sign-in page; the IdP asks for the password next time) or idp (RP-initiated logout at the IdP)."},
 	{Key: "ADMIN_GROUP", Group: "OIDC", Help: "IdP group with admin panel access."},
 	{Key: "ADMIN_MAX_AUTH_AGE", Default: "12h", Kind: Duration, Group: "OIDC", Help: "Admin changes need a sign-in this recent."},
 
@@ -97,6 +98,7 @@ var Defs = []Def{
 	{Key: "TUNNEL_IFNAME", Default: "gp0", Group: "Tunnels", Restart: true, Help: "Node TUN name."},
 	{Key: "TUNNEL_TLS_INSECURE", Default: "true", Kind: Bool, Group: "Tunnels", Restart: true, Help: "Accept self-signed certificates of tls peers."},
 	{Key: "TUNNEL_TRANSIT_SOURCES", Group: "Tunnels", Help: "Local networks that use this node as gateway to the sites."},
+	{Key: "TUNNEL_TRANSIT_GATEWAY", Group: "Tunnels", Help: "Internet exit site for TUNNEL_TRANSIT_SOURCES. Empty: the host's default gateway."},
 	{Key: "TUNNEL_LOG_CONNECTIONS", Default: "false", Kind: Bool, Group: "Tunnels", Restart: true, Help: "Log every connection through tunnels."},
 
 	{Key: "TLS_CERT_FILE", Group: "Certificates", Help: "PEM chain. Empty: DATA_DIR/tls/tls.crt."},
@@ -245,6 +247,9 @@ func Validate(d *Def, v string) error {
 			}
 		}
 		return nil
+	}
+	if d.Key == "OIDC_LOGOUT" && v != "app" && v != "idp" {
+		return errors.New("app or idp")
 	}
 	if d.Key == "OPENVPN_PROTO" && v != "udp" && v != "tcp" {
 		return errors.New("udp or tcp")

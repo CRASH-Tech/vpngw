@@ -199,12 +199,13 @@ type WebSession struct {
 	AuthTime  time.Time
 	CreatedAt time.Time
 	ExpiresAt time.Time
+	IDToken   []byte // sealed ID token (id_token_hint at logout); nil for the emergency admin
 }
 
 // CreateWebSession stores a portal session.
 func (s *Store) CreateWebSession(w *WebSession) error {
-	_, err := s.db.Exec(`INSERT INTO web_sessions(id, user_id, emergency, csrf, auth_time, created_at, expires_at) VALUES (?,?,?,?,?,?,?)`,
-		w.ID, w.UserID, b2i(w.Emergency), w.CSRF, unix(w.AuthTime), unix(w.CreatedAt), unix(w.ExpiresAt))
+	_, err := s.db.Exec(`INSERT INTO web_sessions(id, user_id, emergency, csrf, auth_time, created_at, expires_at, id_token) VALUES (?,?,?,?,?,?,?,?)`,
+		w.ID, w.UserID, b2i(w.Emergency), w.CSRF, unix(w.AuthTime), unix(w.CreatedAt), unix(w.ExpiresAt), w.IDToken)
 	return err
 }
 
@@ -213,8 +214,8 @@ func (s *Store) WebSession(id string) (*WebSession, error) {
 	var w WebSession
 	var em int
 	var at, ca, ea int64
-	err := s.db.QueryRow(`SELECT id, user_id, emergency, csrf, auth_time, created_at, expires_at FROM web_sessions WHERE id=? AND expires_at > ?`,
-		id, now()).Scan(&w.ID, &w.UserID, &em, &w.CSRF, &at, &ca, &ea)
+	err := s.db.QueryRow(`SELECT id, user_id, emergency, csrf, auth_time, created_at, expires_at, id_token FROM web_sessions WHERE id=? AND expires_at > ?`,
+		id, now()).Scan(&w.ID, &w.UserID, &em, &w.CSRF, &at, &ca, &ea, &w.IDToken)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
