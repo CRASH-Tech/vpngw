@@ -152,6 +152,9 @@ var migrations = []string{
 	`DROP TABLE IF EXISTS route_maps;`,
 	// When the IdP session (refresh token) ends, if the IdP tells.
 	`ALTER TABLE users ADD COLUMN session_expires_at INTEGER NOT NULL DEFAULT 0;`,
+	// Tunnel peers: address handed to the site, networks it may reach here.
+	`ALTER TABLE tunnel_peers ADD COLUMN address TEXT NOT NULL DEFAULT '';
+	ALTER TABLE tunnel_peers ADD COLUMN allow TEXT NOT NULL DEFAULT '[]';`,
 }
 
 // Open opens (and migrates) the database at path.

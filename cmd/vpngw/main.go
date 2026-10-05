@@ -185,6 +185,9 @@ func run() error {
 
 	// 3. Tunnels to remote sites and the firewall that routes into them.
 	tun := &tunnels.Manager{Cfg: cfg, Store: st, Box: box, Dir: filepath.Join(dataDir, "tunnels")}
+	if os.Getenv("TUNNEL_EXIT_NETWORKS") != "" {
+		slog.Warn("TUNNEL_EXIT_NETWORKS is ignored: set what each site may reach with TUNNEL_PEER_<NAME>_ALLOW")
+	}
 	fw := firewall.New(firewall.Options{Pools: prefixes(cfg), EgressIface: cfg.Str("VPN_EGRESS_IFACE"),
 		ClientToClient: cfg.Bool("CLIENT_TO_CLIENT"), DockerCompat: cfg.Bool("DOCKER_COMPAT"),
 		Resolve: func(gw string) firewall.Target {
@@ -194,7 +197,13 @@ func run() error {
 			return firewall.Target{}
 		},
 		TransitSources: cfg.TransitSources,
-		ExitNetworks:   cfg.ExitNetworks,
+		Allowances: func() []firewall.Allowance {
+			var out []firewall.Allowance
+			for _, a := range tun.Allowances() {
+				out = append(out, firewall.Allowance{Dev: a.Dev, Prefix: a.Prefix})
+			}
+			return out
+		},
 		PeerRoutes: func() []firewall.PeerRoute {
 			var out []firewall.PeerRoute
 			for _, r := range tun.Routes() {
@@ -306,7 +315,7 @@ func run() error {
 			switch k {
 			case "LOG_LEVEL":
 				logx.SetLevel(cfg.Str("LOG_LEVEL"))
-			case "TUNNEL_TRANSIT_SOURCES", "TUNNEL_EXIT_NETWORKS":
+			case "TUNNEL_TRANSIT_SOURCES":
 				fw.Reconcile()
 				continue
 			case "CLIENT_TO_CLIENT", "VPN_EGRESS_IFACE":

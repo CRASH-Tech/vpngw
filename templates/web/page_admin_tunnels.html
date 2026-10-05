@@ -3,7 +3,7 @@
   <h1>Tunnels</h1>
   <form method="post" action="/admin/tunnels/restart" class="inline-form" data-confirm="Restart the tunnel node? All tunnels reconnect."><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn">Restart node</button></form>
 </div>
-<p class="muted">Links to remote sites (goproxy). Subnets behind a peer are routed into its tunnel for every VPN client whose profile allows them; a peer marked as internet exit can be named in <code>vpnGateway</code> to send a group's other traffic (internet) through that site.</p>
+<p class="muted">Links to other sites (data centers, offices). For each site you say <b>what is behind it</b> — those networks are routed into its tunnel for every VPN client whose profile allows them — and <b>what it may reach here</b> through this gateway. A site marked as internet exit can be named in <code>vpnGateway</code> to send a group's internet through it.</p>
 
 <div class="grid grid-2 section">
   <section class="card glass">
@@ -12,7 +12,7 @@
       <dt>State</dt><dd>{{if $st.Running}}<span class="pill ok"><span class="dot"></span>running</span> <span class="faint">since {{ago $st.Since}}</span>{{else if $st.Peers}}<span class="pill bad"><span class="dot"></span>stopped</span>{{else}}<span class="pill">idle — no peers</span>{{end}}</dd>
       {{if $st.Error}}<dt>Error</dt><dd><span class="pill bad">{{$st.Error}}</span></dd>{{end}}
       <dt>Public key</dt><dd><span class="mono" id="node-pub">{{$st.PublicKey}}</span> <button class="btn small" type="button" data-copy="node-pub">Copy</button></dd>
-      <dt>Tunnel address</dt><dd class="mono">{{$d.Address}}</dd>
+      <dt>Tunnel address</dt><dd><span class="mono">{{$d.Address}}</span> <span class="faint">sites that connect here get addresses from its /24</span></dd>
       <dt>Listen</dt><dd class="mono">{{if $d.Listen}}{{$d.Listen}} ({{$d.Transport}}){{else}}— (connects out only){{end}}</dd>
     </dl>
     <p class="faint mt-16">Node settings (TUNNEL_*) are on the <a href="/admin/settings">Settings</a> page.</p>
@@ -20,11 +20,11 @@
   <section class="card glass">
     <h2>Routes into tunnels</h2>
     <div class="table-wrap"><table>
-      <thead><tr><th>Subnet</th><th>Peer</th><th>Interface</th></tr></thead>
+      <thead><tr><th>Network</th><th>Site</th><th>Interface</th></tr></thead>
       <tbody>
       {{range $d.Routes}}<tr><td class="mono">{{.Prefix}}</td><td>{{.Peer}}</td>
         <td>{{if eq .State "unreachable"}}<span class="pill bad">unreachable</span>{{else if .State}}<span class="pill ok">{{.State}}</span>{{else}}<span class="pill warn">pending</span>{{end}}</td></tr>
-      {{else}}<tr><td colspan="3" class="muted">No subnets behind peers.</td></tr>{{end}}
+      {{else}}<tr><td colspan="3" class="muted">No networks behind sites.</td></tr>{{end}}
       </tbody></table></div>
     {{if $d.Gateways}}<h3 class="mt-16">vpnGateway in use</h3>
     <dl class="kv">{{range $gw, $desc := $d.Gateways}}<dt class="mono">{{$gw}}</dt><dd>{{$desc}}</dd>{{end}}</dl>{{end}}
@@ -32,40 +32,39 @@
 </div>
 
 <section class="card glass section">
-  <h2>Peers</h2>
+  <h2>Sites</h2>
   <div class="table-wrap"><table class="peers">
-    <thead><tr><th>Peer</th><th>State</th><th>Endpoint</th><th>Subnets</th><th class="num">Received</th><th class="num">Sent</th><th></th></tr></thead>
+    <thead><tr><th>Site</th><th>State</th><th>Connection</th><th>Behind the site</th><th>May reach here</th><th class="num">Traffic</th><th></th></tr></thead>
     <tbody>
     {{range $st.Peers}}
     <tr>
       <td><b>{{.Name}}</b> <span class="faint mono">{{.Interface}}</span>{{if eq .Source "env"}} <span class="pill">env</span>{{end}}
-        <div class="key">{{.PublicKey}}</div>
-        {{if .Exit}}<div class="mt-8"><span class="pill ok">internet exit</span></div>{{end}}</td>
+        <div class="key">{{.PublicKey}}</div></td>
       <td>{{if .Disabled}}<span class="pill">disabled</span>
-          {{else if .Connected}}{{range .Links}}<div><span class="pill ok"><span class="dot"></span>{{.Direction}}</span> <span class="faint">{{.Remote}} · {{ago .Since}}{{if .TunnelIP}} · ip {{.TunnelIP}}{{end}}{{if .LastRx}} · rx {{ago .LastRx}}{{end}}</span></div>{{end}}
+          {{else if .Connected}}{{range .Links}}<div><span class="pill ok"><span class="dot"></span>{{.Direction}}</span> <span class="faint">{{.Remote}} · {{ago .Since}}{{if .LastRx}} · rx {{ago .LastRx}}{{end}}</span></div>{{end}}
           {{else}}<span class="pill bad"><span class="dot"></span>down</span>{{end}}
           {{if and (not .Disabled) (not .InterfaceUp)}}<div><span class="pill warn">no interface</span></div>{{end}}</td>
-      <td class="mono">{{if .Endpoint}}{{.Endpoint}}{{else}}<span class="faint">waits for the site</span>{{end}}{{if .Transport}} <span class="faint">{{.Transport}}</span>{{end}}</td>
-      <td>{{range .Subnets}}<span class="tag">{{.}}</span>{{end}}{{if .NAT}}<div class="faint">clients NATed</div>{{end}}</td>
-      <td class="num">{{bytes .RxBytes}}</td>
-      <td class="num">{{bytes .TxBytes}}</td>
+      <td>{{if .Endpoint}}<span class="faint">we connect to</span> <span class="mono">{{.Endpoint}}</span>{{else}}<span class="faint">connects here as</span> <span class="mono">{{.Address}}</span>{{end}}{{if .Transport}} <span class="faint">· {{.Transport}}</span>{{end}}</td>
+      <td>{{range .Subnets}}<span class="tag">{{.}}</span>{{end}}{{if .Exit}}<span class="pill ok">internet exit</span>{{end}}{{if not (or .Subnets .Exit)}}<span class="faint">—</span>{{end}}</td>
+      <td>{{range .Allow}}{{if eq .Bits 0}}<span class="pill warn">our internet</span>{{else}}<span class="tag">{{.}}</span>{{end}}{{else}}<span class="faint">nothing</span>{{end}}</td>
+      <td class="num"><div>↓ {{bytes .RxBytes}}</div><div class="faint">↑ {{bytes .TxBytes}}</div></td>
       <td><div class="actions">
-        <a class="btn small" href="/admin/tunnels?config={{.Name}}#remote">Remote config</a>
+        <a class="btn small" href="/admin/tunnels?config={{.Name}}#remote">Other side</a>
         {{if eq .Source "admin"}}
         <a class="btn small" href="/admin/tunnels?edit={{.Name}}#edit">Edit</a>
         <form method="post" action="/admin/tunnels/toggle" class="inline-form"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><button class="btn small">{{if .Disabled}}Enable{{else}}Disable{{end}}</button></form>
-        <form method="post" action="/admin/tunnels/delete" class="inline-form" data-confirm="Delete peer {{.Name}}?"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><button class="btn small danger">Delete</button></form>
+        <form method="post" action="/admin/tunnels/delete" class="inline-form" data-confirm="Delete site {{.Name}}?"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><button class="btn small danger">Delete</button></form>
         {{end}}
       </div></td>
     </tr>
-    {{else}}<tr><td colspan="7" class="muted">No peers yet.</td></tr>{{end}}
+    {{else}}<tr><td colspan="7" class="muted">No sites yet.</td></tr>{{end}}
     </tbody></table></div>
 </section>
 
 {{if $d.RemoteConfig}}
 <section class="card glass section" id="remote">
-  <h2>Configuration for the site {{$d.ConfigPeer}}</h2>
-  <p class="muted">Add this gateway as a peer on the remote goproxy node:</p>
+  <h2>Settings for the other side ({{$d.ConfigPeer}})</h2>
+  <p class="muted">Environment for the gateway at site {{$d.ConfigPeer}}, mirroring this peer: what is behind us for it, and what we may reach there. Its own TUNNEL_PRIVATE_KEY is the private half of the key above.</p>
   <pre class="cmd" id="remote-cfg">{{$d.RemoteConfig}}</pre>
   <button class="btn small" type="button" data-copy="remote-cfg">Copy</button>
 </section>
@@ -73,37 +72,65 @@
 
 <section class="card glass section" id="edit">
   {{$f := $d.Form}}
-  {{if $f.Edit}}<h2>Edit peer {{$f.Name}}</h2>{{else}}<h2>Add peer</h2>{{end}}
+  {{if $f.Edit}}<h2>Edit site {{$f.Name}}</h2>{{else}}<h2>Add site</h2>{{end}}
   {{if $d.FormError}}<div class="alert bad">{{$d.FormError}}</div>{{end}}
-  <form method="post" action="/admin/tunnels#edit" class="grid grid-2">
+  <form method="post" action="/admin/tunnels#edit" class="peer-form">
     <input type="hidden" name="csrf" value="{{$.CSRF}}">
     {{if $f.Edit}}<input type="hidden" name="edit" value="1">{{end}}
-    <div><label for="pf-name">Name</label><input id="pf-name" name="name" value="{{$f.Name}}" {{if $f.Edit}}readonly{{else}}required placeholder="dc1"{{end}}></div>
-    <div><label for="pf-pub">Public key of the site</label>
-      <div class="input-with-button">
-        <input id="pf-pub" name="public_key" value="{{$f.PublicKey}}" required autocomplete="off" spellcheck="false">
-        <button class="btn small" type="button" data-genkey="/admin/tunnels/keypair" data-genkey-target="pf-pub" data-genkey-out="pf-keypair">Generate key pair</button>
+
+    <fieldset class="grid grid-2">
+      <legend>1 · Connection</legend>
+      <div><label for="pf-name">Name</label><input id="pf-name" name="name" value="{{$f.Name}}" {{if $f.Edit}}readonly{{else}}required placeholder="dc1"{{end}}>
+        <p class="hint">Used in <code>vpnGateway</code> and the interface name (gp-…).</p></div>
+      <div><label for="pf-ep">Address of the site</label><input id="pf-ep" name="endpoint" value="{{$f.Endpoint}}" placeholder="dc1.example.com:444">
+        <p class="hint">host:port if we connect to it. Empty if it connects to us{{if not $d.Listen}} (needs TUNNEL_LISTEN){{end}} — it then gets a tunnel address automatically.</p></div>
+      <div class="span-2"><label for="pf-pub">Public key of the site</label>
+        <div class="input-with-button">
+          <input id="pf-pub" name="public_key" value="{{$f.PublicKey}}" required autocomplete="off" spellcheck="false">
+          <button class="btn small" type="button" data-genkey="/admin/tunnels/keypair" data-genkey-target="pf-pub" data-genkey-out="pf-keypair">Generate key pair</button>
+        </div>
+        <p class="hint">From the site's admin page, or generate a pair here for a new site.</p></div>
+      <input type="hidden" name="site_private" id="pf-priv-field" value="{{$f.SitePrivate}}">
+      <div class="keypair{{if not $f.SitePrivate}} hidden{{end}}" id="pf-keypair">
+        <div class="alert warn">
+          <b>Private key of the site</b> — put it into the site's <code>TUNNEL_PRIVATE_KEY</code>. It is not stored here and is shown only now.
+          <div class="secret-box mt-8"><span class="value mono" id="pf-priv">{{$f.SitePrivate}}</span><button class="btn small" type="button" data-copy="pf-priv">Copy</button></div>
+        </div>
       </div>
-    </div>
-    <input type="hidden" name="site_private" id="pf-priv-field" value="{{$f.SitePrivate}}">
-    <div class="keypair{{if not $f.SitePrivate}} hidden{{end}}" id="pf-keypair">
-      <div class="alert warn">
-        <b>Private key of the site</b> — put it into the site's <code>GOPROXY_PRIVATE_KEY</code>. It is not stored here and is shown only now.
-        <div class="secret-box mt-8"><span class="value mono" id="pf-priv">{{$f.SitePrivate}}</span><button class="btn small" type="button" data-copy="pf-priv">Copy</button></div>
+    </fieldset>
+
+    <fieldset class="grid grid-2">
+      <legend>2 · Behind the site</legend>
+      <div><label for="pf-sub">Networks we reach there</label><input id="pf-sub" name="subnets" value="{{$f.Subnets}}" placeholder="10.20.0.0/16">
+        <p class="hint">Routed into this tunnel for VPN clients (if their profile allows) and for TUNNEL_TRANSIT_SOURCES. Empty if nothing.</p></div>
+      <div><label>&nbsp;</label>
+        <label class="check"><input type="checkbox" name="exit" value="1" {{if $f.Exit}}checked{{end}}> Internet exit</label>
+        <p class="hint">Groups with <code>vpnGateway</code> = this name send their internet through the site.</p></div>
+    </fieldset>
+
+    <fieldset class="grid grid-2">
+      <legend>3 · The site may reach here</legend>
+      <div><label for="pf-allow">Our networks open to the site</label><input id="pf-allow" name="allow" value="{{$f.Allow}}" placeholder="10.6.0.0/16">
+        <p class="hint">The site's traffic leaves with this gateway's address. <code>0.0.0.0/0</code> = our internet. Empty = nothing.</p></div>
+    </fieldset>
+
+    <details class="mt-16"{{if or $f.Address $f.Transport $f.PSK (not $f.NAT) $f.Disabled}} open{{end}}><summary>Advanced</summary>
+      <div class="grid grid-2 mt-8">
+        <div><label for="pf-tr">Transport</label><select id="pf-tr" name="transport">{{range $d.Transports}}<option value="{{.}}" {{if eq . $f.Transport}}selected{{end}}>{{if .}}{{.}}{{else}}node default ({{$d.Transport}}){{end}}</option>{{end}}</select></div>
+        <div><label for="pf-psk">PSK</label><input id="pf-psk" name="psk" type="password" value="{{$f.PSK}}" autocomplete="new-password" placeholder="{{if $f.Edit}}keep current{{else}}TUNNEL_PSK{{end}}"></div>
+        <div><label for="pf-addr">Tunnel address of the site</label><input id="pf-addr" name="address" value="{{$f.Address}}" placeholder="automatic">
+          <p class="hint">Only for sites that connect here.</p></div>
+        <div><label for="pf-ka">Keepalive, s</label><input id="pf-ka" name="keepalive" value="{{if $f.Keepalive}}{{$f.Keepalive}}{{else}}0{{end}}">
+          <p class="hint">0 = default.</p></div>
+        <div class="span-2 row">
+          <label class="check"><input type="checkbox" name="nat" value="1" {{if $f.NAT}}checked{{end}}> NAT VPN clients — they reach the site as this gateway, so it needs no routes back</label>
+          {{if $f.Edit}}<label class="check"><input type="checkbox" name="disabled" value="1" {{if $f.Disabled}}checked{{end}}> disabled</label>{{end}}
+        </div>
       </div>
-    </div>
-    <div><label for="pf-ep">Endpoint (host:port; empty = the site connects here)</label><input id="pf-ep" name="endpoint" value="{{$f.Endpoint}}" placeholder="dc1.example.com:444"></div>
-    <div><label for="pf-tr">Transport</label><select id="pf-tr" name="transport">{{range $d.Transports}}<option value="{{.}}" {{if eq . $f.Transport}}selected{{end}}>{{if .}}{{.}}{{else}}node default{{end}}</option>{{end}}</select></div>
-    <div><label for="pf-sub">Subnets behind the site</label><input id="pf-sub" name="subnets" value="{{$f.Subnets}}" placeholder="10.20.0.0/16"></div>
-    <div><label for="pf-psk">PSK ({{if $f.Edit}}empty = keep current{{else}}empty = TUNNEL_PSK{{end}})</label><input id="pf-psk" name="psk" type="password" value="{{$f.PSK}}" autocomplete="new-password"></div>
-    <div><label for="pf-ka">Keepalive, s (0 = default)</label><input id="pf-ka" name="keepalive" value="{{if $f.Keepalive}}{{$f.Keepalive}}{{else}}0{{end}}"></div>
-    <div class="row">
-      <label class="check"><input type="checkbox" name="exit" value="1" {{if $f.Exit}}checked{{end}}> internet exit</label>
-      <label class="check"><input type="checkbox" name="nat" value="1" {{if $f.NAT}}checked{{end}}> NAT clients</label>
-      {{if $f.Edit}}<label class="check"><input type="checkbox" name="disabled" value="1" {{if $f.Disabled}}checked{{end}}> disabled</label>{{end}}
-    </div>
-    <div class="row"><button class="btn primary">Save peer</button>{{if or $f.Edit $d.FormError}} <a class="btn" href="/admin/tunnels">Cancel</a>{{end}}</div>
+    </details>
+
+    <div class="row mt-16"><button class="btn primary">Save site</button>{{if or $f.Edit $d.FormError}} <a class="btn" href="/admin/tunnels">Cancel</a>{{end}}</div>
   </form>
-  <p class="faint mt-16">NAT clients: VPN clients reach the site as this node's tunnel address, so the site needs no routes back to the VPN pools. Peers can also be declared with TUNNEL_PEER_&lt;NAME&gt;_PUBLIC_KEY / _ENDPOINT / _SUBNETS / _EXIT / _NAT / _TRANSPORT / _PSK.</p>
+  <p class="faint mt-16">Sites can also be declared in the environment: TUNNEL_PEER_&lt;NAME&gt;_PUBLIC_KEY, _ENDPOINT, _SUBNETS, _EXIT, _ALLOW, _ADDRESS, _TRANSPORT, _PSK, _NAT.</p>
 </section>
 {{end}}

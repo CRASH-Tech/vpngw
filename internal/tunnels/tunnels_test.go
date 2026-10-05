@@ -54,8 +54,12 @@ func TestPeersAndRoutes(t *testing.T) {
 	if len(peers) != 2 || peers[0].Source != "env" || !peers[0].NAT || !peers[0].Exit || peers[1].PSK != "secret" {
 		t.Fatalf("peers %+v", peers)
 	}
+	// ENVDC connects to us: it gets an automatic address, routed back to it.
+	if a := peers[0].Address.String(); a != "10.255.250.2" || !peers[0].AutoAddress || peers[1].Address.IsValid() {
+		t.Fatalf("addresses %v %v", peers[0].Address, peers[1].Address)
+	}
 	routes := m.Routes()
-	if len(routes) != 3 || routes[0].Prefix.String() != "10.6.0.0/16" || routes[0].Dev != "gp-lat" {
+	if len(routes) != 4 || routes[0].Prefix.String() != "10.255.250.2/32" || routes[1].Prefix.String() != "10.6.0.0/16" || routes[1].Dev != "gp-lat" {
 		t.Fatalf("routes %+v", routes)
 	}
 	if f, ok := m.Find("LAT"); !ok || f.Interface() != "gp-lat" {
@@ -63,7 +67,8 @@ func TestPeersAndRoutes(t *testing.T) {
 	}
 	// Conversion for goproxy: own interface, exit accepts any source.
 	gp := goproxyPeers(peers, true)
-	if gp[0].Interface != "gp-envdc" || !strings.Contains(strings.Join(gp[0].Routes, " "), "0.0.0.0/0") || gp[1].Routes[0] != "10.6.0.0/16" {
+	if gp[0].Interface != "gp-envdc" || !strings.Contains(strings.Join(gp[0].Routes, " "), "0.0.0.0/0") || gp[0].IP != "10.255.250.2" ||
+		gp[1].Routes[0] != "10.6.0.0/16" || gp[1].IP != "" {
 		t.Fatalf("goproxy peers %+v", gp)
 	}
 
@@ -71,14 +76,51 @@ func TestPeersAndRoutes(t *testing.T) {
 		{Name: "x y", PublicKey: pub(t), Subnets: p.Subnets},
 		{Name: "dup", PublicKey: pub(t), Subnets: []netip.Prefix{netip.MustParsePrefix("10.6.0.0/16")}},
 		{Name: "pool", PublicKey: pub(t), Subnets: []netip.Prefix{netip.MustParsePrefix("10.250.1.0/24")}},
-		{Name: "nothing", PublicKey: pub(t)},
 		{Name: "envdc", PublicKey: pub(t), Exit: true},
+		{Name: "own", PublicKey: pub(t), Address: netip.MustParseAddr("10.255.250.1")},
+		{Name: "out", PublicKey: pub(t), Endpoint: "203.0.113.11:444", Address: netip.MustParseAddr("10.255.250.9")},
+		{Name: "all", PublicKey: pub(t), Subnets: []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}},
 		{Name: "key", PublicKey: "bad", Exit: true},
 	}
 	for _, b := range bad {
 		if err := m.Validate(b, pools); err == nil {
 			t.Errorf("peer %q must be rejected", b.Name)
 		}
+	}
+	// A plain incoming site needs nothing but a key.
+	if err := m.Validate(Peer{Name: "plain", PublicKey: pub(t)}, pools); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAddressesAndAllowances(t *testing.T) {
+	m := newManager(t)
+	for _, p := range []Peer{
+		{Name: "a", PublicKey: pub(t), Allow: []netip.Prefix{netip.MustParsePrefix("10.6.0.0/16")}},
+		{Name: "b", PublicKey: pub(t), Address: netip.MustParseAddr("10.255.250.2")},
+		{Name: "c", PublicKey: pub(t), Endpoint: "203.0.113.12:444", Allow: []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}},
+	} {
+		if err := m.Save(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	addr := func() map[string]string {
+		out := map[string]string{}
+		for _, p := range m.Peers() {
+			out[p.Name] = p.Address.String()
+		}
+		return out
+	}
+	got := addr()
+	if got["a"] != "10.255.250.3" || got["b"] != "10.255.250.2" || got["c"] != "invalid IP" {
+		t.Fatalf("addresses %v", got)
+	}
+	if again := addr(); again["a"] != got["a"] {
+		t.Fatal("automatic addresses must be stable")
+	}
+	al := m.Allowances()
+	if len(al) != 2 || al[0].Dev != "gp-a" || al[1].Prefix.Bits() != 0 {
+		t.Fatalf("allowances %+v", al)
 	}
 }
 
@@ -92,7 +134,12 @@ func TestNodeKeyPersisted(t *testing.T) {
 	if err != nil || cfg.PushRoutes != "false" || cfg.InterfaceName != "gp0" || cfg.Transport != "udp" {
 		t.Fatalf("node config %+v %v", cfg, err)
 	}
-	if !strings.Contains(m.RemoteConfig(Peer{Name: "lat", NAT: true}, "vpn.example.com:444"), "_ROUTES=10.255.250.1/32") {
-		t.Fatal("remote config must list the node address")
+	rc := m.RemoteConfig(Peer{Name: "lat", NAT: true, Subnets: []netip.Prefix{netip.MustParsePrefix("10.20.0.0/16")},
+		Allow: []netip.Prefix{netip.MustParsePrefix("10.6.0.0/16"), netip.MustParsePrefix("0.0.0.0/0")}}, "vpn.example.com:444")
+	for _, want := range []string{"TUNNEL_PEER_VPN_ENDPOINT=vpn.example.com:444", "TUNNEL_PEER_VPN_SUBNETS=10.6.0.0/16",
+		"TUNNEL_PEER_VPN_EXIT=true", "TUNNEL_PEER_VPN_ALLOW=10.20.0.0/16"} {
+		if !strings.Contains(rc, want) {
+			t.Errorf("remote config lacks %q:\n%s", want, rc)
+		}
 	}
 }

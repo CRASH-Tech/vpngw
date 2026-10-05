@@ -33,7 +33,9 @@ type peerForm struct {
 	PublicKey string
 	Endpoint  string
 	Transport string
-	Subnets   string
+	Subnets   string // networks behind the site
+	Allow     string // networks of ours the site may reach
+	Address   string // tunnel address for an incoming site; empty = automatic
 	PSK       string
 	Keepalive string
 	Exit      bool
@@ -52,6 +54,8 @@ func formFromRequest(r *http.Request) peerForm {
 		Endpoint:  strings.TrimSpace(r.FormValue("endpoint")),
 		Transport: r.FormValue("transport"),
 		Subnets:   strings.TrimSpace(r.FormValue("subnets")),
+		Allow:     strings.TrimSpace(r.FormValue("allow")),
+		Address:   strings.TrimSpace(r.FormValue("address")),
 		PSK:       r.FormValue("psk"),
 		Keepalive: strings.TrimSpace(r.FormValue("keepalive")),
 		Exit:      r.FormValue("exit") == "1",
@@ -102,7 +106,11 @@ func (a *Admin) renderTunnels(w http.ResponseWriter, r *http.Request, status int
 			for _, p := range st.Peers {
 				if strings.EqualFold(p.Name, name) && p.Source == "admin" {
 					form = &peerForm{Edit: true, Name: p.Name, PublicKey: p.PublicKey, Endpoint: p.Endpoint, Transport: p.Transport,
-						Subnets: prefixesString(p.Subnets), Keepalive: strconv.Itoa(p.Keepalive), Exit: p.Exit, NAT: p.NAT, Disabled: p.Disabled}
+						Subnets: prefixesString(p.Subnets), Allow: prefixesString(p.Allow), Keepalive: strconv.Itoa(p.Keepalive),
+						Exit: p.Exit, NAT: p.NAT, Disabled: p.Disabled}
+					if p.Address.IsValid() && !p.AutoAddress {
+						form.Address = p.Address.String()
+					}
 				}
 			}
 		}
@@ -186,22 +194,28 @@ func (a *Admin) tunnelSave(w http.ResponseWriter, r *http.Request) {
 		}
 		p.Keepalive = n
 	}
-	for _, s := range config.SplitList(f.Subnets) {
-		pfx, err := netip.ParsePrefix(s)
-		if err != nil || !pfx.Addr().Is4() {
-			fail("Invalid subnet " + s + ": use IPv4 CIDR notation, e.g. 10.6.0.0/16.")
+	var ok bool
+	if p.Subnets, ok = formPrefixes(f.Subnets, "Networks behind the site", fail); !ok {
+		return
+	}
+	if p.Allow, ok = formPrefixes(f.Allow, "May reach here", fail); !ok {
+		return
+	}
+	if f.Address != "" && f.Address != "auto" {
+		addr, err := netip.ParseAddr(f.Address)
+		if err != nil || !addr.Is4() {
+			fail("Tunnel address: use an IPv4 address, or leave it empty for automatic.")
 			return
 		}
-		p.Subnets = append(p.Subnets, pfx.Masked())
+		p.Address = addr
 	}
-	p.Subnets = policy.Aggregate(p.Subnets)
 	if p.PSK == "" && f.Edit {
 		if old, ok := findPeer(t, p.Name); ok {
 			p.PSK = old.PSK
 		}
 	}
 	if err := t.Validate(p, a.pools()); err != nil {
-		fail("Peer not saved: " + err.Error())
+		fail("Site not saved: " + err.Error())
 		return
 	}
 	if err := t.Save(p); err != nil {
@@ -209,9 +223,24 @@ func (a *Admin) tunnelSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.Core.Audit("info", "admin.tunnels", a.actor(r), "", "", portal.ClientIP(r),
-		fmt.Sprintf("tunnel peer %s saved: endpoint %q, subnets %s, exit %v", p.Name, p.Endpoint, prefixesString(p.Subnets), p.Exit))
-	portal.Flash(w, "ok", "Peer "+p.Name+" saved and applied.")
+		fmt.Sprintf("tunnel peer %s saved: endpoint %q, behind %s, exit %v, may reach %s", p.Name, p.Endpoint,
+			prefixesString(p.Subnets), p.Exit, prefixesString(p.Allow)))
+	portal.Flash(w, "ok", "Site "+p.Name+" saved and applied.")
 	http.Redirect(w, r, "/admin/tunnels", http.StatusSeeOther)
+}
+
+// formPrefixes parses a list of IPv4 networks from a form field.
+func formPrefixes(v, field string, fail func(string)) ([]netip.Prefix, bool) {
+	var out []netip.Prefix
+	for _, s := range config.SplitList(v) {
+		pfx, err := netip.ParsePrefix(s)
+		if err != nil || !pfx.Addr().Is4() {
+			fail(field + ": " + s + " is not a network; use IPv4 CIDR notation, e.g. 10.6.0.0/16.")
+			return nil, false
+		}
+		out = append(out, pfx.Masked())
+	}
+	return policy.Aggregate(out), true
 }
 
 // tunnelKeypair generates a key pair for a new site: the public key goes

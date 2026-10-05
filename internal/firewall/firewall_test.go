@@ -91,18 +91,20 @@ func TestTransit(t *testing.T) {
 	}
 }
 
-func TestExitNetworks(t *testing.T) {
+func TestSiteAllow(t *testing.T) {
 	m := New(Options{Pools: []netip.Prefix{netip.MustParsePrefix("10.250.0.0/20")}, DryRun: true,
-		ExitNetworks: func() []netip.Prefix { return []netip.Prefix{netip.MustParsePrefix("10.6.0.0/16")} },
+		Allowances: func() []Allowance {
+			return []Allowance{{Dev: "gp-dc2", Prefix: netip.MustParsePrefix("10.6.0.0/16")}, {Dev: "gp-dc3", Prefix: netip.MustParsePrefix("0.0.0.0/0")}}
+		},
 	})
 	_ = m.Init()
 	all := strings.Join(m.Log, "\n")
 	for _, want := range []string{
-		`iifname "gp-*" ct state new ip daddr != @exit_dst counter name tunnel_in_dropped drop`,
+		`iifname "gp-*" ct state new iifname . ip daddr != @site_allow counter name tunnel_in_dropped drop`,
 		`iifname "gp-*" ct state new ct mark set 0x76670000`,
 		"ct direction reply ct mark 0x76670000 meta mark set 0x76670000",
-		`iifname "gp-*" oifname != "gp-*" ip daddr @exit_dst counter masquerade`,
-		"add element inet vpngw exit_dst { 10.6.0.0/16 }",
+		`iifname "gp-*" oifname != "gp-*" iifname . ip daddr @site_allow counter masquerade`,
+		`add element inet vpngw site_allow { "gp-dc2" . 10.6.0.0/16, "gp-dc3" . 0.0.0.0/0 }`,
 	} {
 		if !strings.Contains(all, want) {
 			t.Errorf("missing %q", want)

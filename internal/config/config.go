@@ -86,15 +86,14 @@ var Defs = []Def{
 	{Key: "IKEV2_KERNEL_LIBIPSEC", Default: "false", Kind: Bool, Group: "Protocols", Restart: true, Help: "Userspace IPsec instead of kernel XFRM."},
 
 	{Key: "TUNNEL_PRIVATE_KEY", Kind: Secret, Group: "Tunnels", Restart: true, Help: "Node key. Empty: generated and stored."},
-	{Key: "TUNNEL_ADDRESS", Default: "10.255.250.1/32", Group: "Tunnels", Restart: true, Help: "Node tunnel address; unique per site."},
+	{Key: "TUNNEL_ADDRESS", Default: "10.255.250.1/32", Group: "Tunnels", Restart: true, Help: "This node's tunnel address. Sites that connect here get addresses from its /24."},
 	{Key: "TUNNEL_LISTEN", Group: "Tunnels", Restart: true, Help: "Accept sites on host:port. Empty: connect out only."},
 	{Key: "TUNNEL_TRANSPORT", Default: "udp", Group: "Tunnels", Restart: true, Help: "udp, aead or tls."},
 	{Key: "TUNNEL_PSK", Kind: Secret, Group: "Tunnels", Restart: true, Help: "Default pre-shared key."},
 	{Key: "TUNNEL_MTU", Default: "1320", Kind: Int, Group: "Tunnels", Restart: true, Help: "Path MTU minus 52 (udp), same on both sides."},
 	{Key: "TUNNEL_IFNAME", Default: "gp0", Group: "Tunnels", Restart: true, Help: "Node TUN name."},
 	{Key: "TUNNEL_TLS_INSECURE", Default: "true", Kind: Bool, Group: "Tunnels", Restart: true, Help: "Accept self-signed certificates of tls peers."},
-	{Key: "TUNNEL_TRANSIT_SOURCES", Group: "Tunnels", Help: "Local networks routed into the tunnels."},
-	{Key: "TUNNEL_EXIT_NETWORKS", Group: "Tunnels", Help: "Networks sites may reach through this node (NATed)."},
+	{Key: "TUNNEL_TRANSIT_SOURCES", Group: "Tunnels", Help: "Local networks that use this node as gateway to the sites."},
 	{Key: "TUNNEL_LOG_CONNECTIONS", Default: "false", Kind: Bool, Group: "Tunnels", Restart: true, Help: "Log every connection through tunnels."},
 
 	{Key: "TLS_CERT_FILE", Group: "Certificates", Help: "PEM chain. Empty: DATA_DIR/tls/tls.crt."},
@@ -236,7 +235,7 @@ func Validate(d *Def, v string) error {
 		_, err := ParsePools(v)
 		return err
 	}
-	if d.Key == "TUNNEL_TRANSIT_SOURCES" || d.Key == "TUNNEL_EXIT_NETWORKS" {
+	if d.Key == "TUNNEL_TRANSIT_SOURCES" {
 		for _, item := range SplitList(v) {
 			if p, err := netip.ParsePrefix(item); err != nil || !p.Addr().Is4() {
 				return fmt.Errorf("%q: need IPv4 CIDRs", item)
@@ -511,9 +510,6 @@ func (c *Config) Endpoints() []Endpoint {
 
 // TransitSources returns TUNNEL_TRANSIT_SOURCES.
 func (c *Config) TransitSources() []netip.Prefix { return c.prefixes("TUNNEL_TRANSIT_SOURCES") }
-
-// ExitNetworks returns TUNNEL_EXIT_NETWORKS.
-func (c *Config) ExitNetworks() []netip.Prefix { return c.prefixes("TUNNEL_EXIT_NETWORKS") }
 
 func (c *Config) prefixes(key string) []netip.Prefix {
 	var out []netip.Prefix

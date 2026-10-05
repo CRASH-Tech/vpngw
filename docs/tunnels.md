@@ -7,19 +7,34 @@ the sites' networks through these tunnels.
 
 ## Model
 
-- A **peer** is a remote site: its public key, endpoint (or none — the site
-  connects to us), transport, PSK, the **subnets behind it**, and whether it
-  may serve as an **internet exit**.
-- Every peer gets an interface of its own, `gp-<name>`. You never point routes
-  at interfaces by hand: say which subnets are behind which peer, the gateway
-  routes them.
-- Routing applies to VPN clients only; the host's own traffic is unchanged.
+A **site** (peer) is another gateway — a data center or an office. Each one
+answers three questions:
+
+1. **Connection** — its public key and either its address (`host:port`, we
+   connect to it) or nothing (it connects to us; needs `TUNNEL_LISTEN`).
+   A site that connects to us gets a **tunnel address automatically** from the
+   /24 of our `TUNNEL_ADDRESS` (10.255.250.2, .3, …, kept stable in the
+   database) and is routed back; nothing to enter.
+2. **Behind the site** (`SUBNETS`, `EXIT`) — networks we reach through it, and
+   whether it may carry our users' internet (internet exit).
+3. **May reach here** (`ALLOW`) — our networks the site may use through this
+   gateway; `0.0.0.0/0` = our internet. Its traffic is masqueraded with this
+   gateway's address and replies return into its tunnel. New connections from
+   a site to anything else are dropped (counter `tunnel_in_dropped`).
+
+Every site gets an interface of its own, `gp-<name>`. You never point routes
+at interfaces by hand. Routing applies to VPN clients and
+`TUNNEL_TRANSIT_SOURCES` only; the host's own traffic is unchanged.
 
 | What the client sends | Where it goes |
 |---|---|
-| to a subnet behind a peer | into that peer's tunnel — for **every** client whose profile allows the destination (the firewall still decides) |
+| to a network behind a site | into that site's tunnel — for **every** client whose profile allows the destination (the firewall still decides) |
 | anything else, no `vpnGateway` | the host's default gateway |
-| anything else, `vpnGateway: <peer name>` | that peer's tunnel (the peer must be an internet exit) |
+| anything else, `vpnGateway: <site name>` | that site's tunnel (the site must be an internet exit) |
+
+The two sides mirror each other: what is *behind* site B for A is what B
+*allows* A, and vice versa. *Tunnels → Other side* prints the environment for
+the other gateway accordingly.
 
 `vpnGateway` may still name a host interface or an IPv4 next hop. If the named
 peer or interface is missing, that traffic is dropped rather than leaked
@@ -51,24 +66,22 @@ OpenVPN or IKEv2); transit is then the way traffic uses them.
 
 The same image serves every site; `OIDC_ISSUER` empty means tunnels only.
 
-- **Exit into a network** — sites reach this site's network through it:
-  `TUNNEL_LISTEN`, `TUNNEL_EXIT_NETWORKS` (what they may reach; traffic is
-  masqueraded with this node's LAN address, replies return into the tunnel
-  of the sender), and each connecting site as a peer whose `SUBNETS` is that
-  site's `TUNNEL_ADDRESS`. New connections from tunnels to anything else are
-  dropped (counter `tunnel_in_dropped`).
-- **Gateway for local hosts** — hosts of this site reach the peers' subnets:
-  `TUNNEL_TRANSIT_SOURCES` and a peer per remote site. The hosts route the
-  remote subnets via this node (or use it as default gateway).
+- **Exit into a network** — other sites reach this site's network through it:
+  `TUNNEL_LISTEN`, and each connecting site as a peer with `ALLOW` = what it
+  may reach (e.g. `10.6.0.0/16`, or also `0.0.0.0/0` for the internet).
+- **Gateway for local hosts** — hosts of this site reach the networks behind
+  the peers: `TUNNEL_TRANSIT_SOURCES` and a peer per remote site with its
+  `SUBNETS`. The hosts route the remote networks via this node (or use it as
+  their default gateway).
 - **VPN gateway** — the above plus users (OIDC).
 
-Every site needs its own `TUNNEL_ADDRESS`. Keys: `docker run --rm vpngw:latest keypair`
-(or *Generate key pair* in the panel). `make e2e-sites` runs the two roles in containers.
+Keys: `docker run --rm vpngw:latest keypair` (or *Generate key pair* in the
+panel). `make e2e-sites` runs the first two roles in containers.
 
 ## Configuration
 
-Peers can be added in the admin panel (*Tunnels*) or with environment
-variables; peers from the environment are read-only in the panel.
+Sites can be added in the admin panel (*Tunnels*) or with environment
+variables; sites from the environment are read-only in the panel.
 
 ```sh
 TUNNEL_PRIVATE_KEY=...            # optional; generated and kept encrypted when empty
@@ -76,13 +89,22 @@ TUNNEL_PSK=...                    # default PSK
 TUNNEL_TRANSPORT=udp              # udp | aead | tls
 TUNNEL_MTU=1320                   # see "MTU" below
 TUNNEL_LISTEN=0.0.0.0:444         # optional: let sites connect to us
+TUNNEL_TRANSIT_SOURCES=...        # optional: local hosts that use this node as gateway
 
+# a site we connect to
 TUNNEL_PEER_DC1_PUBLIC_KEY=<public key of the site>
 TUNNEL_PEER_DC1_ENDPOINT=dc1.example.com:444
-TUNNEL_PEER_DC1_SUBNETS=10.20.0.0/16
-TUNNEL_PEER_DC1_EXIT=true         # may carry internet traffic
-TUNNEL_PEER_DC1_NAT=true          # default: clients appear as this node at the site
+TUNNEL_PEER_DC1_SUBNETS=10.20.0.0/16   # behind the site
+TUNNEL_PEER_DC1_EXIT=true              # may carry our internet (vpnGateway: dc1)
+
+# a site that connects to us (tunnel address assigned automatically)
+TUNNEL_PEER_OFFICE_PUBLIC_KEY=<public key of the site>
+TUNNEL_PEER_OFFICE_ALLOW=10.6.0.0/16   # what it may reach here; 0.0.0.0/0 = internet
 ```
+
+Less common, per site: `_TRANSPORT`, `_PSK`, `_KEEPALIVE`, `_ADDRESS` (fixed
+tunnel address for a site that connects to us), `_NAT=false` (VPN clients keep
+their pool addresses at the site, see below), `_DISABLED`.
 
 What a user may reach comes from the IdP (`vpnRoutes` of the group); where it
 goes comes from the tunnels. The user's page in the admin panel shows, for
@@ -90,23 +112,22 @@ each login, the allowed networks, the tunnel each of them uses and where the
 rest goes. The emergency admin uses `EMERGENCY_ROUTES` and `EMERGENCY_GATEWAY`.
 
 In the IdP, a group whose internet should leave through that site gets
-`vpnGateway: dc1` (the peer name, case-insensitive). Groups that only need the
+`vpnGateway: dc1` (the site name, case-insensitive). Groups that only need the
 site's networks need no `vpnGateway` — e.g. `vpnRoutes: [10.20.0.0/16]`.
 
-## The remote site
+## Addresses and NAT
 
-*Tunnels → Remote config* shows the goproxy variables for the site's node:
-this gateway's public key, the address its clients arrive from, and for an
-internet exit the NAT it needs:
-
-- With `NAT` (default) VPN clients arrive from the node's tunnel address
-  (`TUNNEL_ADDRESS`, 10.255.250.1) or from the IP the site hands out; the site
-  needs no routes to the VPN pools.
-- Without `NAT` they keep their pool addresses; the site must accept and route
-  the pools (`ROUTES`) back to its goproxy node.
-- An exit must masquerade what arrives from the gateway:
-  `GOPROXY_MASQUERADE=eth0` and `GOPROXY_MASQUERADE_IPS` with its TUN network
-  plus the gateway's address.
+- With `NAT` (default) VPN clients and transit hosts arrive at the site as this
+  gateway: the tunnel address the site handed out, or our `TUNNEL_ADDRESS`.
+  The site needs no routes back to the VPN pools.
+- Without `NAT` they keep their own addresses; the site must route the pools
+  back into the tunnel (list them in its `SUBNETS` for us).
+- Every gateway may keep the default `TUNNEL_ADDRESS`: a site that connects
+  gets its address from the side it connects to. Only when a listening site
+  also reaches networks behind a connecting one, give the listener a distinct
+  `TUNNEL_ADDRESS` and add it to the connecting side's `SUBNETS` for it.
+- A plain goproxy node as the other side works too: it needs our public key,
+  `GOPROXY_MASQUERADE` for an exit, and routes for the addresses above.
 
 ## MTU
 

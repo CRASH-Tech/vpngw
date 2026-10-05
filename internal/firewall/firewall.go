@@ -42,9 +42,15 @@ type Options struct {
 	// TransitSources returns source networks whose forwarded traffic to
 	// peer subnets is routed into the tunnels.
 	TransitSources func() []netip.Prefix
-	// ExitNetworks returns networks that traffic arriving from tunnels may
-	// reach (masqueraded); other new connections from tunnels are dropped.
-	ExitNetworks func() []netip.Prefix
+	// Allowances returns what each tunnel interface may reach through this
+	// node (masqueraded); other new connections from tunnels are dropped.
+	Allowances func() []Allowance
+}
+
+// Allowance lets traffic arriving on a tunnel interface reach a network.
+type Allowance struct {
+	Dev    string
+	Prefix netip.Prefix
 }
 
 type profileState struct {
@@ -190,15 +196,15 @@ func (m *Manager) postroutingRule() string {
 }
 
 // forwardRules filter forwarded traffic: VPN clients see only their
-// profile, and new connections arriving from tunnels may only reach
-// TUNNEL_EXIT_NETWORKS.
+// profile, and new connections arriving from a tunnel may only reach what
+// that site is allowed.
 func (m *Manager) forwardRules() []string {
 	c2c := "ip saddr @pools ip daddr @pools counter name c2c_dropped drop"
 	if m.opt.ClientToClient {
 		c2c = "ip saddr @pools ip daddr @pools accept"
 	}
 	return []string{
-		`iifname "gp-*" ct state new ip daddr != @exit_dst counter name tunnel_in_dropped drop`,
+		`iifname "gp-*" ct state new iifname . ip daddr != @site_allow counter name tunnel_in_dropped drop`,
 		c2c,
 		"ip daddr @pools ct state established,related accept",
 		"ip daddr @pools counter name inbound_dropped drop",
@@ -223,7 +229,7 @@ func (m *Manager) steerRules() []string {
 func (m *Manager) postroutingRules() []string {
 	return []string{
 		m.postroutingRule(),
-		`iifname "gp-*" oifname != "gp-*" ip daddr @exit_dst counter masquerade`,
+		`iifname "gp-*" oifname != "gp-*" iifname . ip daddr @site_allow counter masquerade`,
 	}
 }
 
@@ -244,7 +250,7 @@ table inet %[1]s {
 	map sessmark { type ipv4_addr : mark; }
 	set transit_src { type ipv4_addr; flags interval; auto-merge; }
 	set tunnel_dst { type ipv4_addr; flags interval; auto-merge; }
-	set exit_dst { type ipv4_addr; flags interval; auto-merge; }
+	set site_allow { type ifname . ipv4_addr; flags interval; }
 	chain forward {
 		type filter hook forward priority filter - 10; policy accept;
 %[3]s

@@ -137,12 +137,13 @@ func (m *Manager) syncPeerRoutes() {
 // subnets (sets transit_src and tunnel_dst, one nft transaction) and lets
 // it through Docker's FORWARD chain. Called with m.mu held.
 func (m *Manager) syncTransit(peerSubnets map[string]string) {
-	var srcs, exits []netip.Prefix
+	var srcs []netip.Prefix
+	var allows []Allowance
 	if m.opt.TransitSources != nil {
 		srcs = m.opt.TransitSources()
 	}
-	if m.opt.ExitNetworks != nil {
-		exits = m.opt.ExitNetworks()
+	if m.opt.Allowances != nil {
+		allows = m.opt.Allowances()
 	}
 	dst := make([]string, 0, len(peerSubnets))
 	for p := range peerSubnets {
@@ -150,9 +151,9 @@ func (m *Manager) syncTransit(peerSubnets map[string]string) {
 	}
 	sort.Strings(dst)
 	var b strings.Builder
-	fmt.Fprintf(&b, "flush set inet %s transit_src\nflush set inet %s tunnel_dst\nflush set inet %s exit_dst\n", table, table, table)
-	if len(exits) > 0 {
-		fmt.Fprintf(&b, "add element inet %s exit_dst { %s }\n", table, setElems(exits))
+	fmt.Fprintf(&b, "flush set inet %s transit_src\nflush set inet %s tunnel_dst\nflush set inet %s site_allow\n", table, table, table)
+	if len(allows) > 0 {
+		fmt.Fprintf(&b, "add element inet %s site_allow { %s }\n", table, allowElems(allows))
 	}
 	if len(srcs) > 0 {
 		fmt.Fprintf(&b, "add element inet %s transit_src { %s }\n", table, setElems(srcs))
@@ -162,18 +163,28 @@ func (m *Manager) syncTransit(peerSubnets map[string]string) {
 	}
 	_ = m.nft(b.String())
 
-	sig := setElems(srcs) + "|" + setElems(exits)
+	sig := setElems(srcs) + "|" + allowElems(allows)
 	if !m.opt.DockerCompat || sig == m.transitSig {
 		return
 	}
 	m.transitSig = sig
-	m.dockerTransit(srcs, exits)
+	m.dockerTransit(srcs, allows)
+}
+
+// allowElems formats site_allow elements: "gp-dc1" . 10.6.0.0/16.
+func allowElems(allows []Allowance) string {
+	el := make([]string, 0, len(allows))
+	for _, a := range allows {
+		el = append(el, fmt.Sprintf("%q . %s", a.Dev, a.Prefix.Masked()))
+	}
+	sort.Strings(el)
+	return strings.Join(el, ", ")
 }
 
 // dockerTransit replaces the DOCKER-USER rules (comment vpngw-transit)
-// that accept transit traffic into the tunnels, traffic from the tunnels
-// into exit networks, and the replies.
-func (m *Manager) dockerTransit(srcs, exits []netip.Prefix) {
+// that accept transit traffic into the tunnels, traffic from each tunnel
+// into what its site may reach, and the replies.
+func (m *Manager) dockerTransit(srcs []netip.Prefix, allows []Allowance) {
 	ctx := context.Background()
 	out, err := m.run(ctx, "iptables", "", "-w", "-S", "DOCKER-USER")
 	if err != nil {
@@ -195,10 +206,11 @@ func (m *Manager) dockerTransit(srcs, exits []netip.Prefix) {
 			}
 		}
 	}
-	for _, p := range exits {
+	for _, a := range allows {
+		p := a.Prefix.Masked().String()
 		for _, rule := range [][]string{
-			{"-i", "gp-+", "-d", p.String(), "-m", "comment", "--comment", "vpngw-transit", "-j", "ACCEPT"},
-			{"-o", "gp-+", "-s", p.String(), "-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED", "-m", "comment", "--comment", "vpngw-transit", "-j", "ACCEPT"},
+			{"-i", a.Dev, "-d", p, "-m", "comment", "--comment", "vpngw-transit", "-j", "ACCEPT"},
+			{"-o", a.Dev, "-s", p, "-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED", "-m", "comment", "--comment", "vpngw-transit", "-j", "ACCEPT"},
 		} {
 			if _, err := m.run(ctx, "iptables", "", append([]string{"-w", "-I", "DOCKER-USER", "1"}, rule...)...); err != nil {
 				slog.Warn("cannot add DOCKER-USER exit rule", "err", err)

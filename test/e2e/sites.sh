@@ -1,9 +1,11 @@
 #!/bin/sh
 # Two sites in containers (each vpngw in tunnels-only mode in its own network
 # namespace):
-#   site A — exit into its network: lets the tunnels reach 10.66.0.0/24
+#   site A — exit into its network: lets site B reach 10.66.0.0/24
 #            (its LAN 10.66.0.0/23 also has 10.66.1.10, which must stay closed)
 #   site B — gateway for its hosts (10.77.0.0/24) to site A's network
+# Both keep the default TUNNEL_ADDRESS: B connects to A and gets its tunnel
+# address from A automatically.
 # Requires the image vpngw:latest and vpngw-testclient (test/e2e/client).
 set -u
 P=vpngw-sites
@@ -36,15 +38,13 @@ node() { # name ip lan lan-ip env...
   docker start $P-$name >/dev/null
 }
 
-# Site A: exit node into 10.66.0.0/24; site B connects to it.
+# Site A: site B connects to it and may reach 10.66.0.0/24.
 node a 172.31.240.10 lan-a 10.66.0.2 \
-  -e TUNNEL_PRIVATE_KEY=$KEY_A -e TUNNEL_ADDRESS=10.255.250.1/32 -e TUNNEL_LISTEN=0.0.0.0:444 \
-  -e TUNNEL_EXIT_NETWORKS=10.66.0.0/24 \
-  -e TUNNEL_PEER_SITEB_PUBLIC_KEY=$PUB_B -e TUNNEL_PEER_SITEB_SUBNETS=10.255.250.2/32
+  -e TUNNEL_PRIVATE_KEY=$KEY_A -e TUNNEL_LISTEN=0.0.0.0:444 \
+  -e TUNNEL_PEER_SITEB_PUBLIC_KEY=$PUB_B -e TUNNEL_PEER_SITEB_ALLOW=10.66.0.0/24
 # Site B: gateway for its hosts to site A's network.
 node b 172.31.240.20 lan-b 10.77.0.2 \
-  -e TUNNEL_PRIVATE_KEY=$KEY_B -e TUNNEL_ADDRESS=10.255.250.2/32 \
-  -e TUNNEL_TRANSIT_SOURCES=10.77.0.0/24 \
+  -e TUNNEL_PRIVATE_KEY=$KEY_B -e TUNNEL_TRANSIT_SOURCES=10.77.0.0/24 \
   -e TUNNEL_PEER_SITEA_PUBLIC_KEY=$PUB_A -e TUNNEL_PEER_SITEA_ENDPOINT=172.31.240.10:444 -e TUNNEL_PEER_SITEA_SUBNETS=10.66.0.0/23
 
 client() { # name lan ip gateway
@@ -57,8 +57,9 @@ client closed lan-a 10.66.1.10 10.66.0.1
 
 sleep 12
 check "tunnel A<->B established" "docker logs $P-b 2>&1 | grep -q 'SITEA\] connected'"
+check "site A gave site B an automatic tunnel address" "docker exec $P-a ip route show table 15100 | grep -q '10.255.250.2 dev gp-siteb'"
 check "host of site B reaches 10.66.0.10 behind site A" "docker exec $P-host-b ping -c3 -W3 10.66.0.10 >/dev/null"
-check "site A NATs tunnel traffic into its LAN" "docker exec $P-a nft list chain inet vpngw postrouting | grep -E 'exit_dst counter packets [1-9]' >/dev/null"
+check "site A NATs tunnel traffic into its LAN" "docker exec $P-a nft list chain inet vpngw postrouting | grep -E 'site_allow counter packets [1-9]' >/dev/null"
 check "10.66.1.10 (not an exit network) stays closed" "! docker exec $P-host-b ping -c2 -W2 10.66.1.10 >/dev/null"
 check "site A counted the refused connection" "docker exec $P-a nft list counter inet vpngw tunnel_in_dropped | grep -E 'packets [1-9]' >/dev/null"
 check "site B node itself does not use the tunnel" "! docker exec $P-b ping -c1 -W2 10.66.0.10 >/dev/null"
