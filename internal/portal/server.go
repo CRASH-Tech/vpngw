@@ -66,7 +66,11 @@ func New(d Deps) (*Server, error) {
 	static, _ := fs.Sub(templates.Web, "web/static")
 	fileServer := http.StripPrefix("/static/", http.FileServer(http.FS(static)))
 	s.Mux.Handle("GET /static/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "public, max-age=3600")
+		if r.URL.Query().Get("v") != "" {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		} else {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
 		fileServer.ServeHTTP(w, r)
 	}))
 	s.Mux.HandleFunc("GET /{$}", s.handleHome)
@@ -142,6 +146,21 @@ func pct(a, b int) int {
 	return a * 100 / b
 }
 
+// assetVersion changes whenever a static file changes: links carry it, so
+// browsers fetch new CSS/JS right after an update despite caching.
+var assetVersion = func() string {
+	h := sha256.New()
+	_ = fs.WalkDir(templates.Web, "web/static", func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			b, _ := fs.ReadFile(templates.Web, p)
+			h.Write([]byte(p))
+			h.Write(b)
+		}
+		return nil
+	})
+	return hex.EncodeToString(h.Sum(nil))[:12]
+}()
+
 func (s *Server) loadTemplates() error {
 	shared := []string{"web/base.html", "web/partials.html", "web/instructions.html"}
 	pagesDir, err := fs.Glob(templates.Web, "web/page_*.html")
@@ -177,6 +196,7 @@ type Page struct {
 	Version   string
 	PortalURL string
 	VPN       bool   // user VPN enabled (OIDC configured)
+	Asset     string // content hash of the static files (cache busting)
 	Node      string // name of this gateway
 }
 
@@ -205,6 +225,7 @@ func (s *Server) Render(w http.ResponseWriter, r *http.Request, status int, name
 	p.Version = s.Version
 	p.PortalURL = s.Cfg.PortalURL()
 	p.VPN = s.Cfg.VPNEnabled()
+	p.Asset = assetVersion
 	p.Node = s.Cfg.NodeName()
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")

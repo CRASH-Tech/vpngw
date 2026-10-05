@@ -68,6 +68,10 @@ p { margin: 0 0 10px; }
 .grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .grid.align-start { align-items: start; }
+.services { display: flex; flex-wrap: wrap; gap: 14px 32px; align-items: center; }
+.btn.icon { padding: 3px 9px; font-size: 15px; line-height: 1; }
+.service { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+.service .label { font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); }
 .card .grid > .field { margin-bottom: 0; }
 .grid-auto { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
 @media (max-width: 900px) { .grid-3, .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
