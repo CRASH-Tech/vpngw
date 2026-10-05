@@ -259,7 +259,7 @@ func run() error {
 			return fmt.Errorf("pki: %w", err)
 		}
 		self, _ := os.Executable()
-		ovpn = &openvpn.Backend{Core: c, Cfg: cfg, Configs: configs, CA: ca, Dir: filepath.Join(dataDir, "openvpn"), RunDir: runDir, SelfBin: self}
+		ovpn = &openvpn.Backend{Core: c, Cfg: cfg, Configs: configs, CA: ca, Cert: tlsm, Dir: filepath.Join(dataDir, "openvpn"), RunDir: runDir, SelfBin: self}
 		if err := ovpn.Setup(); err != nil {
 			return fmt.Errorf("openvpn: %w", err)
 		}
@@ -301,6 +301,7 @@ func run() error {
 				slog.Warn("ocserv reload failed", "err", err)
 			}
 			sw.ReloadCertificate()
+			ovpn.CertificateChanged()
 		})
 	}
 	restartBackend := func(proto string) {
@@ -322,7 +323,7 @@ func run() error {
 				if err := fw.Reconfigure(cfg.Str("VPN_EGRESS_IFACE"), cfg.Bool("CLIENT_TO_CLIENT")); err != nil {
 					slog.Error("firewall reconfigure", "err", err)
 				}
-			case "OPENVPN_PORT":
+			case "OPENVPN_PORT", "OPENVPN_PROTO", "OPENVPN_MTU":
 				restart[config.OpenVPN] = true
 			case "VPN_DNS", "VPN_DNS_DOMAIN":
 				restart[config.AnyConnect] = true

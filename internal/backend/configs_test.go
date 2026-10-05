@@ -18,8 +18,10 @@ func TestGolden(t *testing.T) {
 		},
 		"ocserv-radiusclient.conf.tmpl": {"NASIdentifier": "vpngw-anyconnect", "AuthServer": "127.0.0.1:1812", "AcctServer": "127.0.0.1:1813", "Dir": "/data/run/ocserv"},
 		"openvpn.conf.tmpl": {
-			"Port": 1194, "Device": "vpngw-ovpn", "PoolNetwork": "10.250.16.0", "PoolNetmask": "255.255.240.0", "Dir": "/data/openvpn",
-			"VerifyCommand": "/usr/local/bin/vpngw tls-verify", "ManagementSocket": "/run/vpngw/openvpn.sock",
+			"Port": 1194, "Proto": "udp", "MTU": 1420, "MSS": 1360, "Device": "vpngw-ovpn", "PoolNetwork": "10.250.16.0", "PoolNetmask": "255.255.240.0",
+			"Dir": "/data/openvpn", "VerifyCommand": "/usr/local/bin/vpngw tls-verify", "ManagementSocket": "/run/vpngw/openvpn.sock",
+			"CertNote": "certificate of the portal (Let's Encrypt), clients trust ISRG Root X1", "CAFile": "/data/openvpn/ca.crt",
+			"CertFile": "/data/run/tls/server.crt", "KeyFile": "/data/run/tls/server.key", "DHFile": "/data/openvpn/dh.pem",
 		},
 		"strongswan.conf.tmpl": {
 			"ViciSocket": "/run/vpngw/charon.vici", "NASIdentifier": "vpngw-ikev2", "AuthPort": 1812, "AcctPort": 1813,

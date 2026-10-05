@@ -59,7 +59,7 @@ application generates it, starts the servers and reloads them.
 1. Configure the IdP — for Authentik follow [docs/authentik.md](docs/authentik.md)
    (scope mapping `vpn`, `offline_access`, refresh token validity, back-channel logout).
 2. Point DNS for `VPN_HOSTNAME` (and `PORTAL_HOSTNAME`) to the host and open
-   TCP 80/443, UDP 443/500/4500/1194.
+   TCP 80/443, UDP 443/500/4500/1194 (OpenVPN: `OPENVPN_PROTO`/`OPENVPN_PORT`).
 3. Create `docker-compose.yml`:
 
 ```yaml
@@ -114,6 +114,7 @@ environment until it is reset. Defaults:
 | `SESSION_LIMIT` | `3` | sessions per user |
 | `CLIENT_TO_CLIENT` | `false` | traffic between VPN clients |
 | `OPENVPN_PORT` / `PORTAL_PORT` | `1194` / `8443` | ports |
+| `OPENVPN_PROTO` / `OPENVPN_MTU` | `udp` / `1420` | OpenVPN transport (`udp`, `tcp`) and tunnel MTU pushed to clients (MSS clamped to MTU − 60) |
 | `ENABLE_ANYCONNECT` / `ENABLE_OPENVPN` / `ENABLE_IKEV2` | `true` | protocols |
 | `IKEV2_LOCAL_ID` | `auto` | IKE identity (see below) |
 | `IKEV2_KERNEL_LIBIPSEC` | `false` | userspace IPsec instead of XFRM |
@@ -135,6 +136,15 @@ wildcard certificate names. With `IKEV2_LOCAL_ID=auto` the gateway uses
 `VPN_HOSTNAME` when the certificate names it exactly, otherwise another
 (non-wildcard) name from the certificate; the generated client profiles use
 the same identity.
+
+**OpenVPN certificate.** OpenVPN uses the portal's certificate too. Its
+clients do not read the system trust store, so `.ovpn` profiles carry the
+root of the chain (taken from the system CA bundle, e.g. ISRG Root X1) and pin
+the certificate's subject CN (`verify-x509-name`). If the certificate is
+self-signed, has no CN or its root is unknown, OpenVPN falls back to an
+internal CA. Profiles downloaded before such a switch must be downloaded
+again. DH parameters (2048-bit) are generated on first start in the
+background; ECDHE is used until they are ready.
 
 ## How it works
 

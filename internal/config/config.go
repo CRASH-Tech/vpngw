@@ -5,6 +5,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"net/netip"
 	"os"
@@ -82,6 +83,8 @@ var Defs = []Def{
 	{Key: "ENABLE_OPENVPN", Default: "true", Kind: Bool, Group: "Protocols", Restart: true},
 	{Key: "ENABLE_IKEV2", Default: "true", Kind: Bool, Group: "Protocols", Restart: true},
 	{Key: "OPENVPN_PORT", Default: "1194", Kind: Int, Group: "Protocols", Restart: true},
+	{Key: "OPENVPN_PROTO", Default: "udp", Group: "Protocols", Restart: true, Help: "udp or tcp."},
+	{Key: "OPENVPN_MTU", Default: "1420", Kind: Int, Group: "Protocols", Restart: true, Help: "Tunnel MTU pushed to clients; TCP MSS is clamped to MTU − 60."},
 	{Key: "IKEV2_LOCAL_ID", Default: "auto", Group: "Protocols", Help: "IKEv2 server identity; auto picks a certificate name."},
 	{Key: "IKEV2_KERNEL_LIBIPSEC", Default: "false", Kind: Bool, Group: "Protocols", Restart: true, Help: "Userspace IPsec instead of kernel XFRM."},
 
@@ -242,6 +245,9 @@ func Validate(d *Def, v string) error {
 			}
 		}
 		return nil
+	}
+	if d.Key == "OPENVPN_PROTO" && v != "udp" && v != "tcp" {
+		return errors.New("udp or tcp")
 	}
 	if d.Key == "VPN_ENDPOINTS" {
 		_, err := ParseEndpoints(v)

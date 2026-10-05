@@ -35,10 +35,11 @@ type Backend struct {
 	Core    *core.Core
 	Cfg     *config.Config
 	Configs *backend.Configs
-	CA      *pki.CA
-	Dir     string // /data/openvpn
-	RunDir  string // /run/vpngw
-	SelfBin string // path of the vpngw binary (tls-crypt-v2-verify)
+	CA      *pki.CA    // internal CA, used when the portal has no public certificate
+	Cert    CertSource // the portal's certificate; nil = internal CA only
+	Dir     string     // /data/openvpn
+	RunDir  string     // /run/vpngw
+	SelfBin string     // path of the vpngw binary (tls-crypt-v2-verify)
 
 	Proc *supervisor.Process
 
@@ -72,21 +73,8 @@ func (b *Backend) Setup() error {
 	if err := os.MkdirAll(b.Dir, 0o700); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(b.Dir, "ca.crt"), b.CA.CertPEM, 0o644); err != nil {
+	if err := b.ensureInternalCert(); err != nil {
 		return err
-	}
-	crt, key := filepath.Join(b.Dir, "server.crt"), filepath.Join(b.Dir, "server.key")
-	if !fileValid(crt, 30*24*time.Hour) {
-		c, k, err := b.CA.IssueServer(b.Cfg.Str("VPN_HOSTNAME"), 5*365*24*time.Hour)
-		if err != nil {
-			return err
-		}
-		if err := os.WriteFile(key, k, 0o600); err != nil {
-			return err
-		}
-		if err := os.WriteFile(crt, c, 0o644); err != nil {
-			return err
-		}
 	}
 	srvKey := filepath.Join(b.Dir, "tls-crypt-v2-server.key")
 	if _, err := os.Stat(srvKey); err != nil {
@@ -102,8 +90,100 @@ func (b *Backend) Setup() error {
 		}
 		_ = os.Chmod(tokKey, 0o600)
 	}
+	if _, err := os.Stat(b.dhFile()); err != nil {
+		go b.generateDH()
+	}
 	b.Configs.Register(&backend.ConfigFile{Name: "openvpn.conf", Backend: config.OpenVPN, Path: filepath.Join(b.Dir, "server.conf"), Generate: b.generate})
 	return nil
+}
+
+// ensureInternalCert keeps a server certificate from the internal CA: valid
+// for 30 more days and issued by the current CA (the CA is recreated with a
+// new database; profiles carry the new one).
+func (b *Backend) ensureInternalCert() error {
+	crt, key := filepath.Join(b.Dir, "server.crt"), filepath.Join(b.Dir, "server.key")
+	if fileValid(crt, 30*24*time.Hour) && b.issuedByCA(crt) {
+		return nil
+	}
+	c, k, err := b.CA.IssueServer(b.Cfg.Str("VPN_HOSTNAME"), 5*365*24*time.Hour)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(key, k, 0o600); err != nil {
+		return err
+	}
+	return os.WriteFile(crt, c, 0o644)
+}
+
+func (b *Backend) issuedByCA(path string) bool {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	c, err := parseCert(data)
+	ca, err2 := parseCert(b.CA.CertPEM)
+	return err == nil && err2 == nil && c.CheckSignatureFrom(ca) == nil && c.Subject.CommonName == b.Cfg.Str("VPN_HOSTNAME")
+}
+
+// trust picks the portal's public certificate when clients can verify it
+// with a well-known root, else the internal CA.
+func (b *Backend) trust() trust {
+	if b.Cert != nil && !b.Cert.IsSelfSigned() {
+		root, cn, err := publicTrust(b.Cert.ChainPEM(), SystemRoots)
+		if err == nil {
+			rc, _ := parseCert(root)
+			return trust{Public: true, CAPEM: root, CertFile: b.Cert.RuntimeCert(), KeyFile: b.Cert.RuntimeKey(), Name: cn,
+				Note: fmt.Sprintf("certificate of the portal (CN %s); clients trust %s", cn, rc.Subject.CommonName)}
+		}
+		b.warnOnce("openvpn-trust", "OpenVPN uses the internal CA: the portal certificate cannot be used", "err", err)
+	}
+	return trust{CAPEM: b.CA.CertPEM, CertFile: filepath.Join(b.Dir, "server.crt"), KeyFile: filepath.Join(b.Dir, "server.key"),
+		Name: b.Cfg.Str("VPN_HOSTNAME"), Note: "internal CA of this gateway"}
+}
+
+var warned sync.Map
+
+func (b *Backend) warnOnce(key, msg string, args ...any) {
+	if _, loaded := warned.LoadOrStore(key+fmt.Sprint(args...), true); !loaded {
+		slog.Warn(msg, args...)
+	}
+}
+
+func (b *Backend) dhFile() string { return filepath.Join(b.Dir, "dh.pem") }
+
+// generateDH creates 2048-bit DH parameters (finding a safe prime takes minutes;
+// until then the server offers ECDHE only) and applies them while no client
+// is connected.
+func (b *Backend) generateDH() {
+	slog.Info("generating OpenVPN DH parameters in the background (takes a few minutes)")
+	tmp := b.dhFile() + ".tmp"
+	if out, err := exec.Command("openssl", "dhparam", "-out", tmp, "2048").CombinedOutput(); err != nil {
+		slog.Warn("OpenVPN DH parameters", "err", err, "out", strings.TrimSpace(string(out)))
+		return
+	}
+	if err := os.Rename(tmp, b.dhFile()); err != nil {
+		return
+	}
+	slog.Info("OpenVPN DH parameters ready")
+	for b.Proc != nil {
+		b.mu.Lock()
+		n := len(b.clients)
+		b.mu.Unlock()
+		if n == 0 {
+			b.Proc.Restart()
+			return
+		}
+		time.Sleep(time.Minute)
+	}
+}
+
+// CertificateChanged restarts OpenVPN to load a renewed portal certificate
+// (clients reconnect with their session token).
+func (b *Backend) CertificateChanged() {
+	if b.Proc != nil && b.trust().Public {
+		slog.Info("restarting OpenVPN for the new certificate")
+		b.Proc.Restart()
+	}
 }
 
 func fileValid(path string, minLeft time.Duration) bool {
@@ -121,12 +201,30 @@ func fileValid(path string, minLeft time.Duration) bool {
 func (b *Backend) generate() (string, error) {
 	pool := b.Core.IPAM.Pool(config.OpenVPN).Prefix()
 	mask := net.IP(net.CIDRMask(pool.Bits(), 32)).String()
+	t := b.trust()
+	caFile := filepath.Join(b.Dir, "ca.crt")
+	if err := os.WriteFile(caFile, t.CAPEM, 0o644); err != nil {
+		return "", err
+	}
+	dh := ""
+	if _, err := os.Stat(b.dhFile()); err == nil {
+		dh = b.dhFile()
+	}
+	mtu := b.Cfg.Int("OPENVPN_MTU")
 	return backend.Render("openvpn.conf.tmpl", map[string]any{
 		"Port":             b.Cfg.Int("OPENVPN_PORT"),
+		"Proto":            b.Cfg.Str("OPENVPN_PROTO"),
+		"MTU":              mtu,
+		"MSS":              mtu - 60,
 		"Device":           Device,
 		"PoolNetwork":      pool.Addr().String(),
 		"PoolNetmask":      mask,
 		"Dir":              b.Dir,
+		"CertNote":         t.Note,
+		"CAFile":           caFile,
+		"CertFile":         t.CertFile,
+		"KeyFile":          t.KeyFile,
+		"DHFile":           dh,
 		"VerifyCommand":    b.SelfBin + " tls-verify",
 		"ManagementSocket": b.ManagementSocket(),
 	})
@@ -139,6 +237,10 @@ func (b *Backend) Process() *supervisor.Process {
 			Name: "openvpn",
 			BeforeStart: func() error {
 				_ = os.Remove(b.ManagementSocket())
+				// Also for an edited config, which may keep "ca ca.crt".
+				if err := os.WriteFile(filepath.Join(b.Dir, "ca.crt"), b.trust().CAPEM, 0o644); err != nil {
+					return err
+				}
 				return b.Configs.WriteBackend(config.OpenVPN)
 			},
 			Command: func() *exec.Cmd {
@@ -421,7 +523,9 @@ func (b *Backend) Disconnect(s *core.Session) error {
 	if cid == "" {
 		return errors.New("unknown OpenVPN client")
 	}
-	_, err := b.command("client-kill " + cid)
+	// HALT makes the client exit; the default (RESTART) has it reconnect
+	// at once with its saved password.
+	_, err := b.command("client-kill " + cid + " HALT")
 	return err
 }
 
@@ -473,7 +577,9 @@ func (b *Backend) Profile(username, meta string, remotes []string) (string, erro
 	if len(remotes) == 0 {
 		remotes = []string{b.Cfg.Str("VPN_HOSTNAME")}
 	}
-	s.WriteString("client\ndev tun\nproto udp\n")
+	proto := b.Cfg.Str("OPENVPN_PROTO")
+	t := b.trust()
+	fmt.Fprintf(&s, "client\ndev tun\nproto %s\n", proto)
 	for _, r := range remotes {
 		fmt.Fprintf(&s, "remote %s %d\n", r, b.Cfg.Int("OPENVPN_PORT"))
 	}
@@ -482,12 +588,15 @@ func (b *Backend) Profile(username, meta string, remotes []string) (string, erro
 	}
 	s.WriteString("resolv-retry infinite\nnobind\npersist-key\npersist-tun\n")
 	s.WriteString("remote-cert-tls server\n")
-	fmt.Fprintf(&s, "verify-x509-name %s name\n", b.Cfg.Str("VPN_HOSTNAME"))
+	fmt.Fprintf(&s, "verify-x509-name %s name\n", t.Name)
 	s.WriteString("tls-version-min 1.2\ndata-ciphers AES-256-GCM:CHACHA20-POLY1305\n")
 	s.WriteString("auth-user-pass\nauth-nocache\nauth-retry interact\n")
-	s.WriteString("explicit-exit-notify 1\nverb 3\n")
+	if proto != "tcp" {
+		s.WriteString("explicit-exit-notify 1\n")
+	}
+	s.WriteString("verb 3\n")
 	fmt.Fprintf(&s, "setenv UV_LOGIN %s\n", username)
-	fmt.Fprintf(&s, "<ca>\n%s</ca>\n", string(b.CA.CertPEM))
+	fmt.Fprintf(&s, "<ca>\n%s</ca>\n", strings.TrimSpace(string(t.CAPEM))+"\n")
 	fmt.Fprintf(&s, "<tls-crypt-v2>\n%s</tls-crypt-v2>\n", key)
 	return s.String(), nil
 }
