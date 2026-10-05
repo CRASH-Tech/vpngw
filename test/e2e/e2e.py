@@ -199,6 +199,15 @@ def main():
         c.stop()
 
     unblock(a)
+    # Login without @group: networks of all groups, no default route.
+    c = Client("plain")
+    ip = connect(c, "openvpn", USER, password)
+    routes = c.ex("ip", "-4", "route").stdout
+    pushed = [l.split()[0] for l in routes.splitlines() if " dev tun0" in l and not l.startswith(POOLS["openvpn"])]
+    step("plain login: connects with the networks of all groups", ip is not None and bool(pushed), " ".join(pushed))
+    step("plain login: no internet through the VPN", "0.0.0.0/1" not in routes and "default dev tun0" not in routes)
+    disconnect(c)
+    c.stop()
     # OpenVPN profile with the login and password saved in it.
     saved = os.path.join(TMP, "saved.ovpn")
     p.download("ovpn-saved", login, saved)

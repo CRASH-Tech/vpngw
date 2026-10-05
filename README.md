@@ -14,7 +14,9 @@ application generates it, starts the servers and reloads them.
 - Portal sign-in through OIDC (tested with Authentik); VPN password derived
   from the IdP session, shown on the portal, valid while the IdP session lives.
 - Logins `user@group` choose the network: routes (`vpnRoutes`), exclusions
-  (`!cidr`), DNS and an optional egress tunnel (`vpnGateway`) per group.
+  (`!cidr`), DNS and an optional egress tunnel (`vpnGateway`) per group. The
+  plain login `user` gets the networks of all groups except `0.0.0.0/0`:
+  internet through the VPN only with an explicit group.
 - Built-in RADIUS server: PAP for ocserv, EAP-MSCHAPv2 (RFC 2759/3079/2548/3579)
   for strongSwan.
 - Addresses from per-protocol pools; firewall table `inet vpngw` allows each

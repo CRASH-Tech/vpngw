@@ -46,7 +46,7 @@ def main():
         out = {"url": page.url}
         m = re.search(r'id="vpn-password" data-value="([^"]+)"', html)
         out["password"] = m.group(1) if m else None
-        out["logins"] = re.findall(r'<span class="value" id="login-\d+">([^<]+)</span>', html)
+        out["logins"] = re.findall(r'<td><span class="mono nowrap">([^<]+)</span>', html)
         out["downloads"] = sorted(set(re.findall(r'href="(/dl/[^"]+)"', html)))
         err = re.search(r'<p class="muted">([^<]+)</p>', html)
         if out["password"] is None and err:

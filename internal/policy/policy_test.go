@@ -116,12 +116,37 @@ func TestResolve(t *testing.T) {
 	if _, err = Resolve("vpn-riga", claim, nil, ""); err == nil {
 		t.Fatal("a group without routes in the claim must not be available")
 	}
-	if _, err = Resolve("", claim, nil, ""); !errors.Is(err, ErrNoGroup) {
-		t.Fatalf("several groups without suffix: %v", err)
+	if _, err = Resolve("", claim, nil, ""); err != nil {
+		t.Fatalf("without a group: %v", err)
+	}
+	// Without a group: all networks of all groups, never 0.0.0.0/0, no gateway;
+	// exclusions apply within their group only.
+	multi, _ := ParseClaim(json.RawMessage(`{
+		"vpn-inet": {"vpnRoutes": ["0.0.0.0/0", "!10.4.5.0/24"], "vpnGateway": "dc1", "vpnDNS": ["1.1.1.1"]},
+		"vpn-dc1":  {"vpnRoutes": ["10.4.0.0/16"], "vpnDNS": ["10.0.0.53"]},
+		"vpn-lat":  {"vpnRoutes": ["10.6.0.0/16", "!10.6.9.0/24"]}}`))
+	p, err = Resolve("", multi, nil, "")
+	if err != nil || p.FullTunnel || p.Gateway != "" || p.Group != "" ||
+		!reflect.DeepEqual(strs(p.Allow), strs(Subtract(pfx("10.4.0.0/16", "10.6.0.0/16"), pfx("10.6.9.0/24")))) {
+		t.Fatalf("merged profile: %+v %v", p, err)
+	}
+	if len(p.DNS) != 1 || p.DNS[0].String() != "10.0.0.53" {
+		t.Fatalf("merged DNS comes from groups that grant networks: %v", p.DNS)
+	}
+	if p, err = Resolve("vpn-inet", multi, nil, ""); err != nil || p.Gateway != "dc1" || p.FullTunnel {
+		t.Fatalf("explicit group keeps the internet: %+v %v", p, err)
+	}
+	inet, _ := ParseClaim(json.RawMessage(`{"vpn-inet":{"vpnRoutes":["0.0.0.0/0"]}}`))
+	if _, err = Resolve("", inet, nil, ""); !errors.Is(err, ErrInternetOnly) {
+		t.Fatalf("internet-only groups need the group in the login: %v", err)
 	}
 	single, _ := ParseClaim(json.RawMessage(`{"vpn-dc1":{"vpnRoutes":["10.4.0.0/16"]}}`))
-	if p, err = Resolve("", single, nil, ""); err != nil || p.Group != "vpn-dc1" {
-		t.Fatalf("single group default: %v %v", p, err)
+	if p, err = Resolve("", single, nil, ""); err != nil || !reflect.DeepEqual(strs(p.Allow), []string{"10.4.0.0/16"}) {
+		t.Fatalf("single group without suffix: %v %v", p, err)
+	}
+	legacy, _ := ParseClaim(json.RawMessage(`["0.0.0.0/0"]`))
+	if p, err = Resolve("", legacy, nil, ""); err != nil || !p.FullTunnel {
+		t.Fatalf("ungrouped claim keeps its routes: %v %v", p, err)
 	}
 	if _, err = Resolve("", Claim{}, nil, ""); err == nil {
 		t.Fatal("user without routes must be refused")

@@ -21,16 +21,11 @@
     <h2>Credentials</h2>
     <div class="field">
       <label>VPN login</label>
-      {{range $i, $l := $d.Logins}}
-      <div class="secret-box mt-8">
-        <span class="value" id="login-{{$i}}">{{$l.Login}}</span>
-        {{if $l.Implicit}}<span class="faint nowrap">default</span>{{end}}
-        <button class="btn small" data-copy="login-{{$i}}" type="button">Copy</button>
+      <div class="secret-box">
+        <span class="value" id="vpn-login">{{$d.Username}}</span>
+        <button class="btn small" data-copy="vpn-login" type="button">Copy</button>
       </div>
-      {{else}}
-      <div class="secret-box"><span class="value">{{$d.Username}}</span></div>
-      {{end}}
-      <p class="faint mt-8">Add <code>@group</code> to the login to choose which network you connect to.</p>
+      {{if not $d.Emergency}}<p class="faint mt-8">Connects you to all your networks. For internet access through the VPN, or one network only, use <code>{{$d.Username}}@group</code> — see <i>My networks</i>.</p>{{end}}
     </div>
     <div class="field">
       <label>Password</label>
@@ -84,7 +79,7 @@
     <tbody>
     {{range $d.Logins}}
       <tr>
-        <td class="mono nowrap">{{.Login}}</td>
+        <td><span class="mono nowrap">{{.Login}}</span>{{if .Plain}}<div class="faint">without @group: networks of all groups, no internet</div>{{end}}</td>
         {{if .Profile}}
         <td>{{range .Profile.Allow}}<span class="tag">{{.}}</span>{{end}}</td>
         <td>{{range .Profile.DNS}}<span class="tag">{{.}}</span>{{else}}<span class="faint">—</span>{{end}}{{if .Profile.Domain}} <span class="faint">{{.Profile.Domain}}</span>{{end}}</td>

@@ -302,25 +302,24 @@ func Available(claim Claim) map[string][]GroupRoutes {
 	return out
 }
 
-// ErrNoGroup is returned when the login lacks a group and several are possible.
-var ErrNoGroup = errors.New("login must specify a group as user@group")
+// ErrInternetOnly is returned for a login without a group when the user's
+// groups grant nothing but internet access (0.0.0.0/0).
+var ErrInternetOnly = errors.New("your groups grant only internet access; log in as user@group")
 
-// Resolve picks the profile for a login group.
+// Resolve picks the profile for a login group. Without a group the login
+// gets the networks of all the user's groups except 0.0.0.0/0: internet
+// access needs a group named explicitly (user@group).
 func Resolve(group string, claim Claim, defDNS []netip.Addr, defDomain string) (*Profile, error) {
 	avail := Available(claim)
 	if group == "" {
-		if claim.Default != nil {
-			return Build("", []GroupRoutes{*claim.Default}, defDNS, defDomain)
-		}
-		if len(avail) == 1 {
-			for name, src := range avail {
-				return Build(name, src, defDNS, defDomain)
-			}
-		}
 		if len(avail) == 0 {
+			if claim.Default != nil {
+				// Ungrouped claim: there is no group to name.
+				return Build("", []GroupRoutes{*claim.Default}, defDNS, defDomain)
+			}
 			return nil, errors.New("no VPN routes for this user")
 		}
-		return nil, ErrNoGroup
+		return merged(claim, avail, defDNS, defDomain)
 	}
 	for name, src := range avail {
 		if strings.EqualFold(name, group) {
@@ -328,6 +327,48 @@ func Resolve(group string, claim Claim, defDNS []netip.Addr, defDomain string) (
 		}
 	}
 	return nil, fmt.Errorf("group %q is not available for this user", group)
+}
+
+// merged combines the networks of all groups (each group's exclusions
+// apply to that group only) without default routes and gateways.
+func merged(claim Claim, avail map[string][]GroupRoutes, defDNS []netip.Addr, defDomain string) (*Profile, error) {
+	var srcs []GroupRoutes
+	if claim.Default != nil {
+		srcs = append(srcs, *claim.Default)
+	}
+	for _, name := range GroupNames(avail) {
+		srcs = append(srcs, avail[name]...)
+	}
+	var allow []netip.Prefix
+	var dns []string
+	domain := ""
+	for _, src := range srcs {
+		var routes []string
+		for _, r := range src.Routes {
+			if pfx, err := parsePrefix(strings.TrimSpace(r)); err == nil && pfx.Bits() == 0 {
+				continue // 0.0.0.0/0 only with an explicit group
+			}
+			routes = append(routes, r)
+		}
+		p, err := Build("", []GroupRoutes{{Routes: routes}}, nil, "")
+		if err != nil {
+			continue
+		}
+		allow = append(allow, p.Allow...)
+		dns = append(dns, src.DNS...)
+		if domain == "" {
+			domain = src.Domain
+		}
+	}
+	if len(allow) == 0 {
+		return nil, ErrInternetOnly
+	}
+	allow = Aggregate(allow)
+	routes := make([]string, len(allow))
+	for i, a := range allow {
+		routes[i] = a.String()
+	}
+	return Build("", []GroupRoutes{{Routes: routes, DNS: dns, Domain: domain}}, defDNS, defDomain)
 }
 
 // GroupNames returns sorted names of available groups.

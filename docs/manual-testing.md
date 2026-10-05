@@ -5,7 +5,7 @@ Run before a release with real clients. Use a test user with two groups
 
 ## Portal
 
-- [ ] Sign in via SSO; password shown, Show/Copy work; logins `user@group` listed with networks.
+- [ ] Sign in via SSO; password shown, Show/Copy work; Credentials show the plain login; My networks lists it (all groups, no internet) and every `user@group`.
 - [ ] Reissue password: confirmation, all sessions drop, new password works, old does not.
 - [ ] Page works on a phone (layout, tabs, downloads); platform tab chosen automatically.
 

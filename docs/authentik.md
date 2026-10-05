@@ -30,7 +30,9 @@ or a comma separated string is accepted as well.
 
 Users pick the group when connecting: the VPN login is `username@group`
 (for example `alice@vpn-dc1`). Only groups that have `vpnRoutes` can be
-used.
+used. The plain login (`alice`) gets the networks of all her groups
+together, but never `0.0.0.0/0` and no `vpnGateway`: internet access
+through the VPN needs the group in the login (`alice@vpn-internet`).
 
 ## 2. Scope mapping `vpn`
 

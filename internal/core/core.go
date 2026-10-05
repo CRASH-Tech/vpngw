@@ -212,14 +212,16 @@ func (c *Core) ProfileFor(u *store.User, group string) (*policy.Profile, error) 
 	return p.WithFullTunnelDNS(c.Cfg.Addrs("VPN_FULL_TUNNEL_DNS")), nil
 }
 
-// AvailableLogins lists the VPN logins (user@group) of a user with profiles.
+// AvailableLogins lists the VPN logins of a user with profiles: the plain
+// login (all networks of all groups, without internet access) when it has
+// networks, then user@group for every group.
 func (c *Core) AvailableLogins(u *store.User) []LoginOption {
 	claim, _ := policy.ParseClaim(json.RawMessage(u.VPNClaim))
 	avail := policy.Available(claim)
 	var out []LoginOption
-	if claim.Default != nil {
+	if claim.Default != nil || len(avail) > 0 {
 		if p, err := c.ProfileFor(u, ""); err == nil {
-			out = append(out, LoginOption{Login: u.Username, Profile: p})
+			out = append(out, LoginOption{Login: u.Username, Profile: p, Plain: true})
 		}
 	}
 	for _, g := range policy.GroupNames(avail) {
@@ -229,13 +231,6 @@ func (c *Core) AvailableLogins(u *store.User) []LoginOption {
 			opt.Error = err.Error()
 		}
 		out = append(out, opt)
-	}
-	if len(avail) == 1 && claim.Default == nil {
-		// A single group also works without the suffix.
-		for _, g := range policy.GroupNames(avail) {
-			p, _ := c.ProfileFor(u, g)
-			out = append([]LoginOption{{Login: u.Username, Group: g, Profile: p, Implicit: true}}, out...)
-		}
 	}
 	return out
 }
@@ -248,11 +243,11 @@ func (c *Core) VPNGroups(u *store.User) []string {
 
 // LoginOption is a VPN login a user may use.
 type LoginOption struct {
-	Login    string
-	Group    string
-	Profile  *policy.Profile
-	Error    string
-	Implicit bool
+	Login   string
+	Group   string
+	Profile *policy.Profile
+	Error   string
+	Plain   bool // the login without @group
 }
 
 // Sessions returns snapshots of all sessions sorted by start time.

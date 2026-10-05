@@ -110,9 +110,7 @@ func (s *Server) handlePortal(w http.ResponseWriter, r *http.Request) {
 		d.NoRoutes = len(d.Logins) == 0
 	}
 	for _, l := range d.Logins {
-		if !l.Implicit {
-			d.LoginNames = append(d.LoginNames, l.Login)
-		}
+		d.LoginNames = append(d.LoginNames, l.Login)
 	}
 	if len(d.LoginNames) == 0 {
 		d.LoginNames = []string{d.Username}

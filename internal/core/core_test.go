@@ -36,7 +36,6 @@ func TestConnectPolicy(t *testing.T) {
 	}
 	cases := []struct{ login, pw, want string }{
 		{"alice@vpn-dc1", "wrong", "invalid username or password"},
-		{"alice", pw, "must specify a group"},
 		{"alice@vpn-riga", pw, "not available"},
 		{"nobody@vpn-dc1", pw, "invalid username or password"},
 	}
@@ -46,6 +45,17 @@ func TestConnectPolicy(t *testing.T) {
 			t.Errorf("%s: got %v, want %q", c.login, err, c.want)
 		}
 	}
+	// Without a group: networks of all groups, never the internet.
+	plain := connect(t, e, config.AnyConnect, "alice", pw)
+	if plain.Profile.FullTunnel || plain.Profile.Gateway != "" || len(plain.Profile.Allow) == 0 {
+		t.Fatalf("plain login profile %+v", plain.Profile)
+	}
+	for _, a := range plain.Profile.Allow {
+		if a.Bits() == 0 {
+			t.Fatalf("plain login must not get 0.0.0.0/0: %v", plain.Profile.Allow)
+		}
+	}
+	e.Core.SessionStopped(plain.VPNIP, "test", 0, 0)
 	connect(t, e, config.IKEv2, "alice@vpn-internet", pw)
 	_, err := e.Core.AuthenticatePassword(core.Credentials{Protocol: config.AnyConnect, Login: "alice@vpn-internet", ClientIP: "203.0.113.7"}, pw)
 	if err == nil || !strings.Contains(err.Error(), "session limit") {
@@ -114,6 +124,17 @@ func TestRevalidateRevoked(t *testing.T) {
 	e := testutil.NewEnv(t, nil)
 	u, pw := e.Login(t)
 	connect(t, e, config.OpenVPN, "alice@vpn-dc1", pw)
+	// Without a group: networks of all groups, never the internet.
+	plain := connect(t, e, config.AnyConnect, "alice", pw)
+	if plain.Profile.FullTunnel || plain.Profile.Gateway != "" || len(plain.Profile.Allow) == 0 {
+		t.Fatalf("plain login profile %+v", plain.Profile)
+	}
+	for _, a := range plain.Profile.Allow {
+		if a.Bits() == 0 {
+			t.Fatalf("plain login must not get 0.0.0.0/0: %v", plain.Profile.Allow)
+		}
+	}
+	e.Core.SessionStopped(plain.VPNIP, "test", 0, 0)
 	connect(t, e, config.IKEv2, "alice@vpn-internet", pw)
 	e.IdP.Set("invalid_grant", nil)
 	e.Core.RevalidateUser(context.Background(), u.ID)
