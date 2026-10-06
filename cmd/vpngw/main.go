@@ -209,7 +209,12 @@ func run() error {
 			return firewall.Target{}
 		},
 		TransitSources: cfg.TransitSources,
-		TransitGateway: func() string { return cfg.Str("TUNNEL_TRANSIT_GATEWAY") },
+		TransitGateway: func() string {
+			if gw := cfg.Str("TUNNEL_TRANSIT_GATEWAY"); !cfg.IsSelf(gw) {
+				return gw
+			}
+			return "" // this node itself: the host's default route
+		},
 		Allowances: func() []firewall.Allowance {
 			var out []firewall.Allowance
 			for _, a := range tun.Allowances() {

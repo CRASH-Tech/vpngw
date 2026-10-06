@@ -199,7 +199,7 @@ func (c *Core) ProfileFor(u *store.User, group string) (*policy.Profile, error) 
 		if err != nil {
 			return nil, err
 		}
-		return p.WithFullTunnelDNS(c.Cfg.Addrs("VPN_FULL_TUNNEL_DNS")), nil
+		return p.WithLocalGateway(c.Cfg.IsSelf).WithFullTunnelDNS(c.Cfg.Addrs("VPN_FULL_TUNNEL_DNS")), nil
 	}
 	claim, err := policy.ParseClaim(json.RawMessage(u.VPNClaim))
 	if err != nil {
@@ -209,7 +209,7 @@ func (c *Core) ProfileFor(u *store.User, group string) (*policy.Profile, error) 
 	if err != nil {
 		return nil, err
 	}
-	return p.WithFullTunnelDNS(c.Cfg.Addrs("VPN_FULL_TUNNEL_DNS")), nil
+	return p.WithLocalGateway(c.Cfg.IsSelf).WithFullTunnelDNS(c.Cfg.Addrs("VPN_FULL_TUNNEL_DNS")), nil
 }
 
 // AvailableLogins lists the VPN logins of a user with profiles: the plain

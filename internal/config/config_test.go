@@ -105,3 +105,14 @@ func TestCheckEnv(t *testing.T) {
 		t.Errorf("%d problems, want %d:\n%s", len(problems), len(want), all)
 	}
 }
+
+func TestSiteName(t *testing.T) {
+	c := NewFromMap(map[string]string{"VPN_HOSTNAME": "gw-lat.example.com"})
+	if c.SiteName() != "gw-lat" || !c.IsSelf("GW-LAT") || c.IsSelf("") {
+		t.Fatalf("site name from the host name: %q", c.SiteName())
+	}
+	c = NewFromMap(map[string]string{"VPN_HOSTNAME": "gw-lat.example.com", "NODE_NAME": "LATPROXY4"})
+	if c.SiteName() != "LATPROXY4" || !c.IsSelf("latproxy4") || c.IsSelf("NFKZ") {
+		t.Fatalf("NODE_NAME wins: %q", c.SiteName())
+	}
+}

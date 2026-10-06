@@ -39,6 +39,12 @@ the other gateway accordingly.
 peer or interface is missing, that traffic is dropped rather than leaked
 through the host's default route.
 
+A `vpnGateway` (or `EMERGENCY_GATEWAY`, `TUNNEL_TRANSIT_GATEWAY`) equal to this
+node's own name (`NODE_NAME`, else the first label of `VPN_HOSTNAME`) means the
+host's default route. Several gateways can therefore share one IdP: a group
+with `vpnGateway: LATPROXY4` leaves through site LATPROXY4 from every other
+gateway, and directly on LATPROXY4 itself.
+
 Routing rules (installed by vpngw, priorities 15000–15999):
 
 ```

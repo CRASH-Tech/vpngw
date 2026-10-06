@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/netip"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -180,5 +181,18 @@ func TestFullTunnelDNS(t *testing.T) {
 	split, _ := Build("lat", []GroupRoutes{{Routes: []string{"10.6.0.0/16"}}}, nil, "")
 	if split.WithFullTunnelDNS(fb); len(split.DNS) != 0 {
 		t.Fatal("split tunnel keeps the client's DNS")
+	}
+}
+
+func TestLocalGateway(t *testing.T) {
+	self := func(g string) bool { return strings.EqualFold(g, "LATPROXY4") }
+	p, _ := Build("vpn-inet-lat", []GroupRoutes{{Routes: []string{"0.0.0.0/0"}, Gateway: "latproxy4"}}, nil, "")
+	id := p.ID
+	if p.WithLocalGateway(self); p.Gateway != "" || p.ID == id {
+		t.Fatalf("this node as gateway means the host's default route: %+v", p)
+	}
+	o, _ := Build("vpn-inet-lat", []GroupRoutes{{Routes: []string{"0.0.0.0/0"}, Gateway: "NFKZ"}}, nil, "")
+	if o.WithLocalGateway(self); o.Gateway != "NFKZ" {
+		t.Fatal("other sites stay gateways")
 	}
 }

@@ -158,6 +158,9 @@ func (a *Admin) gatewayUsage() map[string]gatewayInfo {
 }
 
 func (a *Admin) gatewayInfo(gw string) gatewayInfo {
+	if a.Cfg.IsSelf(gw) {
+		return gatewayInfo{Desc: "this gateway (host default gateway)"}
+	}
 	if a.Hooks.Tunnels != nil {
 		if p, ok := a.Hooks.Tunnels.Find(gw); ok {
 			return gatewayInfo{Desc: "site " + p.Name + " (" + p.Interface() + ")"}

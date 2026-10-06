@@ -568,6 +568,33 @@ func (c *Config) PortalPort() int {
 }
 
 // PortalURL is the external base URL of the portal.
+// SiteName is how other sites (and vpnGateway values) name this node:
+// NODE_NAME, or the first label of VPN_HOSTNAME, limited to letters,
+// digits, '-' and '_'.
+func (c *Config) SiteName() string {
+	n := c.Str("NODE_NAME")
+	if n == "" {
+		n = strings.Split(c.Str("VPN_HOSTNAME"), ".")[0]
+	}
+	n = strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' {
+			return r
+		}
+		return '_'
+	}, n)
+	if len(n) > 32 {
+		n = n[:32]
+	}
+	if n == "" {
+		n = "GW"
+	}
+	return n
+}
+
+// IsSelf reports whether a gateway name (vpnGateway, TUNNEL_TRANSIT_GATEWAY)
+// is this node: its traffic then leaves through the host's default route.
+func (c *Config) IsSelf(gw string) bool { return gw != "" && strings.EqualFold(gw, c.SiteName()) }
+
 // NodeName names this gateway in the panel and for other sites.
 func (c *Config) NodeName() string {
 	if n := c.Str("NODE_NAME"); n != "" {

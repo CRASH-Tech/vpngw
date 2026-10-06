@@ -208,6 +208,17 @@ func Build(group string, sources []GroupRoutes, defaultDNS []netip.Addr, default
 	return p, nil
 }
 
+// WithLocalGateway drops a gateway that names this node itself (self):
+// the traffic leaves through the host's default route, so one IdP group
+// can name an exit site and still work on that site's own gateway.
+func (p *Profile) WithLocalGateway(self func(string) bool) *Profile {
+	if p.Gateway != "" && self(p.Gateway) {
+		p.Gateway = ""
+		p.ID = p.hash()
+	}
+	return p
+}
+
 // WithFullTunnelDNS gives a full-tunnel profile without DNS servers the
 // given ones: otherwise clients keep resolvers of their own network, which
 // the tunnel does not reach.

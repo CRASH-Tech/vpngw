@@ -158,8 +158,8 @@ func TestNodeKeyPersisted(t *testing.T) {
 	}
 	rc := m.RemoteConfig(Peer{Name: "lat", NAT: true, Subnets: []netip.Prefix{netip.MustParsePrefix("10.20.0.0/16")},
 		Allow: []netip.Prefix{netip.MustParsePrefix("10.6.0.0/16"), netip.MustParsePrefix("0.0.0.0/0")}}, "vpn.example.com:444")
-	for _, want := range []string{"TUNNEL_PEER_VPN_ENDPOINT=vpn.example.com:444", "TUNNEL_PEER_VPN_SUBNETS=10.6.0.0/16",
-		"TUNNEL_PEER_VPN_EXIT=true", "TUNNEL_PEER_VPN_ALLOW=10.20.0.0/16"} {
+	for _, want := range []string{"TUNNEL_PEER_VPN_ENDPOINT: vpn.example.com:444\n", "TUNNEL_PEER_VPN_SUBNETS: 10.6.0.0/16\n",
+		"TUNNEL_PEER_VPN_EXIT: true", "TUNNEL_PEER_VPN_ALLOW: 10.20.0.0/16\n", "TUNNEL_PSK: \"<the shared PSK>\"\n"} {
 		if !strings.Contains(rc, want) {
 			t.Errorf("remote config lacks %q:\n%s", want, rc)
 		}

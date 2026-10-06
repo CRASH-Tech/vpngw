@@ -244,7 +244,7 @@ func CheckEnv(cfg *config.Config, pools []netip.Prefix) []string {
 // environment that names no internet exit site.
 func (m *Manager) CheckTransitGateway() []string {
 	gw, src := m.Cfg.Resolve("TUNNEL_TRANSIT_GATEWAY")
-	if gw == "" || src != config.SourceEnv {
+	if gw == "" || src != config.SourceEnv || m.Cfg.IsSelf(gw) {
 		return nil
 	}
 	for _, p := range m.Peers() {
@@ -534,25 +534,7 @@ func (m *Manager) privateKey() (keys.PrivateKey, error) {
 
 // siteName is how other sites call this node: NODE_NAME, or the first
 // label of VPN_HOSTNAME (letters, digits, '-' and '_').
-func (m *Manager) siteName() string {
-	n := m.Cfg.Str("NODE_NAME")
-	if n == "" {
-		n = strings.Split(m.Cfg.Str("VPN_HOSTNAME"), ".")[0]
-	}
-	n = strings.Map(func(r rune) rune {
-		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' {
-			return r
-		}
-		return '_'
-	}, n)
-	if len(n) > 32 {
-		n = n[:32]
-	}
-	if n == "" {
-		n = "GW"
-	}
-	return n
-}
+func (m *Manager) siteName() string { return m.Cfg.SiteName() }
 
 // SiteName is how other sites should call this node.
 func (m *Manager) SiteName() string { return m.siteName() }
@@ -920,14 +902,22 @@ func (m *Manager) RemoteConfig(p Peer, publicEndpoint string) string {
 	host := m.Cfg.Str("VPN_HOSTNAME")
 	name := strings.ToUpper(strings.ReplaceAll(m.siteName(), "-", "_"))
 	pre := "TUNNEL_PEER_" + name + "_"
-	fmt.Fprintf(&b, "# Environment of site %s (vpngw) to link it with this gateway (%s)\n", p.Name, host)
-	fmt.Fprintf(&b, "%sPUBLIC_KEY=%s\n", pre, st.PublicKey)
-	if p.Incoming() {
-		ep := publicEndpoint
-		if ep == "" {
-			ep = "<this gateway:port>   # set TUNNEL_LISTEN here first"
+	// YAML for the environment: section of the other site's docker-compose.
+	line := func(key, value, comment string) {
+		fmt.Fprintf(&b, "%s: %s", key, value)
+		if comment != "" {
+			b.WriteString("   # " + comment)
 		}
-		fmt.Fprintf(&b, "%sENDPOINT=%s\n", pre, ep)
+		b.WriteString("\n")
+	}
+	fmt.Fprintf(&b, "# environment of site %s (vpngw) to link it with this gateway (%s)\n", p.Name, host)
+	line(pre+"PUBLIC_KEY", st.PublicKey, "")
+	if p.Incoming() {
+		if publicEndpoint != "" {
+			line(pre+"ENDPOINT", publicEndpoint, "")
+		} else {
+			line(pre+"ENDPOINT", `"<this gateway:port>"`, "set TUNNEL_LISTEN here first")
+		}
 	} else {
 		b.WriteString("# this gateway connects to the site: the site needs TUNNEL_LISTEN\n")
 	}
@@ -941,10 +931,10 @@ func (m *Manager) RemoteConfig(p Peer, publicEndpoint string) string {
 		}
 	}
 	if len(reach) > 0 {
-		fmt.Fprintf(&b, "%sSUBNETS=%s\n", pre, strings.Join(reach, " "))
+		line(pre+"SUBNETS", strings.Join(reach, " "), "")
 	}
 	if exit {
-		fmt.Fprintf(&b, "%sEXIT=true   # may use this gateway's internet\n", pre)
+		line(pre+"EXIT", "true", "may use this gateway's internet")
 	}
 	var allow []string // what we may reach there = networks behind the site
 	for _, s := range p.Subnets {
@@ -954,15 +944,15 @@ func (m *Manager) RemoteConfig(p Peer, publicEndpoint string) string {
 		allow = append(allow, "0.0.0.0/0")
 	}
 	if len(allow) > 0 {
-		fmt.Fprintf(&b, "%sALLOW=%s\n", pre, strings.Join(allow, " "))
+		line(pre+"ALLOW", strings.Join(allow, " "), "")
 	}
 	if p.Transport != "" {
-		fmt.Fprintf(&b, "%sTRANSPORT=%s\n", pre, p.Transport)
+		line(pre+"TRANSPORT", p.Transport, "")
 	}
-	b.WriteString("TUNNEL_PSK=<the shared PSK>\n")
-	fmt.Fprintf(&b, "TUNNEL_MTU=%d\n", m.Cfg.Int("TUNNEL_MTU"))
+	line("TUNNEL_PSK", `"<the shared PSK>"`, "")
+	line("TUNNEL_MTU", strconv.Itoa(m.Cfg.Int("TUNNEL_MTU")), "the same on both sides")
 	if len(reach) > 0 {
-		b.WriteString("# hosts of the site use it as gateway: TUNNEL_TRANSIT_SOURCES=<their networks>\n")
+		b.WriteString("# hosts of the site use it as gateway: TUNNEL_TRANSIT_SOURCES: <their networks>\n")
 	}
 	return b.String()
 }

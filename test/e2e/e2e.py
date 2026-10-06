@@ -266,6 +266,20 @@ def main():
         step("tunnels (%s): the client still reaches the gateway itself" % proto, code == "200", code)
         disconnect(c)
         c.stop()
+    # vpnGateway naming this node itself: the host's default route.
+    html = a.get("/admin/tunnels").text
+    m = re.search(r"<dt>Name</dt><dd class=\"mono\">([^<]+)</dd>", html)
+    own = m.group(1) if m else HOST.split(".")[0]
+    a.post("/admin/settings", {"v_EMERGENCY_GATEWAY": own})
+    c = Client("gw-self")
+    ip = connect(c, "openvpn", ADMIN, APASS)
+    out = c.ex("curl", "-s", "-m", "20", "-o", "/dev/null", "-w", "%{http_code}", "https://speed.cloudflare.com/__down?bytes=100000").stdout
+    marks = sh("docker exec vpngw nft list map inet vpngw sessmark", check=False).stdout
+    m = re.search(r"%s : (0x[0-9a-f]+)" % re.escape(ip or "-"), marks)
+    mark = m.group(1) if m else "none"
+    step("tunnels: vpnGateway=<this node> leaves through the host", ip is not None and out == "200" and mark == "0x76670000", "%s %s mark %s" % (own, out, mark))
+    disconnect(c)
+    c.stop()
     a.post("/admin/settings", {"reset_EMERGENCY_GATEWAY": "1"})
     # Scenario 6: session limit.
     limit = 3
