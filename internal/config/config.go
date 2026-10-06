@@ -7,6 +7,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"os"
 	"sort"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"vpngw/internal/policy"
 )
 
 // Kind describes how a setting value is parsed and rendered.
@@ -229,14 +231,24 @@ func Validate(d *Def, v string) error {
 	}
 	switch d.Kind {
 	case Int:
-		_, err := strconv.Atoi(v)
-		return err
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return errors.New("a whole number")
+		}
+		if strings.HasSuffix(d.Key, "_PORT") && (n < 1 || n > 65535) {
+			return errors.New("a port number 1-65535")
+		}
+		return nil
 	case Bool:
-		_, err := strconv.ParseBool(v)
-		return err
+		if _, err := strconv.ParseBool(v); err != nil {
+			return errors.New("true or false")
+		}
+		return nil
 	case Duration:
-		_, err := time.ParseDuration(v)
-		return err
+		if _, err := time.ParseDuration(v); err != nil {
+			return errors.New("a duration such as 5m or 1h")
+		}
+		return nil
 	}
 	if d.Key == "VPN_POOLS" {
 		_, err := ParsePools(v)
@@ -249,6 +261,35 @@ func Validate(d *Def, v string) error {
 			}
 		}
 		return nil
+	}
+	switch d.Key {
+	case "TUNNEL_TRANSPORT":
+		if v != "udp" && v != "aead" && v != "tls" {
+			return errors.New("udp, aead or tls")
+		}
+	case "LOG_LEVEL":
+		if v != "debug" && v != "info" && v != "warn" && v != "error" {
+			return errors.New("debug, info, warn or error")
+		}
+	case "TUNNEL_ADDRESS":
+		if p, err := netip.ParsePrefix(v); err != nil || !p.Addr().Is4() {
+			return errors.New("an IPv4 address with prefix, e.g. 10.255.250.1/32")
+		}
+	case "TUNNEL_LISTEN":
+		_, port, err := net.SplitHostPort(v)
+		if n, perr := strconv.Atoi(port); err != nil || perr != nil || n < 1 || n > 65535 {
+			return errors.New("host:port, e.g. 0.0.0.0:444")
+		}
+	case "EMERGENCY_GATEWAY", "TUNNEL_TRANSIT_GATEWAY":
+		return policy.ValidGateway(v)
+	case "EMERGENCY_ROUTES":
+		p, err := policy.Build("", []policy.GroupRoutes{{Routes: SplitList(v)}}, nil, "")
+		if err != nil {
+			return err
+		}
+		if len(p.Warnings) > 0 {
+			return errors.New(strings.Join(p.Warnings, "; "))
+		}
 	}
 	if d.Key == "VPN_DNS" || d.Key == "VPN_FULL_TUNNEL_DNS" {
 		for _, item := range SplitList(v) {
@@ -347,6 +388,81 @@ func SplitList(s string) []string {
 		}
 	}
 	return out
+}
+
+// settingPrefixes are the first words of setting names: an unknown
+// variable starting with one of them is most likely a typo.
+var settingPrefixes = []string{"VPN_", "OIDC_", "TUNNEL_", "OPENVPN_", "IKEV2_", "ANYCONNECT_", "PORTAL_", "EMERGENCY_",
+	"ACME_", "TLS_", "ADMIN_", "AUTH_", "ENABLE_", "SESSION_", "METRICS_", "NODE_"}
+
+// CheckEnv validates the environment: every setting's value, and unknown
+// variables that look like settings. Tunnel peers (TUNNEL_PEER_*) are
+// checked by the tunnels package.
+func CheckEnv(environ []string) []string {
+	var problems []string
+	sort.Strings(environ)
+	for _, kv := range environ {
+		k, v, _ := strings.Cut(kv, "=")
+		if d, ok := defIndex[k]; ok {
+			if err := Validate(d, strings.TrimSpace(v)); err != nil {
+				problems = append(problems, fmt.Sprintf("%s: %v", k, err))
+			}
+			continue
+		}
+		if strings.HasPrefix(k, "TUNNEL_PEER_") {
+			continue
+		}
+		for _, pre := range settingPrefixes {
+			if strings.HasPrefix(k, pre) {
+				msg := "unknown setting " + k
+				if s := Suggest(k, keys()); s != "" {
+					msg += " (did you mean " + s + "?)"
+				}
+				problems = append(problems, msg)
+				break
+			}
+		}
+	}
+	return problems
+}
+
+func keys() []string {
+	out := make([]string, 0, len(Defs))
+	for _, d := range Defs {
+		out = append(out, d.Key)
+	}
+	return out
+}
+
+// Suggest returns the candidate closest to s (a few edits at most), or "".
+func Suggest(s string, candidates []string) string {
+	best, bestD := "", 4
+	for _, c := range candidates {
+		if d := editDistance(s, c); d < bestD {
+			best, bestD = c, d
+		}
+	}
+	return best
+}
+
+func editDistance(a, b string) int {
+	prev := make([]int, len(b)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(a); i++ {
+		cur := make([]int, len(b)+1)
+		cur[0] = i
+		for j := 1; j <= len(b); j++ {
+			cost := 1
+			if a[i-1] == b[j-1] {
+				cost = 0
+			}
+			cur[j] = min(prev[j]+1, cur[j-1]+1, prev[j-1]+cost)
+		}
+		prev = cur
+	}
+	return prev[len(b)]
 }
 
 // CheckRequired returns the missing required settings.

@@ -81,7 +81,8 @@ func main() {
 		}
 	}
 	if err := run(); err != nil {
-		slog.Error("fatal", "err", err)
+		// Plain text: configuration problems are a readable list.
+		fmt.Fprintln(os.Stderr, "vpngw:", err)
 		os.Exit(1)
 	}
 }
@@ -134,11 +135,19 @@ func healthcheck() int {
 	return 0
 }
 
+// configError lists configuration problems; the gateway does not start.
+func configError(problems []string) error {
+	return fmt.Errorf("invalid configuration, not starting:\n  - %s", strings.Join(problems, "\n  - "))
+}
+
 func run() error {
 	cfg := config.New()
 	logx.Setup(os.Stdout, cfg.Str("LOG_LEVEL"))
 	if missing := cfg.CheckRequired(); len(missing) > 0 {
 		return fmt.Errorf("missing required settings: %s", strings.Join(missing, ", "))
+	}
+	if problems := append(config.CheckEnv(os.Environ()), tunnels.CheckEnv(cfg, prefixes(cfg))...); len(problems) > 0 {
+		return configError(problems)
 	}
 	for _, k := range []string{"OIDC_CLIENT_SECRET", "EMERGENCY_PASS", "MASTER_KEY", "METRICS_TOKEN"} {
 		logx.AddRedaction(cfg.Str(k))
@@ -185,6 +194,9 @@ func run() error {
 
 	// 3. Tunnels to remote sites and the firewall that routes into them.
 	tun := &tunnels.Manager{Cfg: cfg, Store: st, Box: box, Dir: filepath.Join(dataDir, "tunnels")}
+	if problems := tun.CheckTransitGateway(); len(problems) > 0 {
+		return configError(problems)
+	}
 	if os.Getenv("TUNNEL_EXIT_NETWORKS") != "" {
 		slog.Warn("TUNNEL_EXIT_NETWORKS is ignored: set what each site may reach with TUNNEL_PEER_<NAME>_ALLOW")
 	}

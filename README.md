@@ -100,7 +100,20 @@ VPN pools to the `DOCKER-USER` chain because Docker's `FORWARD` policy is DROP.
 
 Every setting can be given as an environment variable and changed in the
 admin panel (*Settings*); a value saved in the panel wins over the
-environment until it is reset. Defaults:
+environment until it is reset.
+
+The environment is checked at startup, tunnel peers (`TUNNEL_PEER_*`)
+included, with the same rules as the panel. Invalid values, unknown
+variables that look like settings (typos) and invalid peers stop the
+gateway with a list of all problems, e.g.:
+
+```
+vpngw: invalid configuration, not starting:
+  - unknown setting OPENVPN_PROTOCOL (did you mean OPENVPN_PROTO?)
+  - TUNNEL_PEER_DC1: networks behind the site: 0.0.0.0/0 would send everything into this tunnel; mark the site as internet exit instead
+```
+
+Defaults:
 
 | Variable | Default | Meaning |
 |---|---|---|

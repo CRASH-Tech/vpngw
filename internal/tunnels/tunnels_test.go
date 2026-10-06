@@ -182,3 +182,40 @@ func TestRegenerateKey(t *testing.T) {
 		t.Fatal("a configured key must not be regenerated")
 	}
 }
+
+func TestCheckEnv(t *testing.T) {
+	m := newManager(t)
+	pools := []netip.Prefix{netip.MustParsePrefix("10.250.0.0/16")}
+	key := pub(t)
+	t.Setenv("TUNNEL_PEER_GOOD_PUBLIC_KEY", key)
+	t.Setenv("TUNNEL_PEER_GOOD_SUBNETS", "10.4.0.0/16")
+	t.Setenv("TUNNEL_PEER_GOOD_EXIT", "true")
+	if p := append(CheckEnv(m.Cfg, pools), m.CheckTransitGateway()...); len(p) != 0 {
+		t.Fatalf("valid environment: %v", p)
+	}
+	t.Setenv("TUNNEL_PEER_ALL_PUBLIC_KEY", pub(t))
+	t.Setenv("TUNNEL_PEER_ALL_SUBNETS", "10.6.0.0/16 0.0.0.0/0")
+	t.Setenv("TUNNEL_PEER_DUP_PUBLIC_KEY", key)
+	t.Setenv("TUNNEL_PEER_BAD_PUBLIC_KEY", "nope")
+	t.Setenv("TUNNEL_PEER_BAD_EXIT", "yes")
+	t.Setenv("TUNNEL_PEER_BAD_KEEPALIVE", "-1")
+	t.Setenv("TUNNEL_PEER_POOL_PUBLIC_KEY", pub(t))
+	t.Setenv("TUNNEL_PEER_POOL_SUBNETS", "10.250.1.0/24")
+	t.Setenv("TUNNEL_PEER_GOOD_SUBNET", "10.5.0.0/16")
+	t.Setenv("TUNNEL_PEER_NOKEY_ENDPOINT", "dc.example.com:444")
+	m.Cfg = config.NewFromMap(map[string]string{"TUNNEL_ADDRESS": "10.255.250.1/32", "TUNNEL_TRANSIT_GATEWAY": "NOPE"})
+	all := strings.Join(append(CheckEnv(m.Cfg, pools), m.CheckTransitGateway()...), "\n")
+	for _, w := range []string{
+		"TUNNEL_PEER_ALL: networks behind the site: 0.0.0.0/0",
+		"TUNNEL_PEER_GOOD: public key already used by peer DUP",
+		"TUNNEL_PEER_BAD_EXIT: true or false", "TUNNEL_PEER_BAD_KEEPALIVE: seconds",
+		"TUNNEL_PEER_POOL: subnet 10.250.1.0/24 overlaps the VPN pool",
+		"unknown setting TUNNEL_PEER_GOOD_SUBNET (did you mean TUNNEL_PEER_GOOD_SUBNETS?)",
+		"TUNNEL_PEER_NOKEY_PUBLIC_KEY: required",
+		"TUNNEL_TRANSIT_GATEWAY: no site NOPE",
+	} {
+		if !strings.Contains(all, w) {
+			t.Errorf("missing %q in:\n%s", w, all)
+		}
+	}
+}

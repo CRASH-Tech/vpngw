@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -79,5 +80,28 @@ func TestTunnelsOnlyMode(t *testing.T) {
 	c = NewFromMap(map[string]string{"PORTAL_HOSTNAME": "gw.x", "EMERGENCY_USER": "a", "EMERGENCY_PASS": "b", "OIDC_ISSUER": "https://idp"})
 	if !c.VPNEnabled() || len(c.CheckRequired()) != 3 || c.PortalURL() != "https://gw.x:8443" {
 		t.Fatalf("vpn: missing=%v url=%s", c.CheckRequired(), c.PortalURL())
+	}
+}
+
+func TestCheckEnv(t *testing.T) {
+	problems := CheckEnv([]string{
+		"PATH=/usr/bin", "HOSTNAME=x", // not ours
+		"OPENVPN_PROTO=tcp", "OPENVPN_PORT=444", "LOG_LEVEL=debug", // fine
+		"OPENVPN_PORT=70000", "OPENVPN_PROTO=sctp", "LOG_LEVEL=loud", "ENABLE_IKEV2=yes", "OIDC_REVALIDATE_INTERVAL=5",
+		"TUNNEL_TRANSPORT=quic", "TUNNEL_LISTEN=444", "EMERGENCY_ROUTES=10.0.0.0/33", "EMERGENCY_GATEWAY=bad name",
+		"OPENVPN_PROTOCOL=tcp",             // typo
+		"TUNNEL_PEER_X_SUBNETS=10.0.0.0/8", // checked by the tunnels package
+	})
+	want := []string{"OPENVPN_PORT: a port number", "OPENVPN_PROTO: udp or tcp", "LOG_LEVEL: debug, info", "ENABLE_IKEV2: true or false",
+		"OIDC_REVALIDATE_INTERVAL: a duration", "TUNNEL_TRANSPORT: udp, aead or tls", "TUNNEL_LISTEN: host:port",
+		"EMERGENCY_ROUTES:", "EMERGENCY_GATEWAY:", "unknown setting OPENVPN_PROTOCOL (did you mean OPENVPN_PROTO?)"}
+	all := strings.Join(problems, "\n")
+	for _, w := range want {
+		if !strings.Contains(all, w) {
+			t.Errorf("missing %q in:\n%s", w, all)
+		}
+	}
+	if len(problems) != len(want) {
+		t.Errorf("%d problems, want %d:\n%s", len(problems), len(want), all)
 	}
 }

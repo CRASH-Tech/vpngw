@@ -117,46 +117,142 @@ type Manager struct {
 const envPrefix = "TUNNEL_PEER_"
 
 // envPeers parses TUNNEL_PEER_<NAME>_<FIELD> variables.
-func envPeers() ([]Peer, error) {
+// peerFields are the TUNNEL_PEER_<NAME>_* settings.
+var peerFields = []string{"PUBLIC_KEY", "ENDPOINT", "TRANSPORT", "PSK", "SUBNETS", "EXIT", "ALLOW", "ADDRESS", "NAT", "DISABLED", "KEEPALIVE"}
+
+// envPeers parses the peers declared in the environment and reports all
+// problems (the gateway does not start with any).
+func envPeers() ([]Peer, []string) {
+	var problems []string
 	fields := map[string]map[string]string{}
-	for _, kv := range os.Environ() {
+	environ := os.Environ()
+	sort.Strings(environ)
+	for _, kv := range environ {
 		k, v, _ := strings.Cut(kv, "=")
 		if !strings.HasPrefix(k, envPrefix) {
 			continue
 		}
 		rest := strings.TrimPrefix(k, envPrefix)
-		for _, f := range []string{"PUBLIC_KEY", "ENDPOINT", "TRANSPORT", "PSK", "SUBNETS", "EXIT", "ALLOW", "ADDRESS", "NAT", "DISABLED", "KEEPALIVE"} {
+		known := false
+		for _, f := range peerFields {
 			if name, ok := strings.CutSuffix(rest, "_"+f); ok && name != "" {
 				if fields[name] == nil {
 					fields[name] = map[string]string{}
 				}
 				fields[name][f] = strings.TrimSpace(v)
+				known = true
+				break
 			}
 		}
-	}
-	var out []Peer
-	for name, f := range fields {
-		if f["PUBLIC_KEY"] == "" {
-			return nil, fmt.Errorf("%s%s_PUBLIC_KEY is required", envPrefix, name)
+		if !known {
+			msg := "unknown setting " + k + " (fields: " + strings.Join(peerFields, ", ") + ")"
+			// The name and the field both may contain '_': try every split.
+			var cands []string
+			for j := 1; j < len(rest); j++ {
+				if rest[j] == '_' {
+					for _, f := range peerFields {
+						cands = append(cands, rest[:j]+"_"+f)
+					}
+				}
+			}
+			if s := config.Suggest(rest, cands); s != "" {
+				msg = "unknown setting " + k + " (did you mean " + envPrefix + s + "?)"
+			}
+			problems = append(problems, msg)
 		}
-		p := Peer{Name: name, PublicKey: f["PUBLIC_KEY"], Endpoint: f["ENDPOINT"], Transport: f["TRANSPORT"], PSK: f["PSK"],
-			Exit: isTrue(f["EXIT"]), NAT: f["NAT"] == "" || isTrue(f["NAT"]), Disabled: isTrue(f["DISABLED"]), Source: "env"}
-		p.Keepalive, _ = strconv.Atoi(f["KEEPALIVE"])
+	}
+	names := make([]string, 0, len(fields))
+	for name := range fields {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var out []Peer
+	for _, name := range names {
+		f := fields[name]
+		pre := envPrefix + name + "_"
+		bad := func(field string, err error) {
+			problems = append(problems, fmt.Sprintf("%s%s: %v", pre, field, err))
+		}
+		if f["PUBLIC_KEY"] == "" {
+			bad("PUBLIC_KEY", errors.New("required"))
+		}
+		p := Peer{Name: name, PublicKey: f["PUBLIC_KEY"], Endpoint: f["ENDPOINT"], Transport: f["TRANSPORT"], PSK: f["PSK"], Source: "env"}
+		for field, dst := range map[string]*bool{"EXIT": &p.Exit, "NAT": &p.NAT, "DISABLED": &p.Disabled} {
+			v, set := f[field]
+			if !set || v == "" {
+				*dst = field == "NAT" // NAT is on unless turned off
+				continue
+			}
+			b, err := strconv.ParseBool(v)
+			if err != nil {
+				bad(field, errors.New("true or false"))
+			}
+			*dst = b
+		}
+		if v := f["KEEPALIVE"]; v != "" {
+			k, err := strconv.Atoi(v)
+			if err != nil || k < 0 {
+				bad("KEEPALIVE", errors.New("seconds, 0 or more"))
+			}
+			p.Keepalive = k
+		}
 		var err error
 		if p.Subnets, err = parsePrefixes(f["SUBNETS"]); err != nil {
-			return nil, fmt.Errorf("%s%s_SUBNETS: %w", envPrefix, name, err)
+			bad("SUBNETS", err)
 		}
 		if p.Allow, err = parsePrefixes(f["ALLOW"]); err != nil {
-			return nil, fmt.Errorf("%s%s_ALLOW: %w", envPrefix, name, err)
+			bad("ALLOW", err)
 		}
 		if a := f["ADDRESS"]; a != "" && a != "auto" {
 			if p.Address, err = netip.ParseAddr(a); err != nil || !p.Address.Is4() {
-				return nil, fmt.Errorf("%s%s_ADDRESS: need an IPv4 address", envPrefix, name)
+				bad("ADDRESS", errors.New("an IPv4 address"))
 			}
 		}
 		out = append(out, p)
 	}
-	return out, nil
+	return out, problems
+}
+
+// CheckEnv validates the tunnel peers from the environment at startup,
+// before the database is open: the same rules as for peers added in the
+// panel.
+func CheckEnv(cfg *config.Config, pools []netip.Prefix) []string {
+	peers, problems := envPeers()
+	var own netip.Addr
+	if p, err := netip.ParsePrefix(cfg.Str("TUNNEL_ADDRESS")); err == nil {
+		own = p.Addr()
+	}
+	for i, p := range peers {
+		if p.PublicKey == "" {
+			continue // reported as missing
+		}
+		pre := envPrefix + p.Name + ": "
+		if err := checkPeer(p, pools, own); err != nil {
+			problems = append(problems, pre+err.Error())
+			continue
+		}
+		for _, o := range peers[:i] {
+			if err := conflict(p, o); err != nil {
+				problems = append(problems, pre+err.Error())
+			}
+		}
+	}
+	return problems
+}
+
+// CheckTransitGateway reports a TUNNEL_TRANSIT_GATEWAY from the
+// environment that names no internet exit site.
+func (m *Manager) CheckTransitGateway() []string {
+	gw, src := m.Cfg.Resolve("TUNNEL_TRANSIT_GATEWAY")
+	if gw == "" || src != config.SourceEnv {
+		return nil
+	}
+	for _, p := range m.Peers() {
+		if (strings.EqualFold(p.Name, gw) || strings.EqualFold(p.Interface(), gw)) && p.Exit {
+			return nil
+		}
+	}
+	return []string{"TUNNEL_TRANSIT_GATEWAY: no site " + gw + " marked as internet exit (TUNNEL_PEER_" + gw + "_EXIT=true)"}
 }
 
 func parsePrefixes(s string) ([]netip.Prefix, error) {
@@ -178,10 +274,7 @@ func isTrue(s string) bool {
 
 // Peers returns all peers: the environment's first, then the admin's.
 func (m *Manager) Peers() []Peer {
-	out, err := envPeers()
-	if err != nil {
-		slog.Error("tunnel peers from environment", "err", err)
-	}
+	out, _ := envPeers() // problems stop the gateway at startup (CheckEnv)
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	db, err := m.Store.TunnelPeers()
 	if err != nil {
@@ -301,11 +394,32 @@ func (m *Manager) Routes() []Route {
 
 // Validate checks a peer (with the others) before it is saved.
 func (m *Manager) Validate(p Peer, pools []netip.Prefix) error {
+	own, _ := m.tunnelNetwork()
+	if err := checkPeer(p, pools, own); err != nil {
+		return err
+	}
+	for _, o := range m.Peers() {
+		if strings.EqualFold(o.Name, p.Name) {
+			if o.Source == "env" {
+				return errors.New("a peer with this name comes from the environment")
+			}
+			continue
+		}
+		if err := conflict(p, o); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkPeer checks a peer's own settings; own is this node's tunnel
+// address (zero: unknown, not checked).
+func checkPeer(p Peer, pools []netip.Prefix, own netip.Addr) error {
 	if !gpconfig.ValidPeerName(p.Name) {
 		return errors.New("name: letters, digits, '-' and '_' only, at most 32 characters")
 	}
 	if _, err := keys.ParsePublicKey(p.PublicKey); err != nil {
-		return errors.New("public key: not a valid key (44 base64 characters, from the site's Tunnels page or “Generate key pair”)")
+		return errors.New("public key: not a valid key (44 base64 characters, from the site's Tunnels page)")
 	}
 	if p.Endpoint != "" {
 		host, port, err := net.SplitHostPort(p.Endpoint)
@@ -320,13 +434,13 @@ func (m *Manager) Validate(p Peer, pools []netip.Prefix) error {
 		if !p.Incoming() {
 			return errors.New("tunnel address: leave it empty — a site we connect to assigns our address itself, nothing is needed on this side")
 		}
-		if own, _ := m.tunnelNetwork(); p.Address == own {
+		if p.Address == own {
 			return errors.New("the tunnel address is this node's own address")
 		}
 	}
 	for _, s := range p.Subnets {
 		if s.Bits() == 0 {
-			return errors.New("networks behind the site: use “internet exit” instead of 0.0.0.0/0")
+			return errors.New("networks behind the site: 0.0.0.0/0 would send everything into this tunnel; mark the site as internet exit instead")
 		}
 		for _, pool := range pools {
 			if s.Overlaps(pool) {
@@ -334,30 +448,27 @@ func (m *Manager) Validate(p Peer, pools []netip.Prefix) error {
 			}
 		}
 	}
-	for _, o := range m.Peers() {
-		if strings.EqualFold(o.Name, p.Name) {
-			if o.Source == "env" {
-				return errors.New("a peer with this name comes from the environment")
-			}
-			continue
-		}
-		if o.Interface() == p.Interface() {
-			return fmt.Errorf("interface %s is already used by peer %s; choose a more distinct name", p.Interface(), o.Name)
-		}
-		if o.PublicKey == p.PublicKey {
-			return fmt.Errorf("public key already used by peer %s", o.Name)
-		}
-		if p.Address.IsValid() && o.Address == p.Address && !o.AutoAddress {
-			return fmt.Errorf("tunnel address %s is already used by peer %s", p.Address, o.Name)
-		}
-		if o.Disabled || p.Disabled {
-			continue
-		}
-		for _, a := range o.Subnets {
-			for _, b := range p.Subnets {
-				if a == b {
-					return fmt.Errorf("subnet %s is already behind peer %s", a, o.Name)
-				}
+	return nil
+}
+
+// conflict reports a clash between two different peers.
+func conflict(p, o Peer) error {
+	if o.Interface() == p.Interface() {
+		return fmt.Errorf("interface %s is already used by peer %s; choose a more distinct name", p.Interface(), o.Name)
+	}
+	if o.PublicKey == p.PublicKey {
+		return fmt.Errorf("public key already used by peer %s", o.Name)
+	}
+	if p.Address.IsValid() && o.Address == p.Address && !o.AutoAddress {
+		return fmt.Errorf("tunnel address %s is already used by peer %s", p.Address, o.Name)
+	}
+	if o.Disabled || p.Disabled {
+		return nil
+	}
+	for _, a := range o.Subnets {
+		for _, b := range p.Subnets {
+			if a == b {
+				return fmt.Errorf("subnet %s is already behind peer %s", a, o.Name)
 			}
 		}
 	}
