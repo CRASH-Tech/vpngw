@@ -251,6 +251,19 @@ def main():
         out = c.ex("curl", "-s", "-m", "20", "-o", "/dev/null", "-w", "%{http_code}", "https://speed.cloudflare.com/__down?bytes=100000").stdout
         after = sh("docker exec vpngw-fakedc iptables -t nat -vnxL POSTROUTING", check=False).stdout
         step("tunnels (%s): vpnGateway=<peer> sends the internet through that site" % proto, ip is not None and out == "200" and before != after, "%s %s" % (ip, out))
+        # No loops: the gateway's own traffic and the tunnel's outer packets
+        # (goproxy socket mark 0x676f) keep the host's routes while a client
+        # sends everything to the exit; the client still reaches the gateway.
+        fake = sh("docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' vpngw-fakedc", check=False).stdout.strip()
+        own = sh("docker exec vpngw ip route get 1.1.1.1", check=False).stdout + sh("docker exec vpngw ip route get %s" % fake, check=False).stdout + \
+            sh("docker exec vpngw ip route get %s mark 0x676f" % fake, check=False).stdout
+        rules = sh("docker exec vpngw ip rule", check=False).stdout
+        tables = [l.split("lookup")[1].strip() for l in rules.splitlines() if l.startswith("1501") and "lookup" in l]
+        exit_route = any("default dev gp-fakedc" in sh("docker exec vpngw ip route show table %s" % t, check=False).stdout for t in tables)
+        step("tunnels (%s): the exit route exists only for clients; the gateway and its tunnels keep the host's routes" % proto,
+             exit_route and own.count(" dev ") == 3 and "gp-" not in own, own.replace("\n", " ")[:160])
+        code = c.ex("curl", "-sk", "-m", "10", "-o", "/dev/null", "-w", "%{http_code}", "https://%s:%s/healthz" % (HOST, PORTAL.rsplit(":", 1)[-1])).stdout
+        step("tunnels (%s): the client still reaches the gateway itself" % proto, code == "200", code)
         disconnect(c)
         c.stop()
     a.post("/admin/settings", {"reset_EMERGENCY_GATEWAY": "1"})
