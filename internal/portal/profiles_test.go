@@ -32,3 +32,18 @@ func TestNamesCarryTheDomain(t *testing.T) {
 		t.Errorf("swanctl connection name:\n%s", sw)
 	}
 }
+
+func TestWindowsSetupRunsOnDoubleClick(t *testing.T) {
+	body := string(WindowsSetup("vpn.example.com", "alice@vpn-dc1", nil))
+	first, rest, _ := strings.Cut(body, "\r\n")
+	if !strings.HasPrefix(first, "@powershell ") || !strings.Contains(first, "-ExecutionPolicy Bypass") || !strings.Contains(first, "-Skip 1") ||
+		!strings.HasSuffix(first, "& exit /b") {
+		t.Fatalf("launcher line: %q", first)
+	}
+	if !strings.Contains(rest, "Add-VpnConnection") || !strings.Contains(rest, "-DHGroup ECP384") || strings.Contains(rest, "\n@") {
+		t.Fatalf("script body:\n%s", rest)
+	}
+	if strings.Contains(body, "\n") && strings.Count(body, "\r\n") != strings.Count(body, "\n") {
+		t.Fatal("cmd files need CRLF line endings")
+	}
+}

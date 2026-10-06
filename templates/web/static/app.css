@@ -68,6 +68,8 @@ p { margin: 0 0 10px; }
 .grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .grid.align-start { align-items: start; }
+.cmd-row { display: flex; gap: 8px; align-items: flex-start; }
+.cmd-row pre { flex: 1; min-width: 0; margin: 0; }
 .services { display: flex; flex-wrap: wrap; gap: 14px 32px; align-items: center; }
 .btn.icon { padding: 3px 9px; font-size: 15px; line-height: 1; }
 .service { display: flex; align-items: center; gap: 10px; white-space: nowrap; }

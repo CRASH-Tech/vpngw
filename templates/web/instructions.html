@@ -147,15 +147,14 @@
 {{template "platform-tabs" (dict "Group" "pf-ike" "Prefix" "ike-")}}
 <div class="tab-panel" id="ike-windows" data-tab-group="pf-ike">
   <h3>Recommended: setup script</h3>
-  <p class="muted">Creates the connection with strong encryption and the routes of your network.</p>
-  {{template "ikev2-downloads" (dict "Logins" .Logins "Kind" "ps1" "Label" "PowerShell script")}}
+  {{template "ikev2-downloads" (dict "Logins" .Logins "Kind" "ps1" "Label" "Windows setup")}}
   <ol class="steps mt-8">
-    <li>Run it in PowerShell: <code>powershell -ExecutionPolicy Bypass -File .\{{.Host}}-….ps1</code></li>
+    <li>Double-click the downloaded <code>.cmd</code> file. If Windows warns about it, choose <i>More info → Run anyway</i>.</li>
     <li>Open <i>Settings → Network &amp; Internet → VPN</i>, connect and sign in:</li>
   </ol>
   {{template "fields" (list (field "User name" .LoginNames "") (field "Password" "!the VPN password from this page" ""))}}
   <p class="faint">When the portal says your routes changed, run the script again.</p>
-  <details class="mt-16"><summary>Manual setup (weaker defaults, all traffic through the VPN)</summary>
+  <details class="mt-16"><summary>Manual setup (all traffic through the VPN)</summary>
     <p class="mt-8"><i>Settings → Network &amp; Internet → VPN → Add VPN</i>:</p>
     {{template "fields" (list
       (field "VPN provider" "!Windows (built-in)" "")
@@ -165,6 +164,10 @@
       (field "Type of sign-in info" "!User name and password" "")
       (field "User name" .LoginNames "")
       (field "Password" "!the VPN password from this page" ""))}}
+    <p class="mt-16">Then open PowerShell and run, for each connection you created (Windows' default encryption is refused by the server):</p>
+    {{range $i, $n := profileNames .Host .LoginNames}}
+    <div class="cmd-row mt-8"><pre class="cmd" id="ike-ps-{{$i}}">{{ipsecCommand $n}}</pre><button class="btn small" type="button" data-copy="ike-ps-{{$i}}">Copy</button></div>
+    {{end}}
   </details>
 </div>
 <div class="tab-panel" id="ike-macos" data-tab-group="pf-ike">

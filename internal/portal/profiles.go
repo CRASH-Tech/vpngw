@@ -147,14 +147,28 @@ func SSwan(host, remoteID, login string, p *policy.Profile) []byte {
 	return b
 }
 
+// WindowsSetup wraps WindowsScript into a .cmd file that runs on a double
+// click: PowerShell's execution policy blocks downloaded .ps1 scripts, but
+// not a script passed to it with -ExecutionPolicy Bypass. The first line
+// feeds the rest of the file to PowerShell; cmd never reads further.
+func WindowsSetup(host, login string, p *policy.Profile) []byte {
+	head := "@powershell -NoProfile -ExecutionPolicy Bypass -Command \"iex ((Get-Content -LiteralPath '%~f0' | Select-Object -Skip 1) -join [Environment]::NewLine)\" & pause & exit /b\r\n"
+	return append([]byte(head), WindowsScript(host, login, p)...)
+}
+
+// IPsecCommand is the PowerShell command that switches a Windows IKEv2
+// connection to the algorithms the server accepts (Windows' defaults use
+// DH group 2, which it refuses).
+func IPsecCommand(name string) string {
+	return fmt.Sprintf("Set-VpnConnectionIPsecConfiguration -ConnectionName '%s' -AuthenticationTransformConstants GCMAES256 -CipherTransformConstants GCMAES256 -EncryptionMethod GCMAES256 -IntegrityCheckMethod SHA384 -DHGroup ECP384 -PfsGroup ECP384 -Force", psQuote(name))
+}
+
 // WindowsScript renders a PowerShell script that creates the IKEv2
 // connection with strong parameters and the routes of the profile.
 func WindowsScript(host, login string, p *policy.Profile) []byte {
 	name := ProfileName(host, login)
 	var b strings.Builder
 	b.WriteString("# vpngw: IKEv2 connection setup for Windows 10/11\r\n")
-	b.WriteString("# Run in PowerShell (as the user who will connect):\r\n")
-	fmt.Fprintf(&b, "#   powershell -ExecutionPolicy Bypass -File .\\%s.ps1\r\n", FileBase(host, login))
 	b.WriteString("$ErrorActionPreference = 'Stop'\r\n")
 	fmt.Fprintf(&b, "$Name = '%s'\r\n", psQuote(name))
 	fmt.Fprintf(&b, "$Server = '%s'\r\n", psQuote(host))
@@ -163,7 +177,7 @@ func WindowsScript(host, login string, p *policy.Profile) []byte {
 	b.WriteString("Get-VpnConnection -Name $Name -ErrorAction SilentlyContinue | ForEach-Object { rasdial $Name /disconnect | Out-Null; Remove-VpnConnection -Name $Name -Force }\r\n")
 	b.WriteString("$eap = New-EapConfiguration\r\n")
 	fmt.Fprintf(&b, "Add-VpnConnection -Name $Name -ServerAddress $Server -TunnelType Ikev2 -AuthenticationMethod Eap -EapConfigXmlStream $eap.EapConfigXmlStream -EncryptionLevel Required -SplitTunneling:$%t -RememberCredential:$true -Force\r\n", !full)
-	b.WriteString("Set-VpnConnectionIPsecConfiguration -ConnectionName $Name -AuthenticationTransformConstants GCMAES256 -CipherTransformConstants GCMAES256 -EncryptionMethod GCMAES256 -IntegrityCheckMethod SHA384 -DHGroup ECP384 -PfsGroup ECP384 -Force\r\n")
+	b.WriteString(IPsecCommand(name) + "\r\n")
 	if !full && p != nil {
 		for _, r := range p.Routes() {
 			fmt.Fprintf(&b, "Add-VpnConnectionRoute -ConnectionName $Name -DestinationPrefix '%s'\r\n", r)

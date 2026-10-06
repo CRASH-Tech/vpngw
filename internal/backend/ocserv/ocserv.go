@@ -120,9 +120,11 @@ func (b *Backend) clientProfile() (string, error) {
   <ServerList>
 `)
 	for _, e := range b.Cfg.Endpoints() {
+		// The domain first: clients list entries of several gateways
+		// together, sorted by name.
 		name := e.Host
 		if e.Label != "" {
-			name = e.Label + " (" + e.Host + ")"
+			name = e.Host + " (" + e.Label + ")"
 		}
 		s.WriteString("    <HostEntry>\n      <HostName>")
 		_ = xml.EscapeText(&s, []byte(name))

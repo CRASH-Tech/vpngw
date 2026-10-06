@@ -248,7 +248,7 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 		}
 		body, ctype = []byte(txt), "application/x-openvpn-profile"
 	case "ps1":
-		body, ctype, fname = WindowsScript(host, login, prof), "text/plain; charset=utf-8", base+".ps1"
+		body, ctype, fname = WindowsSetup(host, login, prof), "application/octet-stream", base+".cmd"
 	case "mobileconfig":
 		body, ctype, fname = MobileConfig(host, s.TLS.IKEIdentity(), login, prof), "application/x-apple-aspen-config", base+".mobileconfig"
 	case "sswan":

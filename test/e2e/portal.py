@@ -68,7 +68,7 @@ class Portal:
             group = login.split("@", 1)[1]
             m = re.search(r'href="(/dl/[^"]+)">[^<]* \(' + re.escape(group) + r'\)</a>', html)
         else:
-            labels = {"ps1": "PowerShell script", "mobileconfig": "macOS profile", "sswan": "strongSwan profile", "swanctl": "swanctl.conf"}
+            labels = {"ps1": "Windows setup", "mobileconfig": "macOS profile", "sswan": "strongSwan profile", "swanctl": "swanctl.conf"}
             m = re.search(r'href="(/dl/[^"]+)">' + re.escape(labels[kind]) + r' · ' + re.escape(login) + '<', html)
         if not m:
             raise SystemExit("download link not found for %s %s" % (kind, login))
