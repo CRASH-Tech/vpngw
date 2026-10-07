@@ -126,7 +126,7 @@ Defaults:
 | `OIDC_INTROSPECTION` | `false` | also check access tokens (RFC 7662) |
 | `VPN_POOLS` | `anyconnect=10.250.0.0/20,openvpn=10.250.16.0/20,ikev2=10.250.32.0/20` | address pools |
 | `VPN_EGRESS_IFACE` | default route | NAT interface |
-| `VPN_DNS`, `VPN_DNS_DOMAIN` | | defaults when a group has no DNS |
+| `VPN_DNS`, `VPN_DNS_DOMAIN` | | defaults when a full-tunnel group has no DNS. Split-tunnel logins get no DNS at all: clients keep their own resolvers |
 | `VPN_FULL_TUNNEL_DNS` | `1.1.1.1 1.0.0.1` | DNS for full-tunnel groups that have none (clients' own resolvers are usually in their home network, which a full tunnel does not reach); empty disables |
 | `SESSION_LIMIT` | `3` | sessions per user |
 | `CLIENT_TO_CLIENT` | `false` | traffic between VPN clients |

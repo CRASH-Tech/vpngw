@@ -66,6 +66,12 @@ func (b *Backend) Setup() error {
 				"NASIdentifier": radius.NASAnyConnect, "AuthServer": b.Radius.AuthAddr, "AcctServer": b.Radius.AcctAddr, "Dir": b.Dir,
 			})
 		}})
+	// The stock radcli dictionary leaves out Microsoft's attributes, so
+	// ocserv would drop the per-session DNS servers (MS-Primary-DNS-Server).
+	b.Configs.Register(&backend.ConfigFile{Name: "ocserv-radius-dictionary", Backend: config.AnyConnect, Path: filepath.Join(b.Dir, "dictionary"),
+		Generate: func() (string, error) {
+			return "$INCLUDE /etc/radcli/dictionary\n$INCLUDE /etc/radcli/dictionary.microsoft\n", nil
+		}})
 	b.Configs.Register(&backend.ConfigFile{Name: "ocserv-radius-servers", Backend: config.AnyConnect, Path: filepath.Join(b.Dir, "radius-servers"),
 		Mode: 0o600, Secret: true,
 		Generate: func() (string, error) {
@@ -138,17 +144,13 @@ func (b *Backend) clientProfile() (string, error) {
 
 func (b *Backend) generate() (string, error) {
 	pool := b.Core.IPAM.Pool(config.AnyConnect).Prefix()
-	var dns []string
-	for _, d := range b.Cfg.DNS() {
-		dns = append(dns, d.String())
-	}
 	return backend.Render("ocserv.conf.tmpl", map[string]any{
 		"Dir": b.Dir, "RunDir": b.RunDir, "TCPPort": TCPPort, "UDPPort": 443,
 		"CertFile": b.CertFile, "KeyFile": b.KeyFile,
 		"PoolNetwork": pool.Addr().String(), "PoolNetmask": net.IP(net.CIDRMask(pool.Bits(), 32)).String(),
 		// Relative to the working directory (RunDir): clients see
 		// "profiles/<name>.xml" and save the profile under that name.
-		"DNS": dns, "Domain": b.Cfg.Str("VPN_DNS_DOMAIN"), "ProfileFile": filepath.Base(b.profileFile()),
+		"ProfileFile": filepath.Base(b.profileFile()),
 	})
 }
 

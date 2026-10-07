@@ -42,12 +42,7 @@ device = vpns
 predictable-ips = false
 ipv4-network = {{.PoolNetwork}}
 ipv4-netmask = {{.PoolNetmask}}
-{{- range .DNS}}
-dns = {{.}}
-{{- end}}
-{{- if .Domain}}
-default-domain = {{.Domain}}
-{{- end}}
+# DNS comes per session from vpngw (RADIUS), for full-tunnel logins only.
 tunnel-all-dns = false
 ping-leases = false
 

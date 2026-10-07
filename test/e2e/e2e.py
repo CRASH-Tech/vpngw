@@ -111,6 +111,13 @@ def connect(c, proto, login, password):
     return None
 
 
+def dns_pushed(c, proto, resolv_before):
+    """Whether the server gave the client DNS servers."""
+    if proto == "openvpn":
+        return "dhcp-option DNS" in c.ex("cat", "/ovpn.log").stdout
+    return c.ex("cat", "/etc/resolv.conf").stdout != resolv_before
+
+
 def disconnect(c):
     c.ex("sh", "-c", "pkill openvpn; pkill openconnect; for c in $(swanctl --list-conns 2>/dev/null | grep -o '^[^ :]*'); do swanctl --terminate --ike $c >/dev/null 2>&1; done; true")
     time.sleep(2)
@@ -164,8 +171,11 @@ def main():
     # Scenarios 1–3 per protocol.
     for proto in ("openvpn", "anyconnect", "ikev2"):
         c = Client(proto)
+        resolv = c.ex("cat", "/etc/resolv.conf").stdout
         ip = connect(c, proto, login, password)
         step("%s: connects with address from its pool" % proto, ip is not None, ip or "")
+        if ip:
+            step("%s: split tunnel pushes no DNS" % proto, not dns_pushed(c, proto, resolv))
         if not ip:
             c.stop()
             continue
@@ -281,6 +291,17 @@ def main():
     disconnect(c)
     c.stop()
     a.post("/admin/settings", {"reset_EMERGENCY_GATEWAY": "1"})
+    # Full tunnel without vpnGateway (EMERGENCY_ROUTES 0.0.0.0/0): internet
+    # through the host, DNS given to the client.
+    for proto in ("openvpn", "anyconnect", "ikev2"):
+        c = Client("full-" + proto)
+        resolv = c.ex("cat", "/etc/resolv.conf").stdout
+        ip = connect(c, proto, ADMIN, APASS)
+        out = c.ex("curl", "-s", "-m", "20", "-o", "/dev/null", "-w", "%{http_code}", "https://speed.cloudflare.com/__down?bytes=100000").stdout
+        step("full tunnel (%s): internet through the host" % proto, ip is not None and out == "200", "%s %s" % (ip, out))
+        step("full tunnel (%s): DNS given to the client" % proto, ip is not None and dns_pushed(c, proto, resolv))
+        disconnect(c)
+        c.stop()
     # Scenario 6: session limit.
     limit = 3
     cs = [Client("limit%d" % i) for i in range(limit + 1)]

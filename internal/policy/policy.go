@@ -197,12 +197,19 @@ func Build(group string, sources []GroupRoutes, defaultDNS []netip.Addr, default
 		return nil, errors.New("no routes")
 	}
 	p.FullTunnel = len(p.Allow) == 1 && p.Allow[0].Bits() == 0
-	if len(dns) == 0 {
-		dns = defaultDNS
-	}
-	p.DNS = uniqAddrs(dns)
-	if p.Domain == "" {
-		p.Domain = defaultDomain
+	if p.FullTunnel {
+		if len(dns) == 0 {
+			dns = defaultDNS
+		}
+		p.DNS = uniqAddrs(dns)
+		if p.Domain == "" {
+			p.Domain = defaultDomain
+		}
+	} else {
+		// Split tunnel: the client keeps its own resolvers. Pushed ones are
+		// often outside the tunnelled networks and then unreachable, which
+		// breaks all name resolution.
+		p.Domain = ""
 	}
 	p.ID = p.hash()
 	return p, nil

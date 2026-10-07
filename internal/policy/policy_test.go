@@ -131,8 +131,8 @@ func TestResolve(t *testing.T) {
 		!reflect.DeepEqual(strs(p.Allow), strs(Subtract(pfx("10.4.0.0/16", "10.6.0.0/16"), pfx("10.6.9.0/24")))) {
 		t.Fatalf("merged profile: %+v %v", p, err)
 	}
-	if len(p.DNS) != 1 || p.DNS[0].String() != "10.0.0.53" {
-		t.Fatalf("merged DNS comes from groups that grant networks: %v", p.DNS)
+	if len(p.DNS) != 0 {
+		t.Fatalf("the merged profile is split tunnel: no DNS, got %v", p.DNS)
 	}
 	if p, err = Resolve("vpn-inet", multi, nil, ""); err != nil || p.Gateway != "dc1" || p.FullTunnel {
 		t.Fatalf("explicit group keeps the internet: %+v %v", p, err)
@@ -194,5 +194,17 @@ func TestLocalGateway(t *testing.T) {
 	o, _ := Build("vpn-inet-lat", []GroupRoutes{{Routes: []string{"0.0.0.0/0"}, Gateway: "NFKZ"}}, nil, "")
 	if o.WithLocalGateway(self); o.Gateway != "NFKZ" {
 		t.Fatal("other sites stay gateways")
+	}
+}
+
+func TestDNSOnlyForFullTunnel(t *testing.T) {
+	def := []netip.Addr{netip.MustParseAddr("10.0.0.53")}
+	split, _ := Build("lat", []GroupRoutes{{Routes: []string{"10.4.0.0/16"}, DNS: []string{"10.171.121.254"}, Domain: "corp.lan"}}, def, "corp.lan")
+	if len(split.DNS) != 0 || split.Domain != "" {
+		t.Fatalf("split tunnel keeps the client's resolvers: %v %q", split.DNS, split.Domain)
+	}
+	full, _ := Build("inet", []GroupRoutes{{Routes: []string{"0.0.0.0/0"}}}, def, "corp.lan")
+	if len(full.DNS) != 1 || full.Domain != "corp.lan" {
+		t.Fatalf("full tunnel gets DNS: %v %q", full.DNS, full.Domain)
 	}
 }

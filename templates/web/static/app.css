@@ -223,6 +223,35 @@ pre.cmd { background: rgba(0,0,0,.4); border: 1px solid var(--glass-border); bor
 
 /* hero (login) */
 .hero { min-height: 82vh; display: grid; place-items: center; text-align: center; }
+/* sign-in pages */
+.auth { min-height: 88vh; display: grid; place-items: center; position: relative; }
+.auth::before, .auth::after { content: ""; position: absolute; width: 380px; height: 380px; border-radius: 50%; filter: blur(70px); opacity: .35; z-index: -1; animation: auth-float 14s ease-in-out infinite alternate; }
+.auth::before { background: var(--accent); top: 12%; left: calc(50% - 360px); }
+.auth::after { background: var(--accent-2); bottom: 10%; right: calc(50% - 360px); animation-delay: -7s; }
+@keyframes auth-float { from { transform: translate(0, 0) scale(1); } to { transform: translate(40px, -30px) scale(1.12); } }
+@media (prefers-reduced-motion: reduce) { .auth::before, .auth::after { animation: none; } }
+.auth-card { width: 100%; max-width: 400px; padding: 42px 34px 30px; text-align: center; }
+.auth-card h1 { font-size: 28px; margin: 0 0 6px; }
+.auth-card .sub { color: var(--text-2); margin: 0 0 28px; font-size: 15px; }
+.auth-card .alert { margin-bottom: 18px; }
+.auth-card form .field { margin-bottom: 14px; }
+.auth-card form .btn { margin-top: 8px; }
+.auth-mark { width: 64px; height: 64px; border-radius: 20px; margin: 0 auto 22px; display: grid; place-items: center; color: #fff;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2)); box-shadow: 0 14px 40px rgba(94, 168, 255, .35), inset 0 1px 0 rgba(255,255,255,.35); }
+.auth-mark svg { width: 30px; height: 30px; }
+.btn-arrow { width: 16px; height: 16px; margin-left: 4px; transition: transform .15s; }
+.btn:hover .btn-arrow { transform: translateX(3px); }
+.auth-divider { display: flex; align-items: center; gap: 12px; margin: 22px 0 12px; color: var(--text-3); font-size: 12px; text-transform: uppercase; letter-spacing: .08em; }
+.auth-divider::before, .auth-divider::after { content: ""; flex: 1; height: 1px; background: var(--glass-border); }
+.auth-alt { color: var(--text-2); font-size: 14px; }
+.auth-alt:hover { color: var(--text); }
+/* collapsible cards */
+details.card > summary { list-style: none; display: flex; align-items: center; gap: 12px; color: var(--text); }
+details.card > summary::-webkit-details-marker { display: none; }
+details.card > summary h2 { margin: 0; }
+details.card > summary::after { content: ""; width: 9px; height: 9px; margin-left: auto; border-right: 2px solid var(--text-3); border-bottom: 2px solid var(--text-3); transform: rotate(45deg); transition: transform .15s; }
+details.card[open] > summary::after { transform: rotate(-135deg); }
+details.card[open] > summary { margin-bottom: 14px; }
 .hero .card { max-width: 440px; width: 100%; padding: 36px 30px; }
 .hero .logo { width: 56px; height: 56px; border-radius: 18px; margin: 0 auto 18px; }
 

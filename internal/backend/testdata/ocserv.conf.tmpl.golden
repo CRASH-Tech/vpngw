@@ -42,8 +42,7 @@ device = vpns
 predictable-ips = false
 ipv4-network = 10.250.0.0
 ipv4-netmask = 255.255.240.0
-dns = 10.0.0.53
-default-domain = corp.lan
+# DNS comes per session from vpngw (RADIUS), for full-tunnel logins only.
 tunnel-all-dns = false
 ping-leases = false
 
