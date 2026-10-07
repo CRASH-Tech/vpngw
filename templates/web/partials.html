@@ -10,6 +10,7 @@
   <td class="num" data-sort="{{.BytesOut}}"><div>{{bytes .BytesOut}}</div><div class="faint">{{rate .RateOut}}</div></td>
   <td class="profile"><span class="tag" title="{{join .Profile.AllowStrings ", "}}">{{.Profile.ID}}</span>{{if .Group}}<div class="faint">{{.Group}}</div>{{end}}{{if .Profile.Gateway}}<div class="faint">via {{.Profile.Gateway}}</div>{{end}}</td>
   <td><div class="actions">
+    <a class="btn small" href="/admin/sessions/check?ip={{.VPNIP}}">Check</a>
     <form method="post" action="/admin/sessions/disconnect" class="inline-form" data-confirm="Disconnect session {{.VPNIP}}?">
       <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="ip" value="{{.VPNIP}}">
       <button class="btn small">Disconnect</button></form>

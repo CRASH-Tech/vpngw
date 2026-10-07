@@ -51,6 +51,7 @@ func Register(s *portal.Server, h Hooks) *Admin {
 	m := s.Mux
 	m.HandleFunc("GET /admin", s.RequireAdmin(a.sessions))
 	m.HandleFunc("GET /admin/sessions/stream", s.RequireAdmin(a.sessionsStream))
+	m.HandleFunc("GET /admin/sessions/check", s.RequireAdmin(a.sessionCheck))
 	m.HandleFunc("POST /admin/sessions/disconnect", s.RequireAdmin(a.disconnect))
 	m.HandleFunc("GET /admin/users", s.RequireAdmin(a.users))
 	m.HandleFunc("GET /admin/users/{id}", s.RequireAdmin(a.user))
@@ -358,20 +359,7 @@ func (a *Admin) status(w http.ResponseWriter, r *http.Request) {
 		"Cert": a.TLS.Info(), "Uncovered": a.TLS.Uncovered(), "Endpoints": a.Cfg.Endpoints(), "Blocks": blocks, "BlockKeys": keys, "Issuer": a.Cfg.Str("OIDC_ISSUER"),
 	}
 	if a.Hooks.FirewallCounters != nil {
-		labels := map[string]string{
-			"dropped":           "Blocked by profile",
-			"c2c_dropped":       "Blocked client to client",
-			"inbound_dropped":   "Blocked inbound to clients",
-			"tunnel_in_dropped": "Blocked from sites",
-		}
-		counters := map[string][2]uint64{}
-		for k, v := range a.Hooks.FirewallCounters() {
-			if l, ok := labels[k]; ok {
-				k = l
-			}
-			counters[k] = v
-		}
-		data["Counters"] = counters
+		data["Counters"] = a.counters()
 	}
 	if a.Hooks.Gateways != nil {
 		data["Gateways"] = a.Hooks.Gateways()
