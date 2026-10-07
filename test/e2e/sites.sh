@@ -18,7 +18,9 @@ cleanup() {
   for n in wan lan-a lan-b net-x; do docker network rm $P-$n >/dev/null 2>&1; done
 }
 cleanup
-docker network create --subnet 172.31.240.0/24 $P-wan >/dev/null
+# The path between the sites is narrower (MTU 1300) than TUNNEL_MTU + 52
+# (1312): the tunnel's outer packets must be fragmented, not lost.
+docker network create --subnet 172.31.240.0/24 -o com.docker.network.driver.mtu=1300 $P-wan >/dev/null
 # LANs without an address on the host: only the site nodes route into them.
 docker network create --subnet 10.66.0.0/23 -o com.docker.network.bridge.inhibit_ipv4=true $P-lan-a >/dev/null
 docker network create --subnet 10.77.0.0/24 -o com.docker.network.bridge.inhibit_ipv4=true $P-lan-b >/dev/null
@@ -61,6 +63,12 @@ client target lan-a 10.66.0.10 10.66.0.2
 client closed lan-a 10.66.1.10 10.66.0.1
 docker network connect --ip 10.88.0.2 $P-net-x $P-a
 client inet net-x 10.88.0.10 10.88.0.1
+# Bulk TCP targets on both sites (MTU checks).
+STATE=$(cd "$(dirname "$0")" && pwd)/.state; mkdir -p "$STATE"
+CGO_ENABLED=0 go build -C "$(dirname "$0")/fsrv" -o "$STATE/fsrv" .
+for t in target host-b; do docker cp "$STATE/fsrv" $P-$t:/fsrv >/dev/null; done
+docker exec -d $P-target /fsrv 10.66.0.10:8080
+docker exec -d $P-host-b /fsrv 10.77.0.10:8080
 
 sleep 12
 check "tunnel A<->B established" "docker logs $P-b 2>&1 | grep -q 'SITEA\] connected'"
@@ -72,6 +80,10 @@ check "site A counted the refused connection" "docker exec $P-a nft list counter
 check "host of site A reaches 10.77.0.10 behind site B (listener to connector)" "docker exec $P-target ping -c3 -W3 10.77.0.10 >/dev/null"
 check "site B returned the replies into the tunnel they came from" "docker exec $P-b ip route show table 15501 | grep -q 'default dev gp-sitea'"
 check "host of site B reaches site A's internet via TUNNEL_TRANSIT_GATEWAY" "docker exec $P-host-b ping -c3 -W3 10.88.0.10 >/dev/null"
+check "MTU: 1260-byte packets pass B->A" "docker exec $P-host-b ping -c2 -W3 -M do -s 1232 10.66.0.10 >/dev/null"
+check "MTU: larger packets get fragmentation-needed (mtu 1260)" "docker exec $P-host-b ping -c3 -W3 -M do -s 1300 10.66.0.10 2>&1 | grep -qE 'mtu ?=? ?1260|Message too long'"
+check "MTU: 10 MB over TCP from site A to site B's host" "[ \"\$(docker exec $P-host-b curl -s -m 60 -o /dev/null -w '%{size_download}' http://10.66.0.10:8080/10M)\" = 10000000 ]"
+check "MTU: 10 MB over TCP from site B to site A's host" "[ \"\$(docker exec $P-target curl -s -m 60 -o /dev/null -w '%{size_download}' http://10.77.0.10:8080/10M)\" = 10000000 ]"
 check "site B node itself does not use the tunnel" "! docker exec $P-b ping -c1 -W2 10.66.0.10 >/dev/null"
 
 [ -n "${KEEP:-}" ] || cleanup

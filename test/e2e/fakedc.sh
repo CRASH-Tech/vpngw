@@ -19,6 +19,9 @@ up)
     -e GOPROXY_TUN_ADDRESS=10.4.254.1/24 -e GOPROXY_PUSH_ROUTES=true -e GOPROXY_MASQUERADE=eth0 -e GOPROXY_MASQUERADE_IPS="10.4.254.0/24 10.255.250.1/32" \
     -e GOPROXY_PEER_VPNGW_PUBLIC_KEY="$2" -e GOPROXY_PEER_VPNGW_ROUTES=10.255.250.1/32 \
     --entrypoint sh goproxy:dev -c 'ip addr add 10.4.0.1/32 dev lo; ip addr add 10.4.5.1/32 dev lo; exec goproxy node' >/dev/null
+  # Bulk TCP target behind the site (MTU checks).
+  STATE_ABS=$(cd "$STATE" && pwd)
+  CGO_ENABLED=0 go build -C "$(dirname "$0")/fsrv" -o "$STATE_ABS/fsrv" . && docker cp "$STATE_ABS/fsrv" $NAME:/fsrv >/dev/null && docker exec -d $NAME /fsrv 10.4.0.1:8080
   echo "$KEY" | docker run --rm -i goproxy:dev pubkey
   ;;
 down) docker stop -t 1 $NAME >/dev/null 2>&1 || true ;;

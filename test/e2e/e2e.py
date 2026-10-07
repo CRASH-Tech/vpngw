@@ -302,6 +302,22 @@ def main():
         step("full tunnel (%s): DNS given to the client" % proto, ip is not None and dns_pushed(c, proto, resolv))
         disconnect(c)
         c.stop()
+    # MTU: largest packets fit, larger ones get "fragmentation needed" back
+    # (path MTU discovery) instead of vanishing, bulk TCP completes; through
+    # a site's tunnel (TUNNEL_MTU) on every protocol.
+    mtu = int(sh("docker exec vpngw cat /sys/class/net/gp-fakedc/mtu", check=False).stdout.strip() or "1260")
+    for proto in ("openvpn", "anyconnect", "ikev2"):
+        c = Client("mtu-" + proto)
+        ip = connect(c, proto, ADMIN, APASS)
+        fit = c.ex("ping", "-c", "2", "-W", "3", "-M", "do", "-s", str(mtu - 28), ALLOWED)
+        big = c.ex("ping", "-c", "3", "-W", "3", "-M", "do", "-s", str(mtu + 40), ALLOWED)
+        signalled = re.search(r"mtu ?=? ?%d|Message too long" % mtu, big.stdout + big.stderr) is not None
+        step("mtu (%s): %d-byte packets pass, larger ones get fragmentation-needed" % (proto, mtu), ip is not None and fit.returncode == 0 and signalled,
+             (big.stdout + big.stderr).strip().splitlines()[-1][:80] if (big.stdout + big.stderr).strip() else "")
+        out = c.ex("curl", "-s", "-m", "60", "-o", "/dev/null", "-w", "%{http_code} %{size_download}", "http://%s:8080/10M" % ALLOWED, timeout=90).stdout
+        step("mtu (%s): 10 MB over TCP through the tunnel" % proto, out == "200 10000000", out)
+        disconnect(c)
+        c.stop()
     # Scenario 6: session limit.
     limit = 3
     cs = [Client("limit%d" % i) for i in range(limit + 1)]

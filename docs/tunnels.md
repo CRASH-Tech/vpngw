@@ -165,6 +165,21 @@ With the `udp` transport a tunnel packet is the inner packet plus 52 bytes
 Symptoms of a too large MTU: ping works, TCP downloads stall. Example: a path
 MTU of 1320 needs `TUNNEL_MTU=1260` on both sides.
 
+What happens with packets of each size:
+
+- Inside the tunnel every interface `gp-*` has `TUNNEL_MTU`. TCP connections
+  through it get their MSS clamped to fit, and larger packets with DF set get
+  "fragmentation needed" back, so path MTU discovery works for VPN clients
+  (OpenVPN, AnyConnect, IKEv2) and routed hosts alike.
+- The tunnel's own UDP packets are sent without DF. On a path narrower than
+  `TUNNEL_MTU` + 52 they are fragmented on the way and still arrive, but more
+  slowly; if something on the path drops fragments, large packets vanish (the
+  symptoms above). Set `TUNNEL_MTU` to the path MTU minus 52 in that case.
+
+`make e2e` and `make e2e-sites` check both: 1260-byte packets pass, larger
+ones are signalled, 10 MB TCP transfers complete, also over a path narrower
+than the tunnel.
+
 ## Host requirements
 
 - `net.ipv4.conf.all.rp_filter` 0 or 2 (loose). vpngw gives each `gp-*`
