@@ -11,6 +11,7 @@ then commands (chainable):
   reissue                                 reissue own password (prints the new one)
   sessions                                admin: print sessions page rows (text)
 """
+import html
 import json
 import re
 import sys
@@ -61,18 +62,19 @@ class Portal:
         return m.group(1) if m else None
 
     def download(self, kind, login, out):
-        html = self.page()
+        page = self.page()
         if kind == "ovpn":
-            m = re.search(r'href="(/dl/[^"]+)">Download', html)
+            m = re.search(r'href="(/download/[^"]+)">Download', page)
         elif kind == "ovpn-saved":
             group = login.split("@", 1)[1]
-            m = re.search(r'href="(/dl/[^"]+)">[^<]* \(' + re.escape(group) + r'\)</a>', html)
+            m = re.search(r'href="(/download/[^"]+)">[^<]* \(' + re.escape(group) + r'\)</a>', page)
         else:
             labels = {"ps1": "Windows setup", "mobileconfig": "macOS profile", "sswan": "strongSwan profile", "swanctl": "swanctl.conf"}
-            m = re.search(r'href="(/dl/[^"]+)">' + re.escape(labels[kind]) + r' · ' + re.escape(login) + '<', html)
+            m = re.search(r'href="(/download/[^"]+)">' + re.escape(labels[kind]) + r' · ' + re.escape(login) + '<', page)
         if not m:
             raise SystemExit("download link not found for %s %s" % (kind, login))
-        r = self.get(m.group(1))
+        self.last_download = html.unescape(m.group(1))
+        r = self.get(self.last_download)
         open(out, "wb").write(r.content)
         print("saved", out, len(r.content), "bytes")
 

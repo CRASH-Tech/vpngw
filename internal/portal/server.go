@@ -85,7 +85,12 @@ func New(d Deps) (*Server, error) {
 	s.Mux.HandleFunc("POST /logout", s.requireLogin(s.handleLogout))
 	s.Mux.HandleFunc("POST /password/reissue", s.requireLogin(s.handleReissue))
 	s.Mux.HandleFunc("POST /sessions/disconnect", s.requireLogin(s.handleUserDisconnect))
-	s.Mux.HandleFunc("GET /dl/{token}", s.requireLogin(s.handleDownload))
+	s.Mux.HandleFunc("GET /download/{kind}", s.requireLogin(s.handleDownload))
+	// Links of older pages (one-time tokens).
+	s.Mux.HandleFunc("GET /dl/{token}", s.requireLogin(func(w http.ResponseWriter, r *http.Request) {
+		Flash(w, "warn", "That download link was from an older page. Download again below.")
+		http.Redirect(w, r, "/#connect", http.StatusSeeOther)
+	}))
 	return s, nil
 }
 

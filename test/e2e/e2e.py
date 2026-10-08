@@ -222,6 +222,9 @@ def main():
     saved = os.path.join(TMP, "saved.ovpn")
     p.download("ovpn-saved", login, saved)
     body = open(saved).read()
+    again = p.s.get(p.url + p.last_download, allow_redirects=False)
+    # Each OpenVPN profile carries a fresh tls-crypt-v2 key: compare the login part.
+    step("download links work more than once", again.status_code == 200 and b"<auth-user-pass>\n" + login.encode() in again.content, str(again.status_code))
     step("openvpn: saved-credentials profile names the group", '"%s (%s)"' % (HOST, GROUP) in body and "<auth-user-pass>" in body)
     step("openvpn: profile tells OpenVPN Connect there is no client certificate", "setenv CLIENT_CERT 0" in body)
     c = Client("saved")

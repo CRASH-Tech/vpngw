@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -11,11 +12,9 @@ import (
 	"vpngw/internal/config"
 	"vpngw/internal/core"
 	"vpngw/internal/policy"
-	"vpngw/internal/secret"
 	"vpngw/internal/store"
 )
 
-const downloadTTL = 10 * time.Minute
 
 // LoginView is a VPN login with its download links.
 type LoginView struct {
@@ -51,13 +50,19 @@ type portalData struct {
 	NoRoutes       bool
 }
 
-func (s *Server) newDownload(userID int64, kind string) string {
-	id := secret.RandomToken(24)
-	if err := s.Store.CreateDownload(id, userID, kind, downloadTTL); err != nil {
-		slog.Error("create download", "err", err)
-		return ""
+// downloadURL links a profile download. Links are not tokens: they work
+// for the signed-in user whenever the page is open (only the user's own
+// logins and the configured endpoints are accepted).
+func downloadURL(kind, login, host string, saved bool) string {
+	q := url.Values{}
+	if login != "" {
+		q.Set("login", login)
 	}
-	return "/dl/" + id
+	q.Set("ep", host)
+	if saved {
+		q.Set("saved", "1")
+	}
+	return "/download/" + kind + "?" + q.Encode()
 }
 
 func (s *Server) handlePortal(w http.ResponseWriter, r *http.Request) {
@@ -84,7 +89,6 @@ func (s *Server) handlePortal(w http.ResponseWriter, r *http.Request) {
 			config.IKEv2:      s.Cfg.Bool("ENABLE_IKEV2"),
 		},
 	}
-	uid := int64(0)
 	if sess.Emergency {
 		d.Sessions = s.Core.UserSessions(0, true)
 		var opts []core.LoginOption
@@ -94,7 +98,6 @@ func (s *Server) handlePortal(w http.ResponseWriter, r *http.Request) {
 		d.Logins = s.loginViews(0, opts, d.Host)
 	} else {
 		u := sess.User
-		uid = u.ID
 		d.Email, d.Groups = u.Email, s.Core.VPNGroups(u)
 		if pw, err := s.Core.RevealPassword(u); err == nil {
 			d.Password = pw
@@ -121,7 +124,7 @@ func (s *Server) handlePortal(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if d.Enabled[config.OpenVPN] {
-		d.OVPNDownload = s.newDownload(uid, "ovpn||"+d.Host)
+		d.OVPNDownload = downloadURL("ovpn", "", d.Host, false)
 	}
 	s.Render(w, r, http.StatusOK, "portal", &Page{Title: "My VPN", Nav: "portal", Data: d})
 }
@@ -132,11 +135,11 @@ func (s *Server) loginViews(uid int64, opts []core.LoginOption, host string) []L
 		v := LoginView{LoginOption: o, Downloads: map[string]string{}}
 		if uid != 0 && o.Profile != nil && s.Cfg.Bool("ENABLE_OPENVPN") {
 			// Profile with the login and password saved in it.
-			v.Downloads["ovpn"] = s.newDownload(uid, "ovpn|"+o.Login+"|"+host+"|saved")
+			v.Downloads["ovpn"] = downloadURL("ovpn", o.Login, host, true)
 		}
 		if o.Profile != nil && s.Cfg.Bool("ENABLE_IKEV2") {
 			for _, kind := range []string{"ps1", "mobileconfig", "sswan", "swanctl"} {
-				v.Downloads[kind] = s.newDownload(uid, kind+"|"+o.Login+"|"+host)
+				v.Downloads[kind] = downloadURL(kind, o.Login, host, false)
 			}
 		}
 		out = append(out, v)
@@ -178,23 +181,18 @@ func (s *Server) handleUserDisconnect(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 	sess := s.CurrentSession(r)
-	uid, kind, err := s.Store.TakeDownload(r.PathValue("token"))
-	if err != nil {
-		s.Error(w, r, http.StatusGone, "This download link has expired. Reload the portal page to get a new one.")
+	q := r.URL.Query()
+	what, login, epHost, saved := r.PathValue("kind"), q.Get("login"), q.Get("ep"), q.Get("saved") == "1"
+	if user, _ := policy.SplitLogin(login); login != "" && !strings.EqualFold(user, sess.Username) {
+		s.Error(w, r, http.StatusForbidden, "This profile belongs to another user.")
 		return
 	}
-	if (sess.Emergency && uid != 0) || (!sess.Emergency && (sess.User == nil || sess.User.ID != uid)) {
-		s.Error(w, r, http.StatusForbidden, "This download link belongs to another user.")
-		return
-	}
-	parts := strings.SplitN(kind+"||", "|", 4)
-	what, login := parts[0], parts[1]
 	// The endpoint chosen on the portal; only configured endpoints are accepted.
 	eps := s.Cfg.Endpoints()
 	host := eps[0].Host
 	var remotes []string
 	for _, e := range eps {
-		if e.Host == parts[2] {
+		if e.Host == epHost {
 			host = e.Host
 		}
 	}
@@ -213,6 +211,7 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var prof *policy.Profile
+	var err error
 	if login != "" {
 		_, group := policy.SplitLogin(login)
 		prof, err = s.Core.ProfileFor(u, group)
@@ -232,7 +231,7 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 		}
 		var saveLogin, savePassword string
 		fname = host + ".ovpn"
-		if login != "" && strings.HasPrefix(parts[3], "saved") && u != nil {
+		if login != "" && saved && u != nil {
 			pw, err := s.Core.RevealPassword(u)
 			if err != nil {
 				s.Error(w, r, http.StatusForbidden, "You have no active VPN password.")
