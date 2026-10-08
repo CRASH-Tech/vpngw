@@ -2,13 +2,16 @@
 // portal. The directory holds the files and info.txt (YAML):
 //
 //	anyconnect:
-//	  - description: Windows client
+//	  - description: Cisco Secure Client
+//	    os: windows
 //	    file: anyconnect/client.msi
-//	  - description: iOS client
+//	  - description: Cisco Secure Client
+//	    os: ios
 //	    link: https://apps.apple.com/app/...
 //
-// Top-level keys are protocols (anyconnect, openvpn, ikev2); file is
-// relative to the directory, link is an external page (an app store).
+// Top-level keys are protocols (anyconnect, openvpn, ikev2); os is one of
+// OSes; file is relative to the directory, link is an external page (an
+// app store).
 package clients
 
 import (
@@ -33,9 +36,28 @@ const InfoFile = "info.txt"
 // Item is one client: a file to download or an external link.
 type Item struct {
 	Description string `yaml:"description"`
+	OS          string `yaml:"os"`
 	File        string `yaml:"file"`
 	Link        string `yaml:"link"`
 	Size        uint64 `yaml:"-"`
+}
+
+// OSes are the operating systems of the portal's instruction tabs.
+var OSes = []string{"windows", "macos", "linux", "ios", "android"}
+
+var osAlias = map[string]string{"win": "windows", "mac": "macos", "osx": "macos", "darwin": "macos", "iphone": "ios", "ipad": "ios", "ipados": "ios"}
+
+func normOS(s string) (string, bool) {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if a, ok := osAlias[s]; ok {
+		s = a
+	}
+	for _, o := range OSes {
+		if s == o {
+			return s, true
+		}
+	}
+	return "", false
 }
 
 // Store names the app store of a link ("App Store", "Google Play", ...).
@@ -62,19 +84,6 @@ func (i Item) Name() string { return path.Base(i.File) }
 type Group struct {
 	Protocol string
 	Items    []Item
-}
-
-// Title is the protocol name as the portal shows it.
-func (g Group) Title() string {
-	switch g.Protocol {
-	case "anyconnect":
-		return "AnyConnect"
-	case "openvpn":
-		return "OpenVPN"
-	case "ikev2":
-		return "IKEv2"
-	}
-	return g.Protocol
 }
 
 // Catalog reads the directory, re-reading info.txt when it changes.
@@ -133,6 +142,12 @@ func load(dir string) ([]Group, error) {
 			it.Description = strings.TrimSpace(it.Description)
 			it.File = strings.TrimSpace(it.File)
 			it.Link = strings.TrimSpace(it.Link)
+			sys, ok := normOS(it.OS)
+			if !ok {
+				problems = append(problems, fmt.Sprintf("%s %q: os %q is not one of %s", proto, it.Description, it.OS, strings.Join(OSes, ", ")))
+				continue
+			}
+			it.OS = sys
 			switch {
 			case it.File != "" && it.Link != "":
 				problems = append(problems, fmt.Sprintf("%s %q: both file and link", proto, it.Description))
@@ -193,6 +208,22 @@ func clean(p string) (string, bool) {
 		return "", false
 	}
 	return c, true
+}
+
+// For returns the clients of a protocol for an operating system.
+func For(groups []Group, protocol, system string) []Item {
+	var out []Item
+	for _, g := range groups {
+		if g.Protocol != protocol {
+			continue
+		}
+		for _, it := range g.Items {
+			if it.OS == system {
+				out = append(out, it)
+			}
+		}
+	}
+	return out
 }
 
 // Open opens a file listed in the catalog; anything else is not found.

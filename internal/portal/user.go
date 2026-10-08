@@ -51,6 +51,11 @@ type portalData struct {
 	Clients        []clients.Group
 }
 
+// ClientsFor lists the client applications of a protocol for an OS tab.
+func (d *portalData) ClientsFor(protocol, os string) []clients.Item {
+	return clients.For(d.Clients, protocol, os)
+}
+
 // downloadURL links a profile download. Links are not tokens: they work
 // for the signed-in user whenever the page is open (only the user's own
 // logins and the configured endpoints are accepted).

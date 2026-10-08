@@ -435,7 +435,7 @@ table.sessions td.profile { max-width: 190px; overflow-wrap: anywhere; }
 .input-with-button input { flex: 1; min-width: 0; }
 
 /* Client downloads */
-.client-list { display: grid; gap: 6px; margin-top: 8px; }
+.client-list { display: grid; gap: 6px; margin: 8px 0 14px; }
 .client-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-radius: var(--radius-s); background: var(--glass); border: 1px solid var(--glass-border); }
 .client-name { min-width: 0; overflow-wrap: anywhere; }
 .client-name .faint { font-size: 12px; margin-top: 2px; }

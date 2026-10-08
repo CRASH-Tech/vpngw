@@ -166,14 +166,17 @@ named after `VPN_HOSTNAME` (e.g. `vpn.example.com.xml`) listing the VPN
 endpoints; the client stores profiles by file name, so gateways do not
 replace each other's entries.
 
-**Client downloads.** The portal's *Connect* card has a *Clients* tab with
-the installers and app store links listed in `CLIENTS_DIR/info.txt`:
+**Client downloads.** The installers and app store links listed in
+`CLIENTS_DIR/info.txt` are shown in the portal's instructions, in the tab of
+their protocol and operating system:
 
 ```yaml
 anyconnect:                       # protocol: anyconnect, openvpn or ikev2
-  - description: Windows client
+  - description: Cisco Secure Client
+    os: windows                   # windows, macos, linux, ios or android
     file: anyconnect/client.msi   # relative to CLIENTS_DIR
-  - description: iOS client
+  - description: Cisco Secure Client
+    os: ios
     link: https://apps.apple.com/app/...
 ```
 

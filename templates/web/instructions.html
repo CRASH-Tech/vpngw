@@ -30,6 +30,7 @@
 <p class="muted">Cisco Secure Client (AnyConnect) or OpenConnect.</p>
 {{template "platform-tabs" (dict "Group" "pf-ac" "Prefix" "ac-")}}
 <div class="tab-panel" id="ac-windows" data-tab-group="pf-ac">
+  {{template "client-apps" ($.ClientsFor "anyconnect" "windows")}}
   <ol class="steps">
     <li>Install <b>Cisco Secure Client</b> (AnyConnect VPN module) provided by your IT department.</li>
     <li>Fill in and click <b>Connect</b>:</li>
@@ -40,6 +41,7 @@
     (field "Password" "!the VPN password from this page" ""))}}
 </div>
 <div class="tab-panel" id="ac-macos" data-tab-group="pf-ac">
+  {{template "client-apps" ($.ClientsFor "anyconnect" "macos")}}
   <ol class="steps">
     <li>Install <b>Cisco Secure Client</b> for macOS and allow its system extension in <i>System Settings → Privacy &amp; Security</i>.</li>
     <li>Fill in and click <b>Connect</b>:</li>
@@ -50,6 +52,7 @@
     (field "Password" "!the VPN password from this page" ""))}}
 </div>
 <div class="tab-panel" id="ac-linux" data-tab-group="pf-ac">
+  {{template "client-apps" ($.ClientsFor "anyconnect" "linux")}}
   <p><b>NetworkManager</b> (package <code>network-manager-openconnect-gnome</code>): <i>Settings → Network → VPN → + → Multi-protocol VPN client (openconnect)</i></p>
   {{template "fields" (list
     (field "Name" (profileNames .Host .LoginNames) "")
@@ -61,6 +64,7 @@
   <pre class="cmd">sudo openconnect --protocol=anyconnect --user={{template "first-login" .}} {{.Host}}</pre>
 </div>
 <div class="tab-panel" id="ac-ios" data-tab-group="pf-ac">
+  {{template "client-apps" ($.ClientsFor "anyconnect" "ios")}}
   <ol class="steps">
     <li>Install <b>Cisco Secure Client</b> from the App Store.</li>
     <li><i>Connections → Add VPN Connection</i>:</li>
@@ -72,6 +76,7 @@
     (field "Password" "!the VPN password from this page" ""))}}
 </div>
 <div class="tab-panel" id="ac-android" data-tab-group="pf-ac">
+  {{template "client-apps" ($.ClientsFor "anyconnect" "android")}}
   <ol class="steps">
     <li>Install <b>Cisco Secure Client</b> (or <b>OpenConnect</b>) from Google Play.</li>
     <li><i>Connections → Add New VPN Connection</i>:</li>
@@ -99,6 +104,7 @@
 {{end}}
 {{template "platform-tabs" (dict "Group" "pf-ovpn" "Prefix" "ovpn-")}}
 <div class="tab-panel" id="ovpn-windows" data-tab-group="pf-ovpn">
+  {{template "client-apps" ($.ClientsFor "openvpn" "windows")}}
   <ol class="steps">
     <li>Install <a href="https://openvpn.net/client/" rel="noopener">OpenVPN Connect</a>.</li>
     <li>Import the downloaded <code>.ovpn</code> file (<i>Upload file</i>) and connect. Without saved credentials, enter:</li>
@@ -106,6 +112,7 @@
   {{template "fields" (list (field "Username" .LoginNames "") (field "Password" "!the VPN password from this page" ""))}}
 </div>
 <div class="tab-panel" id="ovpn-macos" data-tab-group="pf-ovpn">
+  {{template "client-apps" ($.ClientsFor "openvpn" "macos")}}
   <ol class="steps">
     <li>Install <a href="https://openvpn.net/client/" rel="noopener">OpenVPN Connect</a> (or Tunnelblick).</li>
     <li>Open the downloaded <code>.ovpn</code> file and import it, then connect:</li>
@@ -113,12 +120,14 @@
   {{template "fields" (list (field "Username" .LoginNames "") (field "Password" "!the VPN password from this page" ""))}}
 </div>
 <div class="tab-panel" id="ovpn-linux" data-tab-group="pf-ovpn">
+  {{template "client-apps" ($.ClientsFor "openvpn" "linux")}}
   <p>OpenVPN 2.6 or newer is required (tls-crypt-v2):</p>
   <pre class="cmd">sudo openvpn --config {{.Host}}.ovpn</pre>
   <p class="faint">Or import into NetworkManager: <code>nmcli connection import type openvpn file {{.Host}}.ovpn</code>, then:</p>
   {{template "fields" (list (field "User name" .LoginNames "") (field "Password" "!the VPN password from this page" ""))}}
 </div>
 <div class="tab-panel" id="ovpn-ios" data-tab-group="pf-ovpn">
+  {{template "client-apps" ($.ClientsFor "openvpn" "ios")}}
   <ol class="steps">
     <li>Install <b>OpenVPN Connect</b> from the App Store.</li>
     <li>Open the downloaded <code>.ovpn</code> file and choose <i>Open in OpenVPN</i>, then:</li>
@@ -126,6 +135,7 @@
   {{template "fields" (list (field "Username" .LoginNames "") (field "Password" "!the VPN password from this page" ""))}}
 </div>
 <div class="tab-panel" id="ovpn-android" data-tab-group="pf-ovpn">
+  {{template "client-apps" ($.ClientsFor "openvpn" "android")}}
   <ol class="steps">
     <li>Install <b>OpenVPN Connect</b> from Google Play.</li>
     <li>Import the downloaded <code>.ovpn</code> file, then:</li>
@@ -145,6 +155,7 @@
 <p class="muted">Built-in IKEv2 clients (EAP-MSCHAPv2). A ready profile is the easiest way; the tables show what to enter for a manual setup. Always keep the server certificate check on.</p>
 {{template "platform-tabs" (dict "Group" "pf-ike" "Prefix" "ike-")}}
 <div class="tab-panel" id="ike-windows" data-tab-group="pf-ike">
+  {{template "client-apps" ($.ClientsFor "ikev2" "windows")}}
   <h3>Recommended: setup script</h3>
   {{template "ikev2-downloads" (dict "Logins" .Logins "Kind" "ps1" "Label" "Windows setup")}}
   <ol class="steps mt-8">
@@ -170,6 +181,7 @@
   </details>
 </div>
 <div class="tab-panel" id="ike-macos" data-tab-group="pf-ike">
+  {{template "client-apps" ($.ClientsFor "ikev2" "macos")}}
   <h3>Recommended: profile</h3>
   {{template "ikev2-downloads" (dict "Logins" .Logins "Kind" "mobileconfig" "Label" "macOS profile")}}
   <ol class="steps mt-8">
@@ -189,6 +201,7 @@
   </details>
 </div>
 <div class="tab-panel" id="ike-linux" data-tab-group="pf-ike">
+  {{template "client-apps" ($.ClientsFor "ikev2" "linux")}}
   <p><b>NetworkManager</b> (package <code>network-manager-strongswan</code>): <i>Settings → Network → VPN → + → IPsec/IKEv2 (strongswan)</i></p>
   {{template "fields" (list
     (field "Name" (profileNames .Host .LoginNames) "")
@@ -203,6 +216,7 @@
   {{template "ikev2-downloads" (dict "Logins" .Logins "Kind" "swanctl" "Label" "swanctl.conf")}}
 </div>
 <div class="tab-panel" id="ike-ios" data-tab-group="pf-ike">
+  {{template "client-apps" ($.ClientsFor "ikev2" "ios")}}
   <h3>Recommended: profile</h3>
   <p class="muted">Open this page on the iPhone/iPad and download:</p>
   {{template "ikev2-downloads" (dict "Logins" .Logins "Kind" "mobileconfig" "Label" "iOS profile")}}
@@ -224,6 +238,7 @@
   </details>
 </div>
 <div class="tab-panel" id="ike-android" data-tab-group="pf-ike">
+  {{template "client-apps" ($.ClientsFor "ikev2" "android")}}
   <h3>Recommended: strongSwan app</h3>
   <p class="muted">Install the <b>strongSwan VPN Client</b> from Google Play, then download and open the profile:</p>
   {{template "ikev2-downloads" (dict "Logins" .Logins "Kind" "sswan" "Label" "strongSwan profile")}}
@@ -253,12 +268,10 @@
 </div>
 {{end}}
 
-{{define "clients"}}
-<p class="muted">VPN client applications. Install the one for your protocol and device, then follow its tab.</p>
-{{range .Clients}}
-<h3 class="mt-16">{{.Title}}</h3>
+{{/* Client applications from CLIENTS_DIR/info.txt for one protocol and OS. */}}
+{{define "client-apps"}}{{if .}}
 <div class="client-list">
-  {{range .Items}}
+  {{range .}}
   <div class="client-row">
     <div class="client-name">{{.Description}}{{if .File}}<div class="faint mono">{{.Name}} · {{bytes .Size}}</div>{{end}}</div>
     {{if .File}}<a class="btn small primary" href="/clients/{{.File}}" download>Download</a>
@@ -266,5 +279,4 @@
   </div>
   {{end}}
 </div>
-{{end}}
-{{end}}
+{{end}}{{end}}

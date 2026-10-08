@@ -1,14 +1,26 @@
+# VPN clients offered in the portal, shown in the protocol's tab for the
+# operating system (os: windows, macos, linux, ios, android).
+# file: an installer in this directory; link: an app store or download page.
 anyconnect:
-  - description: MacOS client
-    file: anyconnect/cisco-secure-client-macos-5.1.4.74-predeploy-k9.dmg 
-  - description: Windows client
+  - description: Cisco Secure Client
+    os: macos
+    file: anyconnect/cisco-secure-client-macos-5.1.4.74-predeploy-k9.dmg
+  - description: Cisco Secure Client
+    os: windows
     file: anyconnect/cisco-secure-client-win-5.1.4.74-core-vpn-predeploy-k9.msi
-  - description: IOS client
+  - description: OpenConnect GUI
+    os: windows
+    file: anyconnect/openconnect-gui-1.6.1-win64.exe
+  - description: Cisco Secure Client
+    os: ios
     link: https://apps.apple.com/app/cisco-anyconnect/id1135064690
-  - description: Android client
+  - description: Cisco Secure Client
+    os: android
     link: https://play.google.com/store/apps/details?id=com.cisco.anyconnect.vpn.android.avf
 openvpn:
-  - description: MacOS client
+  - description: OpenVPN Connect
+    os: macos
     file: openvpn/openvpn-connect-3.7.1.5558_signed.dmg
-  - description: Windows client
-    file: openvpn/openconnect-gui-1.6.1-win64.exe
+  - description: OpenVPN Connect
+    os: windows
+    file: openvpn/openvpn-connect-v3-windows.msi
