@@ -44,7 +44,10 @@ type destCheck struct {
 	SiteUp  bool
 	SiteRx  time.Time // last packet from the site
 	OK      bool
-	Verdict string
+	Verdict string // the problem, if any
+	Path    string // where the packet goes, in words
+	Note    string // detail under the path
+	Tech    string // kernel route, as a tooltip
 }
 
 // sessionCheck shows, for one live session, the kernel's firewall entry
@@ -123,25 +126,46 @@ func (a *Admin) sessionCheck(w http.ResponseWriter, r *http.Request) {
 		if st, ok := sites[d.Route.Dev]; ok {
 			d.Site, d.SiteUp, d.SiteRx = st.name, st.up, st.rx
 		}
+		via := d.Route.Dev
+		if d.Route.Via != "" {
+			via = d.Route.Via + " (" + d.Route.Dev + ")"
+		}
+		d.Tech = "dev " + d.Route.Dev
+		if d.Route.Via != "" {
+			d.Tech += " via " + d.Route.Via
+		}
+		if d.Route.Table != "" {
+			d.Tech += ", table " + d.Route.Table
+		}
+		if fw.Mark != "" {
+			d.Tech += ", mark " + fw.Mark
+		}
+		switch {
+		case d.Route.Error != "":
+			d.Path = "nowhere"
+		case d.Site != "":
+			d.Path = "tunnel to site " + d.Site
+			if d.Label == "internet" {
+				d.Note = d.Site + " must allow 0.0.0.0/0 for this gateway"
+			}
+		case strings.HasPrefix(d.Route.Dev, "gp-"):
+			d.Path = "tunnel " + d.Route.Dev
+		case d.Route.Local:
+			d.Path, d.Note = "this site's network", "host route via "+via
+		default:
+			d.Path, d.Note = "this gateway's internet", "via "+via
+		}
 		switch {
 		case !d.Allowed:
-			d.Verdict = "blocked: not in the networks of this login"
+			d.Verdict = "not in the networks of this login"
 		case !fw.InFirewall:
-			d.Verdict = "blocked: the session is missing in the firewall"
+			d.Verdict = "the session is missing in the firewall"
 		case d.Route.Error != "":
-			d.Verdict = "no route: " + d.Route.Error + " (exit site down or not found)"
-		case d.Route.Local && d.Site == "":
-			d.OK, d.Verdict = true, "network of this site: through the host ("+d.Route.Dev+")"
+			d.Verdict = "no route (" + d.Route.Error + "): exit site down or not found"
 		case d.Site != "" && !d.SiteUp:
 			d.Verdict = "site " + d.Site + " is not connected"
-		case d.Site != "" && d.Label == "internet":
-			d.OK, d.Verdict = true, "into site "+d.Site+"; it must allow 0.0.0.0/0 for this gateway"
-		case d.Site != "":
-			d.OK, d.Verdict = true, "into site "+d.Site
-		case strings.HasPrefix(d.Route.Dev, "gp-"):
-			d.OK, d.Verdict = true, "into tunnel "+d.Route.Dev
 		default:
-			d.OK, d.Verdict = true, "through the host ("+d.Route.Dev+")"
+			d.OK = true
 		}
 	}
 	gw := "host default gateway"

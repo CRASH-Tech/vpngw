@@ -37,16 +37,16 @@
     </form>
   </div>
   <div class="table-wrap"><table>
-    <thead><tr><th>Destination</th><th>Allowed</th><th>Route on this gateway</th><th>Site</th><th>Result</th></tr></thead>
+    <thead><tr><th>Destination</th><th>Allowed</th><th>Goes</th><th>Result</th></tr></thead>
     <tbody>
     {{range $d.Dests}}<tr>
       <td><span class="mono">{{.Addr}}</span> <div class="faint">{{.Label}}</div></td>
       <td>{{if .Allowed}}<span class="pill ok">yes</span>{{else}}<span class="pill bad">no</span>{{end}}</td>
-      <td class="mono">{{if .Route.Error}}<span class="pill bad">{{.Route.Error}}</span>{{else}}dev {{.Route.Dev}}{{if .Route.Via}} via {{.Route.Via}}{{end}}{{if .Route.Table}} <span class="faint">table {{.Route.Table}}</span>{{end}}{{end}}</td>
-      <td>{{if .Site}}{{if .SiteUp}}<span class="pill ok">{{.Site}} up</span>{{else}}<span class="pill bad">{{.Site}} down</span>{{end}}{{if not (isZero .SiteRx)}} <div class="faint">last packet {{ago .SiteRx}}</div>{{end}}{{else}}<span class="faint">—</span>{{end}}</td>
-      <td>{{if .OK}}<span class="pill ok">ok</span>{{else}}<span class="pill bad">problem</span>{{end}} {{.Verdict}}</td>
+      <td title="{{.Tech}}">{{.Path}}{{if .Site}} {{if .SiteUp}}<span class="pill ok">up</span>{{else}}<span class="pill bad">down</span>{{end}}{{end}}
+        {{if .Note}}<div class="faint">{{.Note}}</div>{{end}}{{if and .Site (not (isZero .SiteRx))}}<div class="faint">last packet from it {{ago .SiteRx}}</div>{{end}}</td>
+      <td>{{if .OK}}<span class="pill ok">ok</span>{{else}}<span class="pill bad">problem</span> {{.Verdict}}{{end}}</td>
     </tr>{{end}}
     </tbody></table></div>
-  <p class="faint mt-8">This is how the gateway forwards the client's packets. Past it, a site must allow them (its ALLOW for this gateway) and have a route back; for the client side, check that its VPN routes include the destination.</p>
+  <p class="faint mt-8">How this gateway forwards the client's packets; hover a route for the kernel details. Beyond it, a site must allow them (its ALLOW for this gateway).</p>
 </section>
 {{end}}
