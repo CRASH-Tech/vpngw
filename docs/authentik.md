@@ -21,6 +21,29 @@ vpnDNS:               # optional: DNS servers pushed to clients
 vpnDomain: corp.lan   # optional: DNS search domain
 ```
 
+A group can also send chosen **sites** through another site (domain proxy):
+
+```yaml
+vpnDomains:           # names and their subdomains
+  - youtube.com
+  - googlevideo.com
+vpnGateway: lat       # the site their traffic leaves through
+vpnDNS:               # servers that resolve them, queried through vpnGateway
+  - 8.8.8.8
+vpnRoutes:            # optional here: networks as usual
+  - 10.4.0.0/16
+```
+
+With `vpnDomains` the client gets the gateway's own DNS server. It answers
+the listed names with addresses from `VPN_DOMAIN_POOL` (default
+`198.18.0.0/16`, routed to the client), resolves the real addresses with
+`vpnDNS` through `vpnGateway`, and the gateway forwards the connections
+there. Other names are resolved by the gateway's resolvers (`VPN_DNS` or
+the host's) and their traffic does not enter the tunnel. `vpnDNS` is not
+given to the client in this case. This works only with the group in the
+login (`alice@vpn-proxy`); the plain login ignores `vpnDomains`.
+Browsers with their own DNS (DNS over HTTPS) bypass it.
+
 `vpnRoutes: [0.0.0.0/0]` means full tunnel. Subnets behind tunnel peers
 (remote sites) are reached through their tunnels without any `vpnGateway`;
 `vpnGateway` names the peer that carries the group's *other* traffic, e.g.
@@ -29,8 +52,8 @@ the gateway's default route. A single string (`vpnRoutes: 10.4.0.0/16`)
 or a comma separated string is accepted as well.
 
 Users pick the group when connecting: the VPN login is `username@group`
-(for example `alice@vpn-dc1`). Only groups that have `vpnRoutes` can be
-used. The plain login (`alice`) gets the networks of all her groups
+(for example `alice@vpn-dc1`). Only groups that have `vpnRoutes` or
+`vpnDomains` can be used. The plain login (`alice`) gets the networks of all her groups
 together, but never `0.0.0.0/0` and no `vpnGateway`: internet access
 through the VPN needs the group in the login (`alice@vpn-internet`).
 
@@ -64,9 +87,12 @@ result = {}
 for group in groups:
     attrs = group.attributes or {}
     routes = as_list(attrs.get("vpnRoutes"))
-    if not routes:
+    domains = as_list(attrs.get("vpnDomains"))
+    if not routes and not domains:
         continue
     entry = {"vpnRoutes": routes}
+    if domains:
+        entry["vpnDomains"] = domains
     if attrs.get("vpnGateway"):
         entry["vpnGateway"] = str(attrs.get("vpnGateway"))
     if attrs.get("vpnDNS"):

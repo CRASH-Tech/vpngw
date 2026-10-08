@@ -208,3 +208,44 @@ func TestDNSOnlyForFullTunnel(t *testing.T) {
 		t.Fatalf("full tunnel gets DNS: %v %q", full.DNS, full.Domain)
 	}
 }
+
+func TestDomains(t *testing.T) {
+	claim, err := ParseClaim([]byte(`{
+		"vpn-proxy": {"vpnRoutes": ["10.1.0.0/16"], "vpnDomains": ["*.YouTube.com.", "googlevideo.com", "bad!domain.com"], "vpnDNS": ["8.8.8.8"], "vpnGateway": "lat"},
+		"vpn-only": {"vpnDomains": "example.org"},
+		"vpn-lat": {"vpnRoutes": ["10.4.0.0/16"]}
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := Resolve("vpn-proxy", claim, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(p.Domains, " ") != "googlevideo.com youtube.com" || len(p.Upstream) != 1 || len(p.DNS) != 0 || len(p.Warnings) != 1 {
+		t.Fatalf("domains: %+v", p)
+	}
+	pool := netip.MustParsePrefix("198.18.0.0/16")
+	id := p.ID
+	p.WithDomainProxy(pool, netip.MustParseAddr("198.18.0.1"))
+	if p.ID == id || len(p.DNS) != 1 || p.DNS[0].String() != "198.18.0.1" || len(p.Allow) != 2 || len(p.Networks()) != 1 || p.FullTunnel {
+		t.Fatalf("with pool: %+v", p)
+	}
+	if !MatchDomain(p.Domains, "www.youtube.com.") || !MatchDomain(p.Domains, "YOUTUBE.COM") || MatchDomain(p.Domains, "notyoutube.com") {
+		t.Fatal("match")
+	}
+	// A group with only domains is a valid login.
+	if p, err := Resolve("vpn-only", claim, nil, ""); err != nil || len(p.Allow) != 0 || len(p.Domains) != 1 {
+		t.Fatalf("domains only: %+v %v", p, err)
+	}
+	// The plain login never gets domains.
+	if p, err := Resolve("", claim, nil, ""); err != nil || len(p.Domains) != 0 || len(p.Upstream) != 0 {
+		t.Fatalf("plain: %+v %v", p, err)
+	}
+	// No pool: domains are dropped with a warning.
+	p, _ = Resolve("vpn-proxy", claim, nil, "")
+	p.WithDomainProxy(netip.Prefix{}, netip.Addr{})
+	if len(p.Domains) != 0 || len(p.DNS) != 0 {
+		t.Fatalf("no pool: %+v", p)
+	}
+}

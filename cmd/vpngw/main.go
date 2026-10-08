@@ -27,6 +27,7 @@ import (
 	"vpngw/internal/backend/strongswan"
 	"vpngw/internal/config"
 	"vpngw/internal/core"
+	"vpngw/internal/dnsproxy"
 	"vpngw/internal/firewall"
 	gpkeys "vpngw/internal/goproxy/keys"
 	"vpngw/internal/logx"
@@ -201,7 +202,14 @@ func run() error {
 	if os.Getenv("TUNNEL_EXIT_NETWORKS") != "" {
 		slog.Warn("TUNNEL_EXIT_NETWORKS is ignored: set what each site may reach with TUNNEL_PEER_<NAME>_ALLOW")
 	}
+	// Domain proxy (vpnDomains): the gateway's DNS server and its pool.
+	domainPool, domainDNS := cfg.DomainPool()
+	dnsPort := 0
+	if cfg.VPNEnabled() && domainPool.IsValid() {
+		dnsPort = dnsproxy.Port
+	}
 	fw := firewall.New(firewall.Options{Pools: prefixes(cfg), EgressIface: cfg.Str("VPN_EGRESS_IFACE"),
+		DomainPool: domainPool, DNSServer: domainDNS, DNSPort: dnsPort,
 		ClientToClient: cfg.Bool("CLIENT_TO_CLIENT"), DockerCompat: cfg.Bool("DOCKER_COMPAT"),
 		Resolve: func(gw string) firewall.Target {
 			if p, ok := tun.Find(gw); ok {
@@ -270,6 +278,39 @@ func run() error {
 	}
 
 	c := core.New(cfg, st, master, box, oc, fw)
+	var dp *dnsproxy.Server
+	if dnsPort != 0 {
+		system := dnsproxy.SystemResolvers()
+		dp = &dnsproxy.Server{
+			Pool: domainPool,
+			Lookup: func(ip netip.Addr) (dnsproxy.Policy, bool) {
+				s, ok := c.SessionByIP(ip)
+				if !ok || s.Profile == nil || len(s.Profile.Domains) == 0 {
+					return dnsproxy.Policy{}, false
+				}
+				p := s.Profile
+				return dnsproxy.Policy{Domains: p.Domains, Upstream: p.Upstream, Gateway: p.Gateway, Mark: fw.GatewayMark(p.Gateway)}, true
+			},
+			Forwarders: func() []string {
+				if dns := cfg.DNS(); len(dns) > 0 {
+					out := make([]string, len(dns))
+					for i, a := range dns {
+						out[i] = net.JoinHostPort(a.String(), "53")
+					}
+					return out
+				}
+				return system
+			},
+			Map:   fw.MapDomain,
+			Unmap: fw.UnmapDomain,
+		}
+		if err := dp.Start(ctx); err != nil {
+			// The rest of the gateway works; vpnDomains names do not resolve.
+			slog.Error("domain proxy DNS server cannot start: vpnDomains do not work", "port", dnsproxy.Port, "err", err)
+		} else {
+			slog.Info("domain proxy ready", "pool", domainPool, "dns", domainDNS, "resolvers", system)
+		}
+	}
 
 	// 4. Backends (only with user VPN).
 	configs := backend.NewConfigs(st)
@@ -400,7 +441,13 @@ func run() error {
 		EgressIface:      fw.EgressIface,
 		StrongswanConns:  strongswanConns(sw),
 		Tunnels:          tun,
-		PeerRoutes:       fw.PeerRoutesStatus,
+		DomainMappings: func() []dnsproxy.Mapping {
+			if dp == nil {
+				return nil
+			}
+			return dp.Mappings()
+		},
+		PeerRoutes: fw.PeerRoutesStatus,
 	})
 	health := &healthHandler{st: st, procs: procs, oc: oc, core: c, tls: tlsm}
 	srv.Mux.Handle("GET /healthz", health)

@@ -30,6 +30,7 @@ at interfaces by hand. Routing applies to VPN clients and
 | to a network behind a site | into that site's tunnel — for **every** client whose profile allows the destination (the firewall still decides) |
 | anything else, no `vpnGateway` | the host's default gateway |
 | anything else, `vpnGateway: <site name>` | that site's tunnel (the site must be an internet exit) |
+| a `vpnDomains` name (domain proxy) | `vpnGateway` as above; the gateway resolves the name with `vpnDNS` through it too |
 
 The two sides mirror each other: what is *behind* site B for A is what B
 *allows* A, and vice versa. *Tunnels → Other side* prints the environment for

@@ -74,9 +74,11 @@ var Defs = []Def{
 	{Key: "EMERGENCY_PASS", Required: true, Kind: Secret, Group: "Admin", Restart: true},
 	{Key: "EMERGENCY_ROUTES", Default: "0.0.0.0/0", Group: "Admin", Help: "Networks the local administrator may reach."},
 	{Key: "EMERGENCY_GATEWAY", Group: "Admin", Help: "Tunnel peer for the administrator's internet."},
+	{Key: "EMERGENCY_DOMAINS", Group: "Admin", Help: "Domains the administrator reaches through EMERGENCY_GATEWAY (like vpnDomains)."},
 
 	{Key: "VPN_POOLS", Default: "anyconnect=10.250.0.0/20,openvpn=10.250.16.0/20,ikev2=10.250.32.0/20", Group: "Network", Restart: true, Help: "Client address pool per protocol."},
 	{Key: "VPN_EGRESS_IFACE", Group: "Network", Help: "NAT interface. Empty: default route."},
+	{Key: "VPN_DOMAIN_POOL", Default: "198.18.0.0/16", Group: "Network", Restart: true, Help: "Addresses the gateway's DNS gives to vpnDomains names; the first one is the DNS server."},
 	{Key: "VPN_DNS", Group: "Network", Help: "DNS servers for clients without group DNS."},
 	{Key: "VPN_DNS_DOMAIN", Group: "Network", Help: "DNS search domain."},
 	{Key: "VPN_FULL_TUNNEL_DNS", Default: "1.1.1.1 1.0.0.1", Group: "Network", Help: "DNS for full-tunnel groups without vpnDNS and VPN_DNS. Empty: none."},
@@ -269,6 +271,17 @@ func Validate(d *Def, v string) error {
 		return nil
 	}
 	switch d.Key {
+	case "VPN_DOMAIN_POOL":
+		p, err := netip.ParsePrefix(v)
+		if err != nil || !p.Addr().Is4() || p.Bits() < 8 || p.Bits() > 24 {
+			return errors.New("an IPv4 network from /8 to /24, e.g. 198.18.0.0/16")
+		}
+	case "EMERGENCY_DOMAINS":
+		for _, item := range SplitList(v) {
+			if _, err := policy.NormalizeDomain(item); err != nil {
+				return err
+			}
+		}
 	case "TUNNEL_TRANSPORT":
 		if v != "udp" && v != "aead" && v != "tls" {
 			return errors.New("udp, aead or tls")
@@ -428,6 +441,21 @@ func CheckEnv(environ []string) []string {
 				}
 				problems = append(problems, msg)
 				break
+			}
+		}
+	}
+	env := map[string]string{}
+	for _, kv := range environ {
+		k, v, _ := strings.Cut(kv, "=")
+		env[k] = strings.TrimSpace(v)
+	}
+	if dp, err := netip.ParsePrefix(env["VPN_DOMAIN_POOL"]); err == nil {
+		if pools, err := ParsePools(env["VPN_POOLS"]); err == nil {
+			for _, p := range pools {
+				if p.Overlaps(dp) {
+					problems = append(problems, fmt.Sprintf("VPN_DOMAIN_POOL: overlaps the client pool %s", p))
+					break
+				}
 			}
 		}
 	}
@@ -705,6 +733,22 @@ func (c *Config) prefixes(key string) []netip.Prefix {
 		}
 	}
 	return out
+}
+
+// DomainPool returns the domain proxy pool and its DNS server address (the
+// first host); invalid when unset or overlapping a client pool.
+func (c *Config) DomainPool() (netip.Prefix, netip.Addr) {
+	p, err := netip.ParsePrefix(c.Str("VPN_DOMAIN_POOL"))
+	if err != nil || !p.Addr().Is4() || p.Bits() > 24 {
+		return netip.Prefix{}, netip.Addr{}
+	}
+	p = p.Masked()
+	for _, pool := range c.Pools() {
+		if pool.Overlaps(p) {
+			return netip.Prefix{}, netip.Addr{}
+		}
+	}
+	return p, p.Addr().Next()
 }
 
 // DNS returns the default DNS servers.

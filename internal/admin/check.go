@@ -3,6 +3,7 @@ package admin
 import (
 	"net/http"
 	"net/netip"
+	"sort"
 	"strings"
 	"time"
 
@@ -18,6 +19,7 @@ var counterLabels = map[string]string{
 	"c2c_dropped":       "Blocked client to client",
 	"inbound_dropped":   "Blocked inbound to clients",
 	"tunnel_in_dropped": "Blocked from sites",
+	"domain_unmapped":   "Domain addresses not resolved",
 }
 
 func (a *Admin) counters() map[string][2]uint64 {
@@ -39,6 +41,7 @@ type destCheck struct {
 	Addr    netip.Addr   // address the route is looked up for
 	Net     netip.Prefix // network shown (zero: the address itself)
 	Label   string
+	Domain  string // a vpnDomains name; Addr is its real address
 	Allowed bool
 	Route   firewall.RouteDiag
 	Site    string // tunnel site the route uses
@@ -102,6 +105,19 @@ func (a *Admin) sessionCheck(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	// Names of vpnDomains the gateway resolved for this login's gateway.
+	if len(s.Profile.Domains) > 0 && a.Hooks.DomainMappings != nil {
+		ms := a.Hooks.DomainMappings()
+		sort.Slice(ms, func(i, j int) bool { return ms[i].Used.After(ms[j].Used) })
+		n := 0
+		for _, m := range ms {
+			if n >= 10 || m.Gateway != s.Profile.Gateway || !m.Real.IsValid() || !policy.MatchDomain(s.Profile.Domains, m.Name) {
+				continue
+			}
+			dests = append(dests, destCheck{Addr: m.Real, Domain: m.Name, Label: m.Addr.String() + " → " + m.Real.String()})
+			n++
+		}
+	}
 	sites := map[string]struct {
 		name string
 		up   bool
@@ -128,6 +144,9 @@ func (a *Admin) sessionCheck(w http.ResponseWriter, r *http.Request) {
 			if p.Contains(d.Addr) {
 				d.Allowed = true
 			}
+		}
+		if d.Domain != "" {
+			d.Allowed = true // through its domain pool address
 		}
 		d.Route = a.Core.FW.DiagnoseRoute(d.Addr, fw.Mark)
 		if st, ok := sites[d.Route.Dev]; ok {

@@ -16,6 +16,7 @@ import (
 
 	"vpngw/internal/config"
 	"vpngw/internal/core"
+	"vpngw/internal/dnsproxy"
 	"vpngw/internal/policy"
 	"vpngw/internal/portal"
 	"vpngw/internal/store"
@@ -37,6 +38,8 @@ type Hooks struct {
 	// installed peer subnets (prefix → interface or "unreachable").
 	Tunnels    *tunnels.Manager
 	PeerRoutes func() map[string]string
+	// DomainMappings lists the names the domain proxy has resolved.
+	DomainMappings func() []dnsproxy.Mapping
 }
 
 // Admin holds the admin handlers.

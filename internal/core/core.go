@@ -6,6 +6,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/netip"
@@ -198,11 +199,12 @@ func (c *Core) ProfileFor(u *store.User, group string) (*policy.Profile, error) 
 		if group != "" {
 			return nil, fmt.Errorf("the emergency administrator has no groups; log in as %s", c.Cfg.Str("EMERGENCY_USER"))
 		}
-		p, err := policy.Build("", []policy.GroupRoutes{{Routes: c.Cfg.List("EMERGENCY_ROUTES"), Gateway: c.Cfg.Str("EMERGENCY_GATEWAY")}}, dns, domain)
+		p, err := policy.Build("", []policy.GroupRoutes{{Routes: c.Cfg.List("EMERGENCY_ROUTES"), Gateway: c.Cfg.Str("EMERGENCY_GATEWAY"),
+			Domains: c.Cfg.List("EMERGENCY_DOMAINS")}}, dns, domain)
 		if err != nil {
 			return nil, err
 		}
-		return p.WithLocalGateway(c.Cfg.IsSelf).WithFullTunnelDNS(c.Cfg.Addrs("VPN_FULL_TUNNEL_DNS")), nil
+		return c.finish(p)
 	}
 	claim, err := policy.ParseClaim(json.RawMessage(u.VPNClaim))
 	if err != nil {
@@ -212,7 +214,18 @@ func (c *Core) ProfileFor(u *store.User, group string) (*policy.Profile, error) 
 	if err != nil {
 		return nil, err
 	}
-	return p.WithLocalGateway(c.Cfg.IsSelf).WithFullTunnelDNS(c.Cfg.Addrs("VPN_FULL_TUNNEL_DNS")), nil
+	return c.finish(p)
+}
+
+// finish applies the gateway's own settings to a profile: a vpnGateway
+// naming this node, full-tunnel DNS and the domain proxy pool.
+func (c *Core) finish(p *policy.Profile) (*policy.Profile, error) {
+	pool, dnsServer := c.Cfg.DomainPool()
+	p = p.WithLocalGateway(c.Cfg.IsSelf).WithFullTunnelDNS(c.Cfg.Addrs("VPN_FULL_TUNNEL_DNS")).WithDomainProxy(pool, dnsServer)
+	if len(p.Allow) == 0 {
+		return nil, errors.New("no routes")
+	}
+	return p, nil
 }
 
 // AvailableLogins lists the VPN logins of a user with profiles: the plain

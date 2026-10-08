@@ -311,7 +311,32 @@ def main():
          "local %s via %s, other %s via %s" % (local, "host" if before == mid else "exit", other, "exit" if mid != after else "host"))
     disconnect(c)
     c.stop()
-    a.post("/admin/settings", {"reset_TUNNEL_LOCAL_NETWORKS": "1", "reset_EMERGENCY_GATEWAY": "1"})
+    # Domain proxy (vpnDomains): the gateway's DNS gives listed names pool
+    # addresses; their connections leave through the exit site, other names
+    # resolve normally and stay outside the tunnel.
+    a.post("/admin/settings", {"reset_TUNNEL_LOCAL_NETWORKS": "1", "v_EMERGENCY_ROUTES": "10.4.0.0/16", "v_EMERGENCY_DOMAINS": "speed.cloudflare.com"})
+    a.download("ovpn", "", os.path.join(TMP, "profile.ovpn"))
+    pool = "198.18."
+    for proto in ("openvpn", "anyconnect", "ikev2"):
+        c = Client("domains-" + proto)
+        ip = connect(c, proto, ADMIN, APASS)
+        dig = lambda name: (c.ex("dig", "+short", "+time=3", "@198.18.0.1", name, "A").stdout.split() or [""])[-1]
+        fake, other = dig("speed.cloudflare.com"), dig("www.google.com")
+        before = nat()
+        code = c.ex("curl", "-s", "-m", "20", "-o", "/dev/null", "-w", "%{http_code}", "--resolve", "speed.cloudflare.com:443:" + fake,
+                    "https://speed.cloudflare.com/__down?bytes=1000").stdout
+        after = nat()
+        routed = c.ex("ip", "route", "get", "8.8.8.8").stdout
+        step("domains (%s): listed name gets a pool address and goes through the exit site" % proto,
+             ip is not None and fake.startswith(pool) and code == "200" and before != after, "%s %s %s" % (ip, fake, code))
+        step("domains (%s): other names resolve normally, other traffic stays outside the tunnel" % proto,
+             bool(other) and not other.startswith(pool) and "tun0" not in routed and "10.250." not in routed, "%s / %s" % (other, routed.strip()))
+        if proto == "anyconnect":
+            sys_fake = c.ex("sh", "-c", "getent ahostsv4 speed.cloudflare.com | head -1").stdout.split()
+            step("domains (anyconnect): the client uses the gateway's DNS", bool(sys_fake) and sys_fake[0].startswith(pool), " ".join(sys_fake[:1]))
+        disconnect(c)
+        c.stop()
+    a.post("/admin/settings", {"reset_EMERGENCY_ROUTES": "1", "reset_EMERGENCY_DOMAINS": "1", "reset_EMERGENCY_GATEWAY": "1"})
     # vpnGateway naming this node itself: the host's default route.
     page = a.get("/admin/tunnels").text
     m = re.search(r"<dt>Name</dt><dd class=\"mono\">([^<]+)</dd>", page)

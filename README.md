@@ -27,6 +27,9 @@ application generates it, starts the servers and reloads them.
 - Tunnels to remote sites (embedded goproxy): subnets behind each site are
   routed into its tunnel for every client allowed to reach them; `vpnGateway`
   sends a group's internet through a chosen site — see [docs/tunnels.md](docs/tunnels.md).
+- Domain proxy: a group with `vpnDomains` sends only those sites through its
+  `vpnGateway`. The gateway's DNS answers them with addresses of a routed pool
+  and forwards their connections; other traffic stays outside the tunnel.
 - Emergency administrator that works for portal and all protocols without the IdP.
 - Admin panel: live sessions with traffic and rates (SSE), users and traffic
   history with each login's networks and tunnels, journal with CSV export,
@@ -149,6 +152,8 @@ Defaults:
 | `TUNNEL_LOCAL_NETWORKS` | | this site's networks besides `ALLOW` and `TUNNEL_TRANSIT_SOURCES`: always via the host's routes, also with `vpnGateway` |
 | `TUNNEL_TRANSIT_GATEWAY` | | internet exit site for those networks (empty: the host's default gateway) |
 | `OIDC_LOGOUT` | `app` | sign-out returns to the portal and the next SSO sign-in asks for the password; `idp`: RP-initiated logout at the IdP |
+| `VPN_DOMAIN_POOL` | `198.18.0.0/16` | addresses for `vpnDomains` names (domain proxy, see [docs/authentik.md](docs/authentik.md)); the first one is the gateway's DNS server for such logins |
+| `EMERGENCY_DOMAINS` | | domains the emergency administrator reaches through `EMERGENCY_GATEWAY` |
 | `CLIENTS_DIR` | `/usr/share/vpngw/clients` | client installers offered in the portal, see below |
 | `LOG_LEVEL` | `info` | |
 

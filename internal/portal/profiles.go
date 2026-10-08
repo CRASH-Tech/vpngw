@@ -110,12 +110,31 @@ func MobileConfig(host, remoteID, login string, p *policy.Profile) []byte {
 				%[6]s
 			</dict>
 			<key>IPv4</key>
-			<dict><key>OverridePrimary</key><integer>%[8]d</integer></dict>
+			<dict><key>OverridePrimary</key><integer>%[8]d</integer></dict>%[10]s
 		</dict>
 	</array>
 </dict>
 </plist>
-`, xmlEscape(name), id, vpnID, xmlEscape(login), xmlEscape(host), sa, includeAll, boolInt(p != nil && p.FullTunnel), xmlEscape(remoteID)))
+`, xmlEscape(name), id, vpnID, xmlEscape(login), xmlEscape(host), sa, includeAll, boolInt(p != nil && p.FullTunnel), xmlEscape(remoteID), appleDNS(p)))
+}
+
+// appleDNS sends the profile's domains to the gateway's DNS server: with
+// a split tunnel Apple devices use VPN resolvers only for match domains.
+func appleDNS(p *policy.Profile) string {
+	if p == nil || len(p.Domains) == 0 || len(p.DNS) == 0 || p.FullTunnel {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n\t\t\t<key>DNS</key>\n\t\t\t<dict>\n\t\t\t\t<key>ServerAddresses</key><array>")
+	for _, a := range p.DNS {
+		fmt.Fprintf(&b, "<string>%s</string>", a)
+	}
+	b.WriteString("</array>\n\t\t\t\t<key>SupplementalMatchDomains</key><array>")
+	for _, d := range p.Domains {
+		fmt.Fprintf(&b, "<string>%s</string>", xmlEscape(d))
+	}
+	b.WriteString("</array>\n\t\t\t\t<key>SupplementalMatchDomainsNoSearch</key><integer>1</integer>\n\t\t\t</dict>")
+	return b.String()
 }
 
 func boolInt(b bool) int {

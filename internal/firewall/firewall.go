@@ -52,6 +52,12 @@ type Options struct {
 	// Allowances returns what each tunnel interface may reach through this
 	// node (masqueraded); other new connections from tunnels are dropped.
 	Allowances func() []Allowance
+	// DomainPool holds the addresses the domain proxy's DNS gives out;
+	// connections to them are translated to the real addresses (MapDomain).
+	// DNSServer (in the pool) port 53 goes to the local DNSPort.
+	DomainPool netip.Prefix
+	DNSServer  netip.Addr
+	DNSPort    int
 }
 
 // Allowance lets traffic arriving on a tunnel interface reach a network.
@@ -71,10 +77,11 @@ type Manager struct {
 	opt        Options
 	egress     string
 	profiles   map[string]*profileState
-	sessions   map[netip.Addr]string // client IP → profile id
-	gateways   map[string]int        // gateway → index
-	replies    map[string]int        // tunnel interface → reply table index
-	transitSig string                // transit sources applied to DOCKER-USER
+	sessions   map[netip.Addr]string     // client IP → profile id
+	gateways   map[string]int            // gateway → index
+	replies    map[string]int            // tunnel interface → reply table index
+	transitSig string                    // transit sources applied to DOCKER-USER
+	domainNAT  map[netip.Addr]netip.Addr // domain pool address → real address
 	run        func(ctx context.Context, name string, stdin string, args ...string) (string, error)
 	Log        []string // executed scripts in DryRun mode
 }
@@ -163,6 +170,7 @@ func (m *Manager) Init() error {
 	}
 	m.profiles = map[string]*profileState{}
 	m.sessions = map[netip.Addr]string{}
+	m.domainNAT = map[netip.Addr]netip.Addr{}
 	m.transitSig = "-"
 	if err := m.nft(m.baseScript()); err != nil {
 		return err
@@ -213,6 +221,8 @@ func (m *Manager) forwardRules() []string {
 	}
 	return []string{
 		`iifname "gp-*" ct state new iifname . ip daddr != @site_allow counter name tunnel_in_dropped drop`,
+		// Domain pool addresses without a translation (unknown or expired).
+		"ip daddr @domain_pool counter name domain_unmapped drop",
 		c2c,
 		"ip daddr @pools ct state established,related accept",
 		"ip daddr @pools counter name inbound_dropped drop",
@@ -240,6 +250,29 @@ func (m *Manager) steerRules() []string {
 	}
 }
 
+// dnatRules send the domain proxy's DNS server to the local resolver and
+// translate domain pool addresses to the real ones.
+func (m *Manager) dnatRules() []string {
+	if !m.opt.DomainPool.IsValid() || m.opt.DNSPort == 0 {
+		return nil
+	}
+	return []string{
+		fmt.Sprintf("ip saddr @pools ip daddr %s meta l4proto { tcp, udp } th dport 53 redirect to :%d", m.opt.DNSServer, m.opt.DNSPort),
+		"ip saddr @pools ip daddr @domain_pool dnat ip to ip daddr map @domain_nat",
+	}
+}
+
+// inputRules keep the local resolver for VPN clients (through dnatRules).
+func (m *Manager) inputRules() []string {
+	if m.opt.DNSPort == 0 {
+		return nil
+	}
+	return []string{
+		fmt.Sprintf("meta l4proto { tcp, udp } th dport %d ct status dnat ip saddr @pools accept", m.opt.DNSPort),
+		fmt.Sprintf("meta l4proto { tcp, udp } th dport %d drop", m.opt.DNSPort),
+	}
+}
+
 func (m *Manager) postroutingRules() []string {
 	return []string{
 		m.postroutingRule(),
@@ -259,7 +292,10 @@ table inet %[1]s {
 	counter c2c_dropped { }
 	counter inbound_dropped { }
 	counter tunnel_in_dropped { }
+	counter domain_unmapped { }
 	set pools { type ipv4_addr; flags interval; elements = { %[2]s } }
+	set domain_pool { type ipv4_addr; flags interval;%[6]s }
+	map domain_nat { type ipv4_addr : ipv4_addr; }
 	map sess { type ipv4_addr : verdict; }
 	map sessmark { type ipv4_addr : mark; }
 	set transit_src { type ipv4_addr; flags interval; auto-merge; }
@@ -280,8 +316,24 @@ table inet %[1]s {
 		type nat hook postrouting priority srcnat; policy accept;
 %[5]s
 	}
+	chain domain_dnat {
+		type nat hook prerouting priority dstnat; policy accept;
+%[7]s
+	}
+	chain domain_in {
+		type filter hook input priority filter - 10; policy accept;
+%[8]s
+	}
 }
-`, table, setElems(m.opt.Pools), chainBody(m.forwardRules()), chainBody(m.steerRules()), chainBody(m.postroutingRules()))
+`, table, setElems(m.opt.Pools), chainBody(m.forwardRules()), chainBody(m.steerRules()), chainBody(m.postroutingRules()),
+		domainPoolElems(m.opt.DomainPool), chainBody(m.dnatRules()), chainBody(m.inputRules()))
+}
+
+func domainPoolElems(p netip.Prefix) string {
+	if !p.IsValid() {
+		return ""
+	}
+	return " elements = { " + p.String() + " };"
 }
 
 // Reconfigure updates NAT and client-to-client settings without touching sessions.
@@ -338,6 +390,63 @@ func (m *Manager) AddSession(s Session) error {
 	return nil
 }
 
+// MapDomain makes connections to a domain pool address go to real.
+func (m *Manager) MapDomain(fake, real netip.Addr) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	old, ok := m.domainNAT[fake]
+	if ok && old == real {
+		return nil
+	}
+	var b strings.Builder
+	if ok {
+		fmt.Fprintf(&b, "delete element inet %s domain_nat { %s }\n", table, fake)
+	}
+	fmt.Fprintf(&b, "add element inet %s domain_nat { %s : %s }\n", table, fake, real)
+	if err := m.nft(b.String()); err != nil {
+		return err
+	}
+	m.domainNAT[fake] = real
+	return nil
+}
+
+// UnmapDomain removes translations of domain pool addresses.
+func (m *Manager) UnmapDomain(fakes []netip.Addr) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var b strings.Builder
+	for _, f := range fakes {
+		if _, ok := m.domainNAT[f]; ok {
+			fmt.Fprintf(&b, "delete element inet %s domain_nat { %s }\n", table, f)
+		}
+	}
+	if b.Len() == 0 {
+		return nil
+	}
+	if err := m.nft(b.String()); err != nil {
+		return err
+	}
+	for _, f := range fakes {
+		delete(m.domainNAT, f)
+	}
+	return nil
+}
+
+// GatewayMark is the routing mark of a vpnGateway for the gateway's own
+// connections (SO_MARK); 0: the host's routes.
+func (m *Manager) GatewayMark(gw string) uint32 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if gw == "" {
+		return 0
+	}
+	idx, ok := m.gateways[gw]
+	if !ok {
+		return 0
+	}
+	return markBase + uint32(idx)
+}
+
 // Deleting a missing element fails the whole transaction, so every session
 // gets a sessmark element; markBase has no routing rule (main table).
 func (m *Manager) gatewayMark(gw string) (uint32, bool) {
@@ -388,6 +497,8 @@ func (m *Manager) ensureProfile(b *strings.Builder, id string, allow []netip.Pre
 		fmt.Fprintf(b, "add set inet %s %s { type ipv4_addr; flags interval; }\n", table, set)
 		fmt.Fprintf(b, "add chain inet %s %s\n", table, chain)
 		fmt.Fprintf(b, "add rule inet %s %s ip daddr @%s counter accept\n", table, chain, set)
+		// Domain proxy: the destination was a domain pool address.
+		fmt.Fprintf(b, "add rule inet %s %s ct status dnat ct original ip daddr @%s counter accept\n", table, chain, set)
 	} else {
 		fmt.Fprintf(b, "flush set inet %s %s\n", table, set)
 	}

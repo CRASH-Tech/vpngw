@@ -450,7 +450,9 @@ func (b *Backend) onConnect(ev *event) {
 	if prof.Domain != "" {
 		lines = append(lines, fmt.Sprintf(`push "dhcp-option DOMAIN %s"`, prof.Domain))
 	}
-	if len(prof.DNS) > 0 && prof.FullTunnel {
+	if len(prof.DNS) > 0 && (prof.FullTunnel || len(prof.Domains) > 0) {
+		// Windows: no answers from other interfaces' resolvers (for
+		// vpnDomains they would bypass the gateway).
 		lines = append(lines, `push "block-outside-dns"`)
 	}
 	cmd := fmt.Sprintf("client-auth %s %s\n%s\nEND", cid, kid, strings.Join(lines, "\n"))

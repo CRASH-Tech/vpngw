@@ -18,6 +18,11 @@ type GroupRoutes struct {
 	Gateway string   `json:"vpnGateway,omitempty"`
 	DNS     []string `json:"vpnDNS,omitempty"`
 	Domain  string   `json:"vpnDomain,omitempty"`
+	// Domains are names whose traffic goes through Gateway: the gateway
+	// answers them with addresses of its domain pool and forwards the
+	// connections. DNS then names the servers the gateway resolves them
+	// with, not the client's resolvers.
+	Domains []string `json:"vpnDomains,omitempty"`
 }
 
 // Claim is the parsed routes claim.
@@ -79,6 +84,7 @@ func groupFromMap(m map[string]any) GroupRoutes {
 	if s, ok := m["vpnDomain"].(string); ok {
 		g.Domain = strings.TrimSpace(s)
 	}
+	g.Domains = stringList(m["vpnDomains"])
 	return g
 }
 
@@ -107,6 +113,26 @@ type Profile struct {
 	Domain     string         `json:"domain,omitempty"`
 	FullTunnel bool           `json:"fullTunnel"`
 	Warnings   []string       `json:"warnings,omitempty"`
+	// Domains go through Gateway via the gateway's DNS (domain proxy);
+	// Upstream resolves them (empty: the gateway's resolvers). Pool is the
+	// domain pool added to Allow, DNS then is the gateway's DNS server.
+	Domains  []string     `json:"domains,omitempty"`
+	Upstream []netip.Addr `json:"upstream,omitempty"`
+	Pool     netip.Prefix `json:"pool,omitempty"`
+}
+
+// Networks returns the allowed networks without the domain pool.
+func (p *Profile) Networks() []netip.Prefix {
+	if !p.Pool.IsValid() {
+		return p.Allow
+	}
+	out := make([]netip.Prefix, 0, len(p.Allow))
+	for _, a := range p.Allow {
+		if a != p.Pool {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 // Routes returns the routes to push to clients (empty for full tunnel).
@@ -139,6 +165,7 @@ func (p *Profile) DNSStrings() []string {
 func Build(group string, sources []GroupRoutes, defaultDNS []netip.Addr, defaultDomain string) (*Profile, error) {
 	var inc, exc []netip.Prefix
 	var dns []netip.Addr
+	var domains []string
 	p := &Profile{Group: group}
 	gateways := map[string]bool{}
 	for _, src := range sources {
@@ -175,6 +202,14 @@ func Build(group string, sources []GroupRoutes, defaultDNS []netip.Addr, default
 		if src.Domain != "" && p.Domain == "" {
 			p.Domain = src.Domain
 		}
+		for _, d := range src.Domains {
+			n, err := NormalizeDomain(d)
+			if err != nil {
+				p.Warnings = append(p.Warnings, err.Error())
+				continue
+			}
+			domains = append(domains, n)
+		}
 	}
 	if len(gateways) > 1 {
 		names := make([]string, 0, len(gateways))
@@ -193,11 +228,17 @@ func Build(group string, sources []GroupRoutes, defaultDNS []netip.Addr, default
 		return nil, err
 	}
 	p.Allow = Subtract(inc, exc)
-	if len(p.Allow) == 0 {
+	p.Domains = uniqDomains(domains)
+	if len(p.Allow) == 0 && len(p.Domains) == 0 {
 		return nil, errors.New("no routes")
 	}
 	p.FullTunnel = len(p.Allow) == 1 && p.Allow[0].Bits() == 0
-	if p.FullTunnel {
+	if len(p.Domains) > 0 {
+		// vpnDNS resolves the domains on the gateway; the client gets the
+		// gateway's DNS server (WithDomainProxy).
+		p.Upstream = uniqAddrs(dns)
+		p.Domain = ""
+	} else if p.FullTunnel {
 		if len(dns) == 0 {
 			dns = defaultDNS
 		}
@@ -213,6 +254,77 @@ func Build(group string, sources []GroupRoutes, defaultDNS []netip.Addr, default
 	}
 	p.ID = p.hash()
 	return p, nil
+}
+
+// WithDomainProxy routes the domain pool to a profile with domains and
+// makes dnsServer (in the pool) its DNS. Without a pool the domains are
+// dropped.
+func (p *Profile) WithDomainProxy(pool netip.Prefix, dnsServer netip.Addr) *Profile {
+	if len(p.Domains) == 0 {
+		return p
+	}
+	if !pool.IsValid() {
+		p.Warnings = append(p.Warnings, "vpnDomains ignored: no domain pool (VPN_DOMAIN_POOL)")
+		p.Domains, p.Upstream = nil, nil
+	} else {
+		p.Pool = pool
+		p.Allow = Aggregate(append(append([]netip.Prefix{}, p.Allow...), pool))
+		p.FullTunnel = len(p.Allow) == 1 && p.Allow[0].Bits() == 0
+		p.DNS = []netip.Addr{dnsServer}
+	}
+	p.ID = p.hash()
+	return p
+}
+
+// NormalizeDomain checks a vpnDomains entry: a DNS name, optionally with a
+// leading "*." or "." (subdomains always match).
+func NormalizeDomain(s string) (string, error) {
+	n := strings.ToLower(strings.TrimSpace(s))
+	n = strings.TrimPrefix(n, "*.")
+	n = strings.TrimPrefix(n, ".")
+	n = strings.TrimSuffix(n, ".")
+	bad := fmt.Errorf("ignored invalid domain %q", s)
+	if n == "" || len(n) > 253 || !strings.Contains(n, ".") {
+		return "", bad
+	}
+	for _, label := range strings.Split(n, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return "", bad
+		}
+		for _, r := range label {
+			if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
+				return "", bad
+			}
+		}
+	}
+	return n, nil
+}
+
+// MatchDomain reports whether name is one of domains or a subdomain.
+func MatchDomain(domains []string, name string) bool {
+	name = strings.TrimSuffix(strings.ToLower(name), ".")
+	for _, d := range domains {
+		if name == d || strings.HasSuffix(name, "."+d) {
+			return true
+		}
+	}
+	return false
+}
+
+func uniqDomains(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, d := range in {
+		if !seen[d] {
+			seen[d] = true
+			out = append(out, d)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // WithLocalGateway drops a gateway that names this node itself (self):
@@ -298,6 +410,12 @@ func (p *Profile) hash() string {
 		fmt.Fprintf(h, "d:%s\n", d)
 	}
 	fmt.Fprintf(h, "g:%s\nn:%s\n", p.Gateway, p.Domain)
+	for _, d := range p.Domains {
+		fmt.Fprintf(h, "x:%s\n", d)
+	}
+	for _, u := range p.Upstream {
+		fmt.Fprintf(h, "u:%s\n", u)
+	}
 	return "rp-" + hex.EncodeToString(h.Sum(nil))[:16]
 }
 
