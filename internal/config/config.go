@@ -102,6 +102,7 @@ var Defs = []Def{
 	{Key: "TUNNEL_IFNAME", Default: "gp0", Group: "Tunnels", Restart: true, Help: "Node TUN name."},
 	{Key: "TUNNEL_TLS_INSECURE", Default: "true", Kind: Bool, Group: "Tunnels", Restart: true, Help: "Accept self-signed certificates of tls peers."},
 	{Key: "TUNNEL_TRANSIT_SOURCES", Group: "Tunnels", Help: "Local networks that use this node as gateway to the sites."},
+	{Key: "TUNNEL_LOCAL_NETWORKS", Group: "Tunnels", Help: "This site's own networks besides ALLOW and TRANSIT_SOURCES: always via the host's routes, also with vpnGateway."},
 	{Key: "TUNNEL_TRANSIT_GATEWAY", Group: "Tunnels", Help: "Internet exit site for TUNNEL_TRANSIT_SOURCES. Empty: the host's default gateway."},
 	{Key: "TUNNEL_LOG_CONNECTIONS", Default: "false", Kind: Bool, Group: "Tunnels", Restart: true, Help: "Log every connection through tunnels."},
 
@@ -254,7 +255,7 @@ func Validate(d *Def, v string) error {
 		_, err := ParsePools(v)
 		return err
 	}
-	if d.Key == "TUNNEL_TRANSIT_SOURCES" {
+	if d.Key == "TUNNEL_TRANSIT_SOURCES" || d.Key == "TUNNEL_LOCAL_NETWORKS" {
 		for _, item := range SplitList(v) {
 			if p, err := netip.ParsePrefix(item); err != nil || !p.Addr().Is4() {
 				return fmt.Errorf("%q: need IPv4 CIDRs", item)
@@ -682,6 +683,9 @@ func (c *Config) Endpoints() []Endpoint {
 
 // TransitSources returns TUNNEL_TRANSIT_SOURCES.
 func (c *Config) TransitSources() []netip.Prefix { return c.prefixes("TUNNEL_TRANSIT_SOURCES") }
+
+// LocalNetworks returns TUNNEL_LOCAL_NETWORKS.
+func (c *Config) LocalNetworks() []netip.Prefix { return c.prefixes("TUNNEL_LOCAL_NETWORKS") }
 
 func (c *Config) prefixes(key string) []netip.Prefix {
 	var out []netip.Prefix

@@ -132,3 +132,24 @@ func TestTransitGateway(t *testing.T) {
 		}
 	}
 }
+
+func TestLocalNetworks(t *testing.T) {
+	m := New(Options{Pools: []netip.Prefix{netip.MustParsePrefix("10.250.0.0/20")}, DryRun: true,
+		LocalNetworks: func() []netip.Prefix {
+			return []netip.Prefix{netip.MustParsePrefix("10.4.0.0/16"), netip.MustParsePrefix("0.0.0.0/0")}
+		},
+	})
+	_ = m.Init()
+	all := strings.Join(m.Log, "\n")
+	for _, want := range []string{
+		"meta mark and 0xffff0000 == 0x76670000 ip daddr @local_nets meta mark set 0x76670000",
+		"add element inet vpngw local_nets { 10.4.0.0/16 }",
+	} {
+		if !strings.Contains(all, want) {
+			t.Errorf("missing %q in:\n%s", want, all)
+		}
+	}
+	if strings.Contains(all, "local_nets { 0.0.0.0/0") || strings.Contains(all, ", 0.0.0.0/0 }") {
+		t.Error("0.0.0.0/0 is never a local network")
+	}
+}

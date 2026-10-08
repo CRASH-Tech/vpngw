@@ -42,6 +42,9 @@ type Options struct {
 	// TransitSources returns source networks whose forwarded traffic to
 	// peer subnets is routed into the tunnels.
 	TransitSources func() []netip.Prefix
+	// LocalNetworks returns this site's own networks: traffic to them uses
+	// the host's routes even when a gateway is set for the rest.
+	LocalNetworks func() []netip.Prefix
 	// TransitGateway returns the gateway (like vpnGateway: a site name, an
 	// interface or a next hop) for TransitSources traffic that is not for a
 	// peer subnet; empty: the host's default route.
@@ -227,6 +230,9 @@ func (m *Manager) steerRules() []string {
 		// Their other traffic: the transit gateway (TUNNEL_TRANSIT_GATEWAY);
 		// rule 15001 still keeps the host's specific routes (LANs).
 		"ip saddr @transit_src ip daddr != @tunnel_dst meta mark set ip saddr map @transit_gw",
+		// This site's own networks always use the host's routes, also when
+		// the internet goes through another site (vpnGateway).
+		fmt.Sprintf("meta mark and 0x%x == 0x%x ip daddr @local_nets meta mark set %s", markMask, markBase, mark),
 		// Connections a site opens through us: replies go back into its
 		// tunnel (rules 15500+i), whatever its source address.
 		`iifname "gp-*" ct state new ct mark set iifname map @tunmark`,
@@ -261,6 +267,7 @@ table inet %[1]s {
 	set site_allow { type ifname . ipv4_addr; flags interval; }
 	map tunmark { type ifname : mark; }
 	map transit_gw { type ipv4_addr : mark; flags interval; }
+	set local_nets { type ipv4_addr; flags interval; auto-merge; }
 	chain forward {
 		type filter hook forward priority filter - 10; policy accept;
 %[3]s

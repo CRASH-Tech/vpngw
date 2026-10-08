@@ -62,6 +62,17 @@ func (a *Admin) sessionCheck(w http.ResponseWriter, r *http.Request) {
 		dests = append(dests, destCheck{Addr: d, Label: "requested"})
 	}
 	dests = append(dests, destCheck{Addr: netip.MustParseAddr("1.1.1.1"), Label: "internet"})
+	for _, ln := range a.Core.FW.LocalNets() {
+		if len(dests) >= 4 {
+			break
+		}
+		for _, al := range s.Profile.Allow {
+			if al.Overlaps(ln) {
+				dests = append(dests, destCheck{Addr: ln.Addr().Next(), Label: "network of this site"})
+				break
+			}
+		}
+	}
 	if a.Hooks.Tunnels != nil {
 		seen := map[string]bool{}
 		for _, rt := range a.Hooks.Tunnels.Routes() {
@@ -119,6 +130,8 @@ func (a *Admin) sessionCheck(w http.ResponseWriter, r *http.Request) {
 			d.Verdict = "blocked: the session is missing in the firewall"
 		case d.Route.Error != "":
 			d.Verdict = "no route: " + d.Route.Error + " (exit site down or not found)"
+		case d.Route.Local && d.Site == "":
+			d.OK, d.Verdict = true, "network of this site: through the host ("+d.Route.Dev+")"
 		case d.Site != "" && !d.SiteUp:
 			d.Verdict = "site " + d.Site + " is not connected"
 		case d.Site != "" && d.Label == "internet":

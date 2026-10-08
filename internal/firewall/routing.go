@@ -160,8 +160,11 @@ func (m *Manager) syncTransit(peerSubnets map[string]string) {
 	}
 	sort.Strings(dst)
 	var b strings.Builder
-	fmt.Fprintf(&b, "flush set inet %s transit_src\nflush set inet %s tunnel_dst\nflush set inet %s site_allow\nflush map inet %s tunmark\nflush map inet %s transit_gw\n",
-		table, table, table, table, table)
+	fmt.Fprintf(&b, "flush set inet %s transit_src\nflush set inet %s tunnel_dst\nflush set inet %s site_allow\nflush map inet %s tunmark\nflush map inet %s transit_gw\nflush set inet %s local_nets\n",
+		table, table, table, table, table, table)
+	if local := m.localNets(); len(local) > 0 {
+		fmt.Fprintf(&b, "add element inet %s local_nets { %s }\n", table, setElems(local))
+	}
 	gw := ""
 	if m.opt.TransitGateway != nil {
 		gw = m.opt.TransitGateway()
@@ -242,6 +245,23 @@ func (m *Manager) syncReplies(allows []Allowance) string {
 		el = append(el, fmt.Sprintf("%q : 0x%x", dev, mark))
 	}
 	return strings.Join(el, ", ")
+}
+
+// LocalNets returns this site's own networks, always routed by the host.
+func (m *Manager) LocalNets() []netip.Prefix { return policyAggregate(m.localNets()) }
+
+// localNets returns this site's own networks (never 0.0.0.0/0).
+func (m *Manager) localNets() []netip.Prefix {
+	if m.opt.LocalNetworks == nil {
+		return nil
+	}
+	var out []netip.Prefix
+	for _, p := range m.opt.LocalNetworks() {
+		if p.Bits() > 0 {
+			out = append(out, p.Masked())
+		}
+	}
+	return out
 }
 
 // allowElems formats site_allow elements: "gp-dc1" . 10.6.0.0/16.
@@ -406,4 +426,18 @@ func (m *Manager) cleanupRules() {
 	for i := 0; i < 64; i++ {
 		_, _ = m.ip("route", "flush", "table", fmt.Sprint(tablePeers+i))
 	}
+}
+
+// policyAggregate sorts and de-duplicates prefixes for display.
+func policyAggregate(in []netip.Prefix) []netip.Prefix {
+	seen := map[netip.Prefix]bool{}
+	var out []netip.Prefix
+	for _, p := range in {
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].String() < out[j].String() })
+	return out
 }

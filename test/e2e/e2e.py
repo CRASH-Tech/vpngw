@@ -276,6 +276,22 @@ def main():
         step("tunnels (%s): the client still reaches the gateway itself" % proto, code == "200", code)
         disconnect(c)
         c.stop()
+    # This site's own networks keep the host's routes while the internet
+    # goes through the exit site (here 1.1.1.1 stands for such a network).
+    a.post("/admin/settings", {"v_EMERGENCY_GATEWAY": "fakedc", "v_TUNNEL_LOCAL_NETWORKS": "1.1.1.1/32"})
+    c = Client("local-net")
+    ip = connect(c, "openvpn", ADMIN, APASS)
+    nat = lambda: sh("docker exec vpngw-fakedc iptables -t nat -vnxL POSTROUTING", check=False).stdout
+    before = nat()
+    local = c.ex("curl", "-s", "-m", "20", "-o", "/dev/null", "-w", "%{http_code}", "https://1.1.1.1/cdn-cgi/trace").stdout
+    mid = nat()
+    other = c.ex("curl", "-s", "-m", "20", "-o", "/dev/null", "-w", "%{http_code}", "https://speed.cloudflare.com/__down?bytes=1000").stdout
+    after = nat()
+    step("tunnels: a local network bypasses vpnGateway, the rest uses it", ip is not None and local == "200" and before == mid and other == "200" and mid != after,
+         "local %s via %s, other %s via %s" % (local, "host" if before == mid else "exit", other, "exit" if mid != after else "host"))
+    disconnect(c)
+    c.stop()
+    a.post("/admin/settings", {"reset_TUNNEL_LOCAL_NETWORKS": "1", "reset_EMERGENCY_GATEWAY": "1"})
     # vpnGateway naming this node itself: the host's default route.
     html = a.get("/admin/tunnels").text
     m = re.search(r"<dt>Name</dt><dd class=\"mono\">([^<]+)</dd>", html)

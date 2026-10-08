@@ -39,6 +39,13 @@ the other gateway accordingly.
 peer or interface is missing, that traffic is dropped rather than leaked
 through the host's default route.
 
+This site's own networks always leave through the host's routes, also for
+logins whose internet goes through another site: everything the node opens
+to other sites (`ALLOW`, except `0.0.0.0/0`), `TUNNEL_TRANSIT_SOURCES`, and
+`TUNNEL_LOCAL_NETWORKS` for any other network the host reaches through its
+own routers. Without that, a network reached via the host's default router
+(not directly connected) would follow `vpnGateway` into the exit site.
+
 A `vpnGateway` (or `EMERGENCY_GATEWAY`, `TUNNEL_TRANSIT_GATEWAY`) equal to this
 node's own name (`NODE_NAME`, else the first label of `VPN_HOSTNAME`) means the
 host's default route. Several gateways can therefore share one IdP: a group

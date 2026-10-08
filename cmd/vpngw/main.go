@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -209,6 +210,17 @@ func run() error {
 			return firewall.Target{}
 		},
 		TransitSources: cfg.TransitSources,
+		// This site's own networks: TUNNEL_LOCAL_NETWORKS, the hosts routed
+		// through it and what it opens to other sites (ALLOW).
+		LocalNetworks: func() []netip.Prefix {
+			out := append(cfg.LocalNetworks(), cfg.TransitSources()...)
+			for _, a := range tun.Allowances() {
+				if a.Prefix.Bits() > 0 {
+					out = append(out, a.Prefix)
+				}
+			}
+			return out
+		},
 		TransitGateway: func() string {
 			if gw := cfg.Str("TUNNEL_TRANSIT_GATEWAY"); !cfg.IsSelf(gw) {
 				return gw
@@ -334,7 +346,7 @@ func run() error {
 			switch k {
 			case "LOG_LEVEL":
 				logx.SetLevel(cfg.Str("LOG_LEVEL"))
-			case "TUNNEL_TRANSIT_SOURCES", "TUNNEL_TRANSIT_GATEWAY":
+			case "TUNNEL_TRANSIT_SOURCES", "TUNNEL_TRANSIT_GATEWAY", "TUNNEL_LOCAL_NETWORKS":
 				fw.Reconcile()
 				continue
 			case "CLIENT_TO_CLIENT", "VPN_EGRESS_IFACE":
