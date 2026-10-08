@@ -252,3 +252,19 @@
   </details>
 </div>
 {{end}}
+
+{{define "clients"}}
+<p class="muted">VPN client applications. Install the one for your protocol and device, then follow its tab.</p>
+{{range .Clients}}
+<h3 class="mt-16">{{.Title}}</h3>
+<div class="client-list">
+  {{range .Items}}
+  <div class="client-row">
+    <div class="client-name">{{.Description}}{{if .File}}<div class="faint mono">{{.Name}} · {{bytes .Size}}</div>{{end}}</div>
+    {{if .File}}<a class="btn small primary" href="/clients/{{.File}}" download>Download</a>
+    {{else}}<a class="btn small" href="{{.Link}}" target="_blank" rel="noopener noreferrer">{{with .Store}}{{.}}{{else}}Open link{{end}} ↗</a>{{end}}
+  </div>
+  {{end}}
+</div>
+{{end}}
+{{end}}

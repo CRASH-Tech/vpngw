@@ -98,9 +98,11 @@ VPN pools to the `DOCKER-USER` chain because Docker's `FORWARD` policy is DROP.
 
 ## Configuration
 
-Every setting can be given as an environment variable and changed in the
-admin panel (*Settings*); a value saved in the panel wins over the
-environment until it is reset.
+Every setting can be given as an environment variable or in the admin
+panel (*Settings*). A setting given in the environment is fixed: the panel
+shows it greyed out and it can only be changed in the environment
+(docker-compose). The other settings are changed in the panel; *reset*
+returns them to the default.
 
 The environment is checked at startup, tunnel peers (`TUNNEL_PEER_*`)
 included, with the same rules as the panel. Invalid values, unknown
@@ -147,6 +149,7 @@ Defaults:
 | `TUNNEL_LOCAL_NETWORKS` | | this site's networks besides `ALLOW` and `TUNNEL_TRANSIT_SOURCES`: always via the host's routes, also with `vpnGateway` |
 | `TUNNEL_TRANSIT_GATEWAY` | | internet exit site for those networks (empty: the host's default gateway) |
 | `OIDC_LOGOUT` | `app` | sign-out returns to the portal and the next SSO sign-in asks for the password; `idp`: RP-initiated logout at the IdP |
+| `CLIENTS_DIR` | `/usr/share/vpngw/clients` | client installers offered in the portal, see below |
 | `LOG_LEVEL` | `info` | |
 
 The full list with descriptions is in the admin panel and in
@@ -162,6 +165,24 @@ the same identity.
 named after `VPN_HOSTNAME` (e.g. `vpn.example.com.xml`) listing the VPN
 endpoints; the client stores profiles by file name, so gateways do not
 replace each other's entries.
+
+**Client downloads.** The portal's *Connect* card has a *Clients* tab with
+the installers and app store links listed in `CLIENTS_DIR/info.txt`:
+
+```yaml
+anyconnect:                       # protocol: anyconnect, openvpn or ikev2
+  - description: Windows client
+    file: anyconnect/client.msi   # relative to CLIENTS_DIR
+  - description: iOS client
+    link: https://apps.apple.com/app/...
+```
+
+The image contains the repository's `clients/` directory (the installers
+themselves are not in git: put them next to `info.txt` before building).
+Mount another directory there to change the list without rebuilding.
+Only files listed in `info.txt` are served, and only to signed-in users;
+clients of disabled protocols are hidden. Problems in `info.txt` (missing
+files, bad paths) are logged and the rest of the list is shown.
 
 **OpenVPN certificate.** OpenVPN uses the portal's certificate too. Its
 clients do not read the system trust store, so `.ovpn` profiles carry the

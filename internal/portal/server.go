@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"vpngw/internal/backend"
+	"vpngw/internal/clients"
 	"vpngw/internal/config"
 	"vpngw/internal/core"
 	"vpngw/internal/oidc"
@@ -45,8 +46,9 @@ type Deps struct {
 // Server is the HTTP handler of portal and admin panel.
 type Server struct {
 	Deps
-	Mux   *http.ServeMux
-	pages map[string]*template.Template
+	Mux     *http.ServeMux
+	pages   map[string]*template.Template
+	Clients *clients.Catalog
 }
 
 const (
@@ -60,6 +62,7 @@ const (
 // New builds the server and registers portal routes.
 func New(d Deps) (*Server, error) {
 	s := &Server{Deps: d, Mux: http.NewServeMux(), pages: map[string]*template.Template{}}
+	s.Clients = &clients.Catalog{Dir: func() string { return d.Cfg.Str("CLIENTS_DIR") }}
 	if err := s.loadTemplates(); err != nil {
 		return nil, err
 	}
@@ -86,6 +89,7 @@ func New(d Deps) (*Server, error) {
 	s.Mux.HandleFunc("POST /password/reissue", s.requireLogin(s.handleReissue))
 	s.Mux.HandleFunc("POST /sessions/disconnect", s.requireLogin(s.handleUserDisconnect))
 	s.Mux.HandleFunc("GET /download/{kind}", s.requireLogin(s.handleDownload))
+	s.Mux.HandleFunc("GET /clients/{file...}", s.requireLogin(s.handleClient))
 	// Links of older pages (one-time tokens).
 	s.Mux.HandleFunc("GET /dl/{token}", s.requireLogin(func(w http.ResponseWriter, r *http.Request) {
 		Flash(w, "warn", "That download link was from an older page. Download again below.")

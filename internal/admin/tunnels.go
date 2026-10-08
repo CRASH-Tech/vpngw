@@ -82,6 +82,7 @@ func (a *Admin) renderTunnels(w http.ResponseWriter, r *http.Request, status int
 		"KeyConfigured": t.KeyConfigured(), "SiteName": t.SiteName(), "Listen": a.Cfg.Str("TUNNEL_LISTEN"), "Address": nodeAddr.String(), "AddressAuto": nodeAuto, "Transport": a.Cfg.Str("TUNNEL_TRANSPORT"),
 		"Gateways": a.gatewayUsage(), "TransitSources": prefixesString(a.Cfg.TransitSources()),
 		"TransitGateway": a.Cfg.Str("TUNNEL_TRANSIT_GATEWAY")}
+	_, data["TransitFixed"] = a.Cfg.EnvValue("TUNNEL_TRANSIT_GATEWAY")
 	var exits []string
 	for _, p := range st.Peers {
 		if p.Exit && !p.Disabled {
@@ -311,6 +312,11 @@ func (a *Admin) tunnelToggle(w http.ResponseWriter, r *http.Request) {
 // hosts that route through this node.
 func (a *Admin) tunnelTransitGateway(w http.ResponseWriter, r *http.Request) {
 	gw := strings.TrimSpace(r.FormValue("gateway"))
+	if _, env := a.Cfg.EnvValue("TUNNEL_TRANSIT_GATEWAY"); env {
+		portal.Flash(w, "bad", "TUNNEL_TRANSIT_GATEWAY is set in the environment and cannot be changed here.")
+		http.Redirect(w, r, "/admin/tunnels", http.StatusSeeOther)
+		return
+	}
 	if gw != "" {
 		if p, ok := a.Hooks.Tunnels.Find(gw); !ok || !p.Exit {
 			portal.Flash(w, "bad", "Choose a site marked as internet exit.")

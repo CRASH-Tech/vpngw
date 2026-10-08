@@ -17,6 +17,8 @@ RUN apt-get update \
       nftables iptables iproute2 tini ca-certificates procps \
  && rm -rf /var/lib/apt/lists/* \
  && rm -f /etc/ocserv/ocserv.conf
+# Client installers for the portal (CLIENTS_DIR), listed in info.txt.
+COPY clients /usr/share/vpngw/clients
 COPY --from=build /out/vpngw /usr/local/bin/vpngw
 ENV DATA_DIR=/data
 VOLUME ["/data"]

@@ -17,17 +17,25 @@ func TestResolveOrder(t *testing.T) {
 	var changed []string
 	c.OnChange(func(k []string) { changed = k })
 	v := "7"
-	if err := c.Apply(map[string]*string{"SESSION_LIMIT": &v}); err != nil {
-		t.Fatal(err)
+	if err := c.Apply(map[string]*string{"SESSION_LIMIT": &v}); err == nil || c.Int("SESSION_LIMIT") != 5 {
+		t.Fatal("a setting from the environment must be fixed")
 	}
-	if c.Int("SESSION_LIMIT") != 7 || len(changed) != 1 {
-		t.Fatal("admin override must win")
+	c.SetOverrides(map[string]string{"SESSION_LIMIT": "9"})
+	if c.Int("SESSION_LIMIT") != 5 {
+		t.Fatal("environment must win over a stored value")
 	}
-	if err := c.Apply(map[string]*string{"SESSION_LIMIT": nil}); err != nil || c.Int("SESSION_LIMIT") != 5 {
-		t.Fatal("reset must return to env")
+	if err := c.Apply(map[string]*string{"OIDC_GRACE_PERIOD": &v}); err == nil {
+		t.Fatal("invalid duration must be rejected")
+	}
+	g := "30m"
+	if err := c.Apply(map[string]*string{"OIDC_GRACE_PERIOD": &g}); err != nil || c.Dur("OIDC_GRACE_PERIOD") != 30*time.Minute || len(changed) != 1 {
+		t.Fatal("admin value must apply")
+	}
+	if err := c.Apply(map[string]*string{"OIDC_GRACE_PERIOD": nil}); err != nil || c.Dur("OIDC_GRACE_PERIOD") != 15*time.Minute {
+		t.Fatal("reset must return to the default")
 	}
 	bad := "abc"
-	if err := c.Apply(map[string]*string{"SESSION_LIMIT": &bad}); err == nil {
+	if err := c.Apply(map[string]*string{"OIDC_MAX_CONCURRENCY": &bad}); err == nil {
 		t.Fatal("invalid int must be rejected")
 	}
 	if c.Dur("OIDC_REVALIDATE_INTERVAL") != 5*time.Minute {

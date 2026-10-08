@@ -15,6 +15,7 @@ Environment:
   E2E_ADMIN_USER / E2E_ADMIN_PASS   emergency admin
   E2E_SECRETS     extra comma separated values that must not appear in logs
 """
+import html
 import json
 import os
 import re
@@ -22,6 +23,8 @@ import subprocess
 import sys
 import tempfile
 import time
+
+import requests
 
 sys.path.insert(0, os.path.dirname(__file__))
 from portal import Portal  # noqa: E402
@@ -167,6 +170,20 @@ def main():
     login = "%s@%s" % (USER, GROUP)
     a = admin()
     unblock(a)
+    # Settings given in the environment are fixed.
+    a.post("/admin/settings", {"v_PORTAL_HOSTNAME": "changed.invalid"})
+    st = a.get("/admin/settings").text
+    step("settings: environment values are fixed", 'name="v_PORTAL_HOSTNAME"' not in st and "changed.invalid" not in st)
+    # Client installers from info.txt: only listed files, only signed in.
+    links = re.findall(r'href="(/clients/[^"]+)"', p.page())
+    if links:
+        r = p.s.get(PORTAL + html.unescape(links[0]), headers={"Range": "bytes=0-0"})
+        listed = r.status_code == 206 and "attachment" in r.headers.get("Content-Disposition", "")
+        hidden = p.s.get(PORTAL + "/clients/info.txt").status_code == 404
+        anon = requests.get(PORTAL + html.unescape(links[0]), verify=False, allow_redirects=False).status_code
+        step("clients: listed installers downloadable, others not, sign-in required", listed and hidden and anon in (302, 303), "%s %s %s" % (r.status_code, hidden, anon))
+    else:
+        print("skip: no client installers in the image")
 
     # Scenarios 1–3 per protocol.
     for proto in ("openvpn", "anyconnect", "ikev2"):
@@ -296,8 +313,8 @@ def main():
     c.stop()
     a.post("/admin/settings", {"reset_TUNNEL_LOCAL_NETWORKS": "1", "reset_EMERGENCY_GATEWAY": "1"})
     # vpnGateway naming this node itself: the host's default route.
-    html = a.get("/admin/tunnels").text
-    m = re.search(r"<dt>Name</dt><dd class=\"mono\">([^<]+)</dd>", html)
+    page = a.get("/admin/tunnels").text
+    m = re.search(r"<dt>Name</dt><dd class=\"mono\">([^<]+)</dd>", page)
     own = m.group(1) if m else HOST.split(".")[0]
     a.post("/admin/settings", {"v_EMERGENCY_GATEWAY": own})
     c = Client("gw-self")

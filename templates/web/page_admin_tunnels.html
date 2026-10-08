@@ -25,12 +25,12 @@
     <p class="faint">{{if $d.TransitSources}}<span class="mono">{{$d.TransitSources}}</span> reach the internet via:{{else}}Set TUNNEL_TRANSIT_SOURCES to route hosts through this node.{{end}}</p>
     <form method="post" action="/admin/tunnels/transit-gateway" class="input-with-button mt-8">
       <input type="hidden" name="csrf" value="{{$.CSRF}}">
-      <select name="gateway" aria-label="Internet exit for routed hosts">
+      <select name="gateway" aria-label="Internet exit for routed hosts"{{if $d.TransitFixed}} disabled title="Set in the environment (TUNNEL_TRANSIT_GATEWAY)"{{end}}>
         <option value="">host default gateway</option>
         {{range $d.Exits}}<option value="{{.}}" {{if eq . $d.TransitGateway}}selected{{end}}>site {{.}}</option>{{end}}
         {{if $d.TransitGateway}}{{if $d.TransitGatewayInfo.Missing}}<option value="{{$d.TransitGateway}}" selected>{{$d.TransitGateway}} (not found)</option>{{end}}{{end}}
       </select>
-      <button class="btn small">Apply</button>
+      {{if $d.TransitFixed}}<span class="faint">set in the environment</span>{{else}}<button class="btn small">Apply</button>{{end}}
     </form>
     {{with $d.TransitGatewayInfo}}{{if .Missing}}<div class="alert bad mt-8">{{.Desc}}</div>{{end}}{{end}}
     {{if $d.Gateways}}<h3 class="mt-16">vpnGateway of groups</h3>

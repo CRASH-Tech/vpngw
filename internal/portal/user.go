@@ -9,12 +9,12 @@ import (
 	"strings"
 	"time"
 
+	"vpngw/internal/clients"
 	"vpngw/internal/config"
 	"vpngw/internal/core"
 	"vpngw/internal/policy"
 	"vpngw/internal/store"
 )
-
 
 // LoginView is a VPN login with its download links.
 type LoginView struct {
@@ -48,6 +48,7 @@ type portalData struct {
 	IsAdmin        bool
 	Groups         []string
 	NoRoutes       bool
+	Clients        []clients.Group
 }
 
 // downloadURL links a profile download. Links are not tokens: they work
@@ -123,6 +124,7 @@ func (s *Server) handlePortal(w http.ResponseWriter, r *http.Request) {
 			d.RoutesWidened = true
 		}
 	}
+	d.Clients = s.clientGroups(d.Enabled)
 	if d.Enabled[config.OpenVPN] {
 		d.OVPNDownload = downloadURL("ovpn", "", d.Host, false)
 	}

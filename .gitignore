@@ -22,3 +22,7 @@ doc/fixes.md
 /vpngw
 __pycache__/
 *.pyc
+
+# Client installers: only the list is kept in git, the files go into the image
+/clients/*
+!/clients/info.txt

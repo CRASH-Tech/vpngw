@@ -67,6 +67,9 @@ func (a *Admin) settingsSave(w http.ResponseWriter, r *http.Request) {
 	}
 	changes := map[string]*string{}
 	for _, d := range config.Defs {
+		if _, env := a.Cfg.EnvValue(d.Key); env {
+			continue // fixed by the environment
+		}
 		if r.PostForm.Get("reset_"+d.Key) == "1" {
 			if _, src := a.Cfg.Resolve(d.Key); src == config.SourceAdmin {
 				changes[d.Key] = nil

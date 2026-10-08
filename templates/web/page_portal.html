@@ -53,6 +53,7 @@
       {{if $d.Enabled.anyconnect}}<button type="button" data-tab="p-anyconnect">AnyConnect</button>{{end}}
       {{if $d.Enabled.openvpn}}<button type="button" data-tab="p-openvpn">OpenVPN</button>{{end}}
       {{if $d.Enabled.ikev2}}<button type="button" data-tab="p-ikev2">IKEv2</button>{{end}}
+      {{if $d.Clients}}<button type="button" data-tab="p-clients">Clients</button>{{end}}
     </div>
   </div>
   {{if gt (len $d.Endpoints) 1}}
@@ -73,6 +74,11 @@
   {{if $d.Enabled.ikev2}}
   <div class="tab-panel" id="p-ikev2" data-tab-group="proto">
     {{template "instructions-ikev2" $d}}
+  </div>
+  {{end}}
+  {{if $d.Clients}}
+  <div class="tab-panel" id="p-clients" data-tab-group="proto">
+    {{template "clients" $d}}
   </div>
   {{end}}
 </section>

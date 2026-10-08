@@ -50,6 +50,7 @@ var Defs = []Def{
 	{Key: "NODE_NAME", Group: "General", Help: "Name of this gateway shown in the panel and to other sites. Empty: VPN_HOSTNAME."},
 	{Key: "PORTAL_PORT", Default: "8443", Kind: Int, Group: "General", Restart: true, Help: "Portal port when it does not share 443 with AnyConnect."},
 	{Key: "DATA_DIR", Default: "/data", Group: "General", Restart: true, Help: "State directory."},
+	{Key: "CLIENTS_DIR", Default: "/usr/share/vpngw/clients", Group: "General", Help: "VPN client installers offered in the portal, listed in info.txt."},
 	{Key: "LOG_LEVEL", Default: "info", Group: "General", Help: "debug, info, warn or error."},
 	{Key: "DEV_MODE", Default: "false", Kind: Bool, Group: "General", Restart: true, Help: "Allow self-signed certificates."},
 
@@ -198,6 +199,9 @@ func (c *Config) Apply(changes map[string]*string) error {
 		if !ok {
 			return fmt.Errorf("unknown setting %s", k)
 		}
+		if _, env := c.EnvValue(k); env {
+			return fmt.Errorf("%s is set in the environment and cannot be changed here", k)
+		}
 		if v != nil {
 			if err := Validate(d, *v); err != nil {
 				return fmt.Errorf("%s: %w", k, err)
@@ -318,11 +322,13 @@ func Validate(d *Def, v string) error {
 func (c *Config) Resolve(key string) (string, Source) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	if v, ok := c.override[key]; ok {
-		return v, SourceAdmin
-	}
+	// The environment is fixed: a value set there wins and cannot be
+	// changed in the panel.
 	if v, ok := c.env[key]; ok && v != "" {
 		return v, SourceEnv
+	}
+	if v, ok := c.override[key]; ok {
+		return v, SourceAdmin
 	}
 	if d, ok := defIndex[key]; ok {
 		return d.Default, SourceDefault
