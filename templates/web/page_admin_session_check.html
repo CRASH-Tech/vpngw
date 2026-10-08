@@ -40,7 +40,7 @@
     <thead><tr><th>Destination</th><th>Allowed</th><th>Goes</th><th>Result</th></tr></thead>
     <tbody>
     {{range $d.Dests}}<tr>
-      <td><span class="mono">{{.Addr}}</span> <div class="faint">{{.Label}}</div></td>
+      <td>{{if .Net.IsValid}}<span class="mono" title="tested with {{.Addr}}">{{.Net}}</span>{{else}}<span class="mono">{{.Addr}}</span>{{end}} <div class="faint">{{.Label}}</div></td>
       <td>{{if .Allowed}}<span class="pill ok">yes</span>{{else}}<span class="pill bad">no</span>{{end}}</td>
       <td title="{{.Tech}}">{{.Path}}{{if .Site}} {{if .SiteUp}}<span class="pill ok">up</span>{{else}}<span class="pill bad">down</span>{{end}}{{end}}
         {{if .Note}}<div class="faint">{{.Note}}</div>{{end}}{{if and .Site (not (isZero .SiteRx))}}<div class="faint">last packet from it {{ago .SiteRx}}</div>{{end}}</td>

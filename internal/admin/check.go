@@ -36,7 +36,8 @@ func (a *Admin) counters() map[string][2]uint64 {
 
 // destCheck is how one destination of a session is handled.
 type destCheck struct {
-	Addr    netip.Addr
+	Addr    netip.Addr   // address the route is looked up for
+	Net     netip.Prefix // network shown (zero: the address itself)
 	Label   string
 	Allowed bool
 	Route   firewall.RouteDiag
@@ -64,35 +65,41 @@ func (a *Admin) sessionCheck(w http.ResponseWriter, r *http.Request) {
 	if d := core.AddrFromString(r.URL.Query().Get("dst")); d.IsValid() && d.Is4() {
 		dests = append(dests, destCheck{Addr: d, Label: "requested"})
 	}
-	dests = append(dests, destCheck{Addr: netip.MustParseAddr("1.1.1.1"), Label: "internet"})
-	for _, ln := range a.Core.FW.LocalNets() {
-		if len(dests) >= 4 {
-			break
+	if s.Profile.FullTunnel {
+		dests = append(dests, destCheck{Addr: netip.MustParseAddr("1.1.1.1"), Net: netip.MustParsePrefix("0.0.0.0/0"), Label: "internet"})
+	}
+	// The networks of this login, shown as networks and tested with their
+	// first address: this site's own, then those behind each site.
+	within := func(p netip.Prefix) []netip.Prefix {
+		return policy.Subtract([]netip.Prefix{p}, policy.Subtract([]netip.Prefix{p}, s.Profile.Allow))
+	}
+	add := func(p netip.Prefix, label string) {
+		if len(dests) >= 16 {
+			return
 		}
-		for _, al := range s.Profile.Allow {
-			if al.Overlaps(ln) {
-				dests = append(dests, destCheck{Addr: ln.Addr().Next(), Label: "network of this site"})
-				break
+		for _, d := range dests {
+			if d.Net == p {
+				return
 			}
+		}
+		if len(dests) > 0 && dests[0].Label == "requested" && p.Contains(dests[0].Addr) {
+			dests[0].Label = "requested, " + label
+		}
+		dests = append(dests, destCheck{Addr: p.Addr().Next(), Net: p, Label: label})
+	}
+	for _, ln := range a.Core.FW.LocalNets() {
+		for _, p := range within(ln) {
+			add(p, "network of this site")
 		}
 	}
 	if a.Hooks.Tunnels != nil {
-		seen := map[string]bool{}
 		for _, rt := range a.Hooks.Tunnels.Routes() {
-			if len(dests) >= 8 || rt.Prefix.Bits() == 32 || seen[rt.Peer] {
-				continue
+			if rt.Prefix.Bits() == 32 {
+				continue // a site's tunnel address
 			}
-			inter := policy.Subtract([]netip.Prefix{rt.Prefix}, policy.Subtract([]netip.Prefix{rt.Prefix}, s.Profile.Allow))
-			if len(inter) == 0 {
-				continue
+			for _, p := range within(rt.Prefix) {
+				add(p, "behind site "+rt.Peer)
 			}
-			seen[rt.Peer] = true
-			addr := inter[0].Addr().Next()
-			if len(dests) > 0 && dests[0].Addr == addr {
-				dests[0].Label = "requested, behind site " + rt.Peer
-				continue
-			}
-			dests = append(dests, destCheck{Addr: addr, Label: "behind site " + rt.Peer})
 		}
 	}
 	sites := map[string]struct {
