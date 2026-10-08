@@ -111,6 +111,9 @@ type Core struct {
 	emergencyNT []byte
 
 	revalidateNow chan struct{}
+
+	statsMu sync.Mutex
+	stats   map[statKey]*UserStat // per user and protocol, since start
 }
 
 // New creates the core.

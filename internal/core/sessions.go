@@ -33,6 +33,7 @@ func (c *Core) SessionStarted(ip netip.Addr, backendRef, clientIP string) {
 	s.State = StateActive
 	s.StartedAt = time.Now()
 	s.lastSample = s.StartedAt
+	c.countConnect(s)
 	rec := &store.SessionRecord{UserID: s.UserID, Username: s.Username, Login: s.Login, Protocol: s.Protocol, BackendRef: s.BackendRef,
 		ProfileID: s.Profile.ID, VPNIP: ip.String(), ClientIP: s.ClientIP, StartedAt: s.StartedAt}
 	snap := s.Snapshot()
@@ -83,6 +84,7 @@ func (c *Core) releaseSession(ip netip.Addr, reason string, audit bool) {
 	delete(c.sessions, ip)
 	snap := s.Snapshot()
 	c.mu.Unlock()
+	c.countEnd(&snap)
 
 	if err := c.FW.RemoveSession(ip); err != nil {
 		slog.Error("firewall remove failed", "ip", ip, "err", err)

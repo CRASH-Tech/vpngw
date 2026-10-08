@@ -337,6 +337,31 @@ def main():
         step("mtu (%s): 10 MB over TCP through the tunnel" % proto, out == "200 10000000", out)
         disconnect(c)
         c.stop()
+    # Prometheus metrics: only from METRICS_ALLOWED_NETWORKS; per user and
+    # protocol; valid text format (families contiguous, TYPE first).
+    c = Client("metrics")
+    url = "https://%s:%s/metrics" % (HOST, PORTAL.rsplit(":", 1)[-1])
+    denied = c.ex("curl", "-sk", "-o", "/dev/null", "-w", "%{http_code}", url).stdout
+    cip = c.ex("sh", "-c", "ip -4 -o addr show eth0 | awk '{print $4}'").stdout.strip()
+    a.post("/admin/settings", {"v_METRICS_ALLOWED_NETWORKS": cip})
+    body = c.ex("curl", "-sk", url).stdout
+    a.post("/admin/settings", {"reset_METRICS_ALLOWED_NETWORKS": "1"})
+    c.stop()
+    seen, current, bad = set(), None, []
+    for line in body.splitlines():
+        if line.startswith("# TYPE "):
+            current = line.split()[2]
+            if current in seen:
+                bad.append("family twice: " + current)
+            seen.add(current)
+        elif line and not line.startswith("#"):
+            name = re.split(r"[{ ]", line, 1)[0]
+            if name != current:
+                bad.append("sample outside its family: " + name)
+    has_user = re.search(r'vpngw_user_connections_total\{user="%s",protocol="openvpn"\} [1-9]' % re.escape(USER), body) and \
+        re.search(r'vpngw_user_traffic_bytes_total\{user="%s",protocol="openvpn",direction="sent"\} [1-9]' % re.escape(USER), body)
+    step("metrics: refused outside METRICS_ALLOWED_NETWORKS", denied == "403", denied)
+    step("metrics: per user and protocol from an allowed network, valid format", bool(has_user) and not bad, "; ".join(bad[:3]))
     # Scenario 6: session limit.
     limit = 3
     cs = [Client("limit%d" % i) for i in range(limit + 1)]

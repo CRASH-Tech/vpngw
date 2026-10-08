@@ -46,58 +46,6 @@
   </div>
 </section>
 
-<details class="card glass section">
-  <summary><h2>My networks</h2><span class="faint">{{len $d.Logins}} {{if eq (len $d.Logins) 1}}login{{else}}logins{{end}} — what each login connects to</span></summary>
-  <div class="table-wrap">
-  <table>
-    <thead><tr><th>Login</th><th>Networks</th><th>DNS</th><th>Mode</th></tr></thead>
-    <tbody>
-    {{range $d.Logins}}
-      <tr>
-        <td><span class="mono nowrap">{{.Login}}</span></td>
-        {{if .Profile}}
-        <td>{{range .Profile.Allow}}<span class="tag">{{.}}</span>{{end}}</td>
-        <td>{{range .Profile.DNS}}<span class="tag">{{.}}</span>{{else}}<span class="faint">—</span>{{end}}{{if .Profile.Domain}} <span class="faint">{{.Profile.Domain}}</span>{{end}}</td>
-        <td>{{if .Profile.FullTunnel}}<span class="pill">All traffic</span>{{else}}<span class="pill">Split tunnel</span>{{end}}</td>
-        {{else}}
-        <td colspan="3"><span class="pill bad">{{.Error}}</span></td>
-        {{end}}
-      </tr>
-    {{else}}
-      <tr><td colspan="4" class="muted">No networks available.</td></tr>
-    {{end}}
-    </tbody>
-  </table>
-  </div>
-</details>
-
-<section class="card glass section">
-  <div class="row between"><h2>Active connections</h2><span class="faint">{{len $d.Sessions}} of {{$d.SessionLimit}} allowed</span></div>
-  <div class="table-wrap">
-  <table>
-    <thead><tr><th>Protocol</th><th>Login</th><th>From</th><th>VPN address</th><th>Connected</th><th class="num">Received</th><th class="num">Sent</th><th></th></tr></thead>
-    <tbody>
-    {{range $d.Sessions}}
-      <tr>
-        <td>{{proto .Protocol}}</td>
-        <td class="mono">{{.Login}}</td>
-        <td class="mono">{{.ClientIP}}</td>
-        <td class="mono">{{.VPNIP}}</td>
-        <td>{{if eq .State "active"}}{{ago .StartedAt}}{{else}}<span class="pill warn">connecting</span>{{end}}</td>
-        <td class="num">{{bytes .BytesIn}}</td>
-        <td class="num">{{bytes .BytesOut}}</td>
-        <td><form method="post" action="/sessions/disconnect" class="inline-form" data-confirm="Disconnect this session?">
-          <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="ip" value="{{.VPNIP}}">
-          <button class="btn small danger">Disconnect</button></form></td>
-      </tr>
-    {{else}}
-      <tr><td colspan="8" class="muted">No active connections.</td></tr>
-    {{end}}
-    </tbody>
-  </table>
-  </div>
-</section>
-
 <section class="card glass section" id="connect">
   <div class="row between">
     <h2>Connect</h2>
@@ -128,4 +76,56 @@
   </div>
   {{end}}
 </section>
+
+<section class="card glass section">
+  <div class="row between"><h2>Active connections</h2><span class="faint">{{len $d.Sessions}} of {{$d.SessionLimit}} allowed</span></div>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Protocol</th><th>Login</th><th>From</th><th>VPN address</th><th>Connected</th><th class="num">Received</th><th class="num">Sent</th><th></th></tr></thead>
+    <tbody>
+    {{range $d.Sessions}}
+      <tr>
+        <td>{{proto .Protocol}}</td>
+        <td class="mono">{{.Login}}</td>
+        <td class="mono">{{.ClientIP}}</td>
+        <td class="mono">{{.VPNIP}}</td>
+        <td>{{if eq .State "active"}}{{ago .StartedAt}}{{else}}<span class="pill warn">connecting</span>{{end}}</td>
+        <td class="num">{{bytes .BytesIn}}</td>
+        <td class="num">{{bytes .BytesOut}}</td>
+        <td><form method="post" action="/sessions/disconnect" class="inline-form" data-confirm="Disconnect this session?">
+          <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="ip" value="{{.VPNIP}}">
+          <button class="btn small danger">Disconnect</button></form></td>
+      </tr>
+    {{else}}
+      <tr><td colspan="8" class="muted">No active connections.</td></tr>
+    {{end}}
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<details class="card glass section">
+  <summary><h2>My networks</h2><span class="faint">{{len $d.Logins}} {{if eq (len $d.Logins) 1}}login{{else}}logins{{end}} — what each login connects to</span></summary>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Login</th><th>Networks</th><th>DNS</th><th>Mode</th></tr></thead>
+    <tbody>
+    {{range $d.Logins}}
+      <tr>
+        <td><span class="mono nowrap">{{.Login}}</span></td>
+        {{if .Profile}}
+        <td>{{range .Profile.Allow}}<span class="tag">{{.}}</span>{{end}}</td>
+        <td>{{range .Profile.DNS}}<span class="tag">{{.}}</span>{{else}}<span class="faint">—</span>{{end}}{{if .Profile.Domain}} <span class="faint">{{.Profile.Domain}}</span>{{end}}</td>
+        <td>{{if .Profile.FullTunnel}}<span class="pill">All traffic</span>{{else}}<span class="pill">Split tunnel</span>{{end}}</td>
+        {{else}}
+        <td colspan="3"><span class="pill bad">{{.Error}}</span></td>
+        {{end}}
+      </tr>
+    {{else}}
+      <tr><td colspan="4" class="muted">No networks available.</td></tr>
+    {{end}}
+    </tbody>
+  </table>
+  </div>
+</details>
 {{end}}

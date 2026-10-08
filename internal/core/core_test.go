@@ -259,3 +259,26 @@ func TestEmergencyAdmin(t *testing.T) {
 		t.Fatal("IdP user must not take over the emergency name")
 	}
 }
+
+func TestUserStats(t *testing.T) {
+	e := testutil.NewEnv(t, nil)
+	_, pw := e.Login(t)
+	a := connect(t, e, config.OpenVPN, "alice@vpn-dc1", pw)
+	e.Core.SessionStopped(a.VPNIP, "", 1000, 5000)
+	b := connect(t, e, config.OpenVPN, "alice@vpn-internet", pw)
+	_ = b
+	c := connect(t, e, config.AnyConnect, "alice@vpn-dc1", pw)
+	e.Core.SessionStopped(c.VPNIP, "", 10, 20)
+	stats := e.Core.UserStats()
+	if len(stats) != 2 {
+		t.Fatalf("stats %+v", stats)
+	}
+	// Sorted by user, then protocol: anyconnect before openvpn.
+	ac, ov := stats[0], stats[1]
+	if ac.Protocol != config.AnyConnect || ac.Connections != 1 || ac.BytesIn != 10 || ac.BytesOut != 20 || ac.Active != 0 {
+		t.Fatalf("anyconnect %+v", ac)
+	}
+	if ov.Protocol != config.OpenVPN || ov.Connections != 2 || ov.BytesIn != 1000 || ov.BytesOut != 5000 || ov.Active != 1 || ov.LastConnect.IsZero() {
+		t.Fatalf("openvpn %+v", ov)
+	}
+}

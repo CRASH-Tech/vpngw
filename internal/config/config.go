@@ -117,7 +117,8 @@ var Defs = []Def{
 	{Key: "AUTH_FAIL_WINDOW", Default: "5m", Kind: Duration, Group: "Security"},
 	{Key: "AUTH_BLOCK_DURATION", Default: "15m", Kind: Duration, Group: "Security"},
 	{Key: "AUDIT_RETENTION_DAYS", Default: "90", Kind: Int, Group: "Security"},
-	{Key: "METRICS_TOKEN", Kind: Secret, Group: "Security", Help: "Bearer token for /metrics from other hosts."},
+	{Key: "METRICS_ALLOWED_NETWORKS", Group: "Security", Help: "Networks that may read /metrics (e.g. Prometheus). Empty: localhost and METRICS_TOKEN only."},
+	{Key: "METRICS_TOKEN", Kind: Secret, Group: "Security", Help: "Bearer token for /metrics; with allowed networks set, required in addition."},
 }
 
 var defIndex = func() map[string]*Def {
@@ -255,7 +256,7 @@ func Validate(d *Def, v string) error {
 		_, err := ParsePools(v)
 		return err
 	}
-	if d.Key == "TUNNEL_TRANSIT_SOURCES" || d.Key == "TUNNEL_LOCAL_NETWORKS" {
+	if d.Key == "TUNNEL_TRANSIT_SOURCES" || d.Key == "TUNNEL_LOCAL_NETWORKS" || d.Key == "METRICS_ALLOWED_NETWORKS" {
 		for _, item := range SplitList(v) {
 			if p, err := netip.ParsePrefix(item); err != nil || !p.Addr().Is4() {
 				return fmt.Errorf("%q: need IPv4 CIDRs", item)
@@ -683,6 +684,9 @@ func (c *Config) Endpoints() []Endpoint {
 
 // TransitSources returns TUNNEL_TRANSIT_SOURCES.
 func (c *Config) TransitSources() []netip.Prefix { return c.prefixes("TUNNEL_TRANSIT_SOURCES") }
+
+// MetricsNetworks returns METRICS_ALLOWED_NETWORKS.
+func (c *Config) MetricsNetworks() []netip.Prefix { return c.prefixes("METRICS_ALLOWED_NETWORKS") }
 
 // LocalNetworks returns TUNNEL_LOCAL_NETWORKS.
 func (c *Config) LocalNetworks() []netip.Prefix { return c.prefixes("TUNNEL_LOCAL_NETWORKS") }

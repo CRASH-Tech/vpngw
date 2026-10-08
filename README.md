@@ -140,7 +140,8 @@ Defaults:
 | `MASTER_KEY` | generated in `/data/master.key` | encryption of secrets |
 | `AUTH_FAIL_LIMIT` / `AUTH_FAIL_WINDOW` / `AUTH_BLOCK_DURATION` | `10` / `5m` / `15m` | brute-force protection |
 | `AUDIT_RETENTION_DAYS` | `90` | journal retention |
-| `METRICS_TOKEN` | | bearer token for `/metrics` from non-local addresses |
+| `METRICS_ALLOWED_NETWORKS` | | networks that may read `/metrics` (e.g. the Prometheus host); with `METRICS_TOKEN` set, the token is required as well |
+| `METRICS_TOKEN` | | bearer token for `/metrics`; alone it allows any address with the token |
 | `TUNNEL_*`, `TUNNEL_PEER_<NAME>_*` | | tunnels to remote sites, see [docs/tunnels.md](docs/tunnels.md) |
 | `TUNNEL_TRANSIT_SOURCES` | | source networks whose forwarded traffic is routed into the tunnels |
 | `TUNNEL_LOCAL_NETWORKS` | | this site's networks besides `ALLOW` and `TUNNEL_TRANSIT_SOURCES`: always via the host's routes, also with `vpnGateway` |
@@ -201,3 +202,23 @@ make e2e      # end-to-end scenarios against deploy/dev and the test IdP
 ```
 
 See [docs/progress.md](docs/progress.md) and [docs/manual-testing.md](docs/manual-testing.md).
+
+## Metrics
+
+`/metrics` (portal port, Prometheus text format) is readable from localhost and
+from `METRICS_ALLOWED_NETWORKS` (plus `METRICS_TOKEN` if set). Besides gateway
+health (backends, IdP, certificate, pools, sessions per protocol) it has:
+
+| Metric | Labels | Meaning |
+|---|---|---|
+| `vpngw_user_connections_total` | `user`, `protocol` | sessions established |
+| `vpngw_user_traffic_bytes_total` | `user`, `protocol`, `direction` | traffic; `received` from the client, `sent` to it |
+| `vpngw_user_sessions` | `user`, `protocol` | live sessions |
+| `vpngw_user_last_connect_timestamp_seconds` | `user`, `protocol` | last session established |
+| `vpngw_session_traffic_bytes` | `user`, `login`, `protocol`, `vpn_ip`, `client_ip`, `direction` | traffic of a live session |
+| `vpngw_session_start_timestamp_seconds` | same, without `direction` | start of a live session |
+
+The `_total` counters count since the gateway started; use `increase()` or
+`rate()` in queries, e.g. traffic per user over 30 days:
+`sum by (user) (increase(vpngw_user_traffic_bytes_total[30d]))`.
+
