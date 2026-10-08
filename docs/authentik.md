@@ -24,7 +24,7 @@ vpnDomain: corp.lan   # optional: DNS search domain
 A group can also send chosen **sites** through another site (domain proxy):
 
 ```yaml
-vpnDomains:           # names and their subdomains
+vpnDomains:           # names and their subdomains; "*.com" for a whole top-level domain
   - youtube.com
   - googlevideo.com
 vpnGateway: lat       # the site their traffic leaves through

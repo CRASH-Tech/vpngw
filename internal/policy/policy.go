@@ -121,6 +121,18 @@ type Profile struct {
 	Pool     netip.Prefix `json:"pool,omitempty"`
 }
 
+// DomainLabels returns Domains for people: a top-level domain as "*.com".
+func (p *Profile) DomainLabels() []string {
+	out := make([]string, len(p.Domains))
+	for i, d := range p.Domains {
+		if !strings.Contains(d, ".") {
+			d = "*." + d
+		}
+		out[i] = d
+	}
+	return out
+}
+
 // Networks returns the allowed networks without the domain pool.
 func (p *Profile) Networks() []netip.Prefix {
 	if !p.Pool.IsValid() {
@@ -277,14 +289,16 @@ func (p *Profile) WithDomainProxy(pool netip.Prefix, dnsServer netip.Addr) *Prof
 }
 
 // NormalizeDomain checks a vpnDomains entry: a DNS name, optionally with a
-// leading "*." or "." (subdomains always match).
+// leading "*." or "." (subdomains always match). A single label such as a
+// top-level domain needs the wildcard ("*.com").
 func NormalizeDomain(s string) (string, error) {
 	n := strings.ToLower(strings.TrimSpace(s))
+	wildcard := strings.HasPrefix(n, "*.") || strings.HasPrefix(n, ".")
 	n = strings.TrimPrefix(n, "*.")
 	n = strings.TrimPrefix(n, ".")
 	n = strings.TrimSuffix(n, ".")
 	bad := fmt.Errorf("ignored invalid domain %q", s)
-	if n == "" || len(n) > 253 || !strings.Contains(n, ".") {
+	if n == "" || len(n) > 253 || !strings.Contains(n, ".") && !wildcard {
 		return "", bad
 	}
 	for _, label := range strings.Split(n, ".") {

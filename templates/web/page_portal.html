@@ -114,7 +114,7 @@
       <tr>
         <td><span class="mono nowrap">{{.Login}}</span></td>
         {{if .Profile}}
-        <td>{{range .Profile.Networks}}<span class="tag">{{.}}</span>{{end}}{{if .Profile.Domains}}<div class="{{if .Profile.Networks}}mt-8{{end}}"><span class="faint">sites:</span> {{range .Profile.Domains}}<span class="tag">{{.}}</span>{{end}}</div>{{end}}</td>
+        <td>{{range .Profile.Networks}}<span class="tag">{{.}}</span>{{end}}{{if .Profile.Domains}}<div class="{{if .Profile.Networks}}mt-8{{end}}"><span class="faint">sites:</span> {{range .Profile.DomainLabels}}<span class="tag">{{.}}</span>{{end}}</div>{{end}}{{range .Profile.Warnings}}<div class="mt-8"><span class="pill warn">{{.}}</span></div>{{end}}</td>
         <td>{{if .Profile.Domains}}<span class="faint">this gateway</span>{{else}}{{range .Profile.DNS}}<span class="tag">{{.}}</span>{{else}}<span class="faint">—</span>{{end}}{{if .Profile.Domain}} <span class="faint">{{.Profile.Domain}}</span>{{end}}{{end}}</td>
         <td>{{if .Profile.FullTunnel}}<span class="pill">All traffic</span>{{else}}<span class="pill">Split tunnel</span>{{end}}</td>
         {{else}}

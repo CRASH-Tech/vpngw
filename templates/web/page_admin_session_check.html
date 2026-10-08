@@ -12,7 +12,7 @@
         {{else}}<span class="pill warn">connecting</span> <span class="faint">the client has not finished connecting; the session is released after 2 minutes</span>{{end}}</dd>
       <dt>Traffic</dt><dd>received {{bytes $s.BytesIn}} · sent {{bytes $s.BytesOut}} <span class="faint">— refresh while the client pings: received grows if packets arrive, sent if replies go back</span></dd>
       <dt>Networks</dt><dd>{{if $s.Profile.FullTunnel}}<span class="pill">all traffic</span>{{else}}{{range $s.Profile.Networks}}<span class="tag">{{.}}</span>{{else}}<span class="faint">none</span>{{end}}{{end}}</dd>
-      {{if $s.Profile.Domains}}<dt>Domains</dt><dd>{{range $s.Profile.Domains}}<span class="tag">{{.}}</span>{{end}} <div class="faint">resolved with {{range $s.Profile.Upstream}}{{.}} {{else}}this gateway's resolvers {{end}}through {{$d.Gateway}}</div></dd>{{end}}
+      {{if $s.Profile.Domains}}<dt>Domains</dt><dd>{{range $s.Profile.DomainLabels}}<span class="tag">{{.}}</span>{{end}} <div class="faint">resolved with {{range $s.Profile.Upstream}}{{.}} {{else}}this gateway's resolvers {{end}}through {{$d.Gateway}}</div></dd>{{end}}
       <dt>Internet via</dt><dd>{{$d.Gateway}}</dd>
       <dt>DNS</dt><dd>{{range $s.Profile.DNS}}<span class="tag">{{.}}</span>{{else}}<span class="faint">none (the client keeps its own)</span>{{end}}</dd>
     </dl>
