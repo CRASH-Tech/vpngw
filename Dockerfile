@@ -1,13 +1,15 @@
 # syntax=docker/dockerfile:1
-# VPN client installers for the portal (CLIENTS_DIR): "include" copies the
-# clients/ directory (info.txt and the installers it lists), "none" builds
-# without them and the portal shows no client downloads.
-ARG CLIENTS=none
-
-FROM scratch AS clients-none
-FROM scratch AS clients-include
-COPY clients /
-FROM clients-${CLIENTS} AS clients
+# VPN client installers for the portal (CLIENTS_DIR): CLIENTS=true copies
+# the clients/ directory (info.txt and the installers it lists); false
+# builds without them and the portal shows no client downloads.
+FROM debian:13-slim AS clients
+ARG CLIENTS=false
+COPY clients /src
+RUN mkdir /out && case "$CLIENTS" in \
+      true|include) cp -a /src/. /out/ ;; \
+      false|none) ;; \
+      *) echo "CLIENTS must be true or false, not '$CLIENTS'" >&2; exit 1 ;; \
+    esac
 
 FROM golang:1.27-trixie AS build
 WORKDIR /src
@@ -30,7 +32,7 @@ RUN apt-get update \
  # ssl-cert (an ocserv dependency) generates a snakeoil key at install time:
  # unused, and it would be the same key in every copy of the image.
  && rm -f /etc/ssl/private/ssl-cert-snakeoil.key /etc/ssl/certs/ssl-cert-snakeoil.pem
-COPY --from=clients / /usr/share/vpngw/clients
+COPY --from=clients /out /usr/share/vpngw/clients
 COPY --from=build /out/vpngw /usr/local/bin/vpngw
 ENV DATA_DIR=/data
 VOLUME ["/data"]

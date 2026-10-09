@@ -188,7 +188,7 @@ anyconnect:                       # protocol: anyconnect, openvpn or ikev2
     link: https://apps.apple.com/app/...
 ```
 
-Images built with `CLIENTS=include` contain the repository's `clients/`
+Images built with `CLIENTS=true` contain the repository's `clients/`
 directory (the installers themselves are not in git: put them next to
 `info.txt` before building); without it the list is empty and the portal
 shows no clients. Mount another directory there to change the list without
@@ -239,11 +239,11 @@ The image is built with or without VPN client installers (build argument
 `CLIENTS`). `make image` includes them when installers lie next to
 `clients/info.txt` (they are not in git); a plain `docker build .` and the
 CI image (`ghcr.io/<owner>/<repo>`, pushed from `main` and `v*` tags) are
-built with `CLIENTS=none`, and the portal then shows no client downloads:
+built with `CLIENTS=false`, and the portal then shows no client downloads:
 
 ```sh
-docker build --build-arg CLIENTS=include -t vpngw .   # with clients/
-docker build -t vpngw .                                # without (default)
+docker build --build-arg CLIENTS=true -t vpngw .   # with clients/
+docker build -t vpngw .                             # without (default)
 ```
 
 An image without them can still offer clients: mount a directory with an

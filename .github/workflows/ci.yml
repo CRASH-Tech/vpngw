@@ -24,7 +24,7 @@ jobs:
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
-  # The image without VPN client installers (CLIENTS=none): the portal shows
+  # The image without VPN client installers (CLIENTS=false): the portal shows
   # no client downloads. Pushed to GitHub Container Registry from main and
   # version tags.
   image:
@@ -53,7 +53,7 @@ jobs:
         with:
           context: .
           build-args: |
-            CLIENTS=none
+            CLIENTS=false
             VERSION=${{ env.VERSION }}
           load: true
           tags: vpngw:ci
@@ -79,7 +79,7 @@ jobs:
         with:
           context: .
           build-args: |
-            CLIENTS=none
+            CLIENTS=false
             VERSION=${{ env.VERSION }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}

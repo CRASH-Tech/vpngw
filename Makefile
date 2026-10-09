@@ -1,7 +1,7 @@
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 IMAGE   ?= vpngw:latest
 # With client installers next to clients/info.txt the image includes them.
-CLIENTS ?= $(shell ls clients 2>/dev/null | grep -qv '^info.txt$$' && echo include || echo none)
+CLIENTS ?= $(shell ls clients 2>/dev/null | grep -qv '^info.txt$$' && echo true || echo false)
 
 .PHONY: build test lint image run-dev e2e e2e-sites clean
 
