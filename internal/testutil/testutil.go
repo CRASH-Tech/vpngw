@@ -46,7 +46,7 @@ func NewIdP(t *testing.T) *IdP {
 		"sub": "sub-1", "preferred_username": "alice", "email": "alice@example.com", "sid": "sid-1",
 		"groups": []string{"vpn-dc1", "vpn-internet"},
 		"vpn": map[string]any{
-			"vpn-dc1":  map[string]any{"vpnRoutes": []string{"10.4.0.0/16", "!10.4.5.0/24"}, "vpnGateway": "dc1"},
+			"vpn-dc1":      map[string]any{"vpnRoutes": []string{"10.4.0.0/16", "!10.4.5.0/24"}, "vpnGateway": "dc1"},
 			"vpn-internet": map[string]any{"vpnRoutes": []string{"0.0.0.0/0"}},
 		},
 	}}

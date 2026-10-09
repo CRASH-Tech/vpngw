@@ -50,8 +50,8 @@ own routers. Without that, a network reached via the host's default router
 A `vpnGateway` (or `EMERGENCY_GATEWAY`, `TUNNEL_TRANSIT_GATEWAY`) equal to this
 node's own name (`NODE_NAME`, else the first label of `VPN_HOSTNAME`) means the
 host's default route. Several gateways can therefore share one IdP: a group
-with `vpnGateway: LATPROXY4` leaves through site LATPROXY4 from every other
-gateway, and directly on LATPROXY4 itself.
+with `vpnGateway: LV-EXIT` leaves through site LV-EXIT from every other
+gateway, and directly on LV-EXIT itself.
 
 Routing rules (installed by vpngw, priorities 15000–15999):
 

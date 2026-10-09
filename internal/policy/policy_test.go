@@ -185,21 +185,21 @@ func TestFullTunnelDNS(t *testing.T) {
 }
 
 func TestLocalGateway(t *testing.T) {
-	self := func(g string) bool { return strings.EqualFold(g, "LATPROXY4") }
-	p, _ := Build("vpn-inet-lat", []GroupRoutes{{Routes: []string{"0.0.0.0/0"}, Gateway: "latproxy4"}}, nil, "")
+	self := func(g string) bool { return strings.EqualFold(g, "LV-EXIT") }
+	p, _ := Build("vpn-inet-lat", []GroupRoutes{{Routes: []string{"0.0.0.0/0"}, Gateway: "lv-exit"}}, nil, "")
 	id := p.ID
 	if p.WithLocalGateway(self); p.Gateway != "" || p.ID == id {
 		t.Fatalf("this node as gateway means the host's default route: %+v", p)
 	}
-	o, _ := Build("vpn-inet-lat", []GroupRoutes{{Routes: []string{"0.0.0.0/0"}, Gateway: "NFKZ"}}, nil, "")
-	if o.WithLocalGateway(self); o.Gateway != "NFKZ" {
+	o, _ := Build("vpn-inet-lat", []GroupRoutes{{Routes: []string{"0.0.0.0/0"}, Gateway: "KZ-EXIT"}}, nil, "")
+	if o.WithLocalGateway(self); o.Gateway != "KZ-EXIT" {
 		t.Fatal("other sites stay gateways")
 	}
 }
 
 func TestDNSOnlyForFullTunnel(t *testing.T) {
 	def := []netip.Addr{netip.MustParseAddr("10.0.0.53")}
-	split, _ := Build("lat", []GroupRoutes{{Routes: []string{"10.4.0.0/16"}, DNS: []string{"10.171.121.254"}, Domain: "corp.lan"}}, def, "corp.lan")
+	split, _ := Build("lat", []GroupRoutes{{Routes: []string{"10.4.0.0/16"}, DNS: []string{"10.4.0.53"}, Domain: "corp.lan"}}, def, "corp.lan")
 	if len(split.DNS) != 0 || split.Domain != "" {
 		t.Fatalf("split tunnel keeps the client's resolvers: %v %q", split.DNS, split.Domain)
 	}

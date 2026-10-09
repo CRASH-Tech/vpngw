@@ -199,7 +199,7 @@ func TestGroupChanges(t *testing.T) {
 	// Widen vpn-internet? It is already 0/0. Widen vpn-dc1: firewall updated, session kept.
 	e.IdP.Set("ok", func(c map[string]any) {
 		c["vpn"] = map[string]any{
-			"vpn-dc1":  map[string]any{"vpnRoutes": []string{"10.4.0.0/16", "10.6.0.0/16"}, "vpnGateway": "dc1"},
+			"vpn-dc1":      map[string]any{"vpnRoutes": []string{"10.4.0.0/16", "10.6.0.0/16"}, "vpnGateway": "dc1"},
 			"vpn-internet": map[string]any{"vpnRoutes": []string{"0.0.0.0/0"}},
 		}
 	})
