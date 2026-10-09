@@ -107,6 +107,9 @@ var Defs = []Def{
 	{Key: "TUNNEL_TRANSIT_SOURCES", Group: "Tunnels", Help: "Local networks that use this node as gateway to the sites."},
 	{Key: "TUNNEL_LOCAL_NETWORKS", Group: "Tunnels", Help: "This site's own networks besides ALLOW and TRANSIT_SOURCES: always via the host's routes, also with vpnGateway."},
 	{Key: "TUNNEL_TRANSIT_GATEWAY", Group: "Tunnels", Help: "Internet exit site for TUNNEL_TRANSIT_SOURCES. Empty: the host's default gateway."},
+	{Key: "TUNNEL_TRANSIT_DOMAINS", Group: "Tunnels", Help: "Domains TUNNEL_TRANSIT_SOURCES reach through TUNNEL_TRANSIT_DOMAINS_GATEWAY; their DNS server is the first address of VPN_DOMAIN_POOL."},
+	{Key: "TUNNEL_TRANSIT_DOMAINS_GATEWAY", Group: "Tunnels", Help: "Exit site for TUNNEL_TRANSIT_DOMAINS. Empty: TUNNEL_TRANSIT_GATEWAY."},
+	{Key: "TUNNEL_TRANSIT_DOMAINS_DNS", Group: "Tunnels", Help: "DNS servers that resolve TUNNEL_TRANSIT_DOMAINS, queried through their exit. Empty: this host's resolvers."},
 	{Key: "TUNNEL_LOG_CONNECTIONS", Default: "false", Kind: Bool, Group: "Tunnels", Restart: true, Help: "Log every connection through tunnels."},
 
 	{Key: "TLS_CERT_FILE", Group: "Certificates", Help: "PEM chain. Empty: DATA_DIR/tls/tls.crt."},
@@ -276,7 +279,7 @@ func Validate(d *Def, v string) error {
 		if err != nil || !p.Addr().Is4() || p.Bits() < 8 || p.Bits() > 24 {
 			return errors.New("an IPv4 network from /8 to /24, e.g. 198.18.0.0/16")
 		}
-	case "EMERGENCY_DOMAINS":
+	case "EMERGENCY_DOMAINS", "TUNNEL_TRANSIT_DOMAINS":
 		for _, item := range SplitList(v) {
 			if _, err := policy.NormalizeDomain(item); err != nil {
 				return err
@@ -299,7 +302,7 @@ func Validate(d *Def, v string) error {
 		if n, perr := strconv.Atoi(port); err != nil || perr != nil || n < 1 || n > 65535 {
 			return errors.New("host:port, e.g. 0.0.0.0:444")
 		}
-	case "EMERGENCY_GATEWAY", "TUNNEL_TRANSIT_GATEWAY":
+	case "EMERGENCY_GATEWAY", "TUNNEL_TRANSIT_GATEWAY", "TUNNEL_TRANSIT_DOMAINS_GATEWAY":
 		return policy.ValidGateway(v)
 	case "EMERGENCY_ROUTES":
 		p, err := policy.Build("", []policy.GroupRoutes{{Routes: SplitList(v)}}, nil, "")
@@ -310,7 +313,7 @@ func Validate(d *Def, v string) error {
 			return errors.New(strings.Join(p.Warnings, "; "))
 		}
 	}
-	if d.Key == "VPN_DNS" || d.Key == "VPN_FULL_TUNNEL_DNS" {
+	if d.Key == "VPN_DNS" || d.Key == "VPN_FULL_TUNNEL_DNS" || d.Key == "TUNNEL_TRANSIT_DOMAINS_DNS" {
 		for _, item := range SplitList(v) {
 			if a, err := netip.ParseAddr(item); err != nil || !a.Is4() {
 				return fmt.Errorf("%q: need IPv4 addresses", item)
@@ -749,6 +752,31 @@ func (c *Config) DomainPool() (netip.Prefix, netip.Addr) {
 		}
 	}
 	return p, p.Addr().Next()
+}
+
+// TransitDomains returns TUNNEL_TRANSIT_DOMAINS, normalized.
+func (c *Config) TransitDomains() []string {
+	var out []string
+	for _, d := range c.List("TUNNEL_TRANSIT_DOMAINS") {
+		if n, err := policy.NormalizeDomain(d); err == nil {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// TransitDomainsGateway is the exit of TUNNEL_TRANSIT_DOMAINS: its own
+// setting, else TUNNEL_TRANSIT_GATEWAY; "" means the host's routes (also
+// when it names this node).
+func (c *Config) TransitDomainsGateway() string {
+	gw := c.Str("TUNNEL_TRANSIT_DOMAINS_GATEWAY")
+	if gw == "" {
+		gw = c.Str("TUNNEL_TRANSIT_GATEWAY")
+	}
+	if c.IsSelf(gw) {
+		return ""
+	}
+	return gw
 }
 
 // DNS returns the default DNS servers.

@@ -160,8 +160,8 @@ func (m *Manager) syncTransit(peerSubnets map[string]string) {
 	}
 	sort.Strings(dst)
 	var b strings.Builder
-	fmt.Fprintf(&b, "flush set inet %s transit_src\nflush set inet %s tunnel_dst\nflush set inet %s site_allow\nflush map inet %s tunmark\nflush map inet %s transit_gw\nflush set inet %s local_nets\n",
-		table, table, table, table, table, table)
+	fmt.Fprintf(&b, "flush set inet %s transit_src\nflush set inet %s tunnel_dst\nflush set inet %s site_allow\nflush map inet %s tunmark\nflush map inet %s transit_gw\nflush map inet %s transit_dom_gw\nflush set inet %s local_nets\n",
+		table, table, table, table, table, table, table)
 	if local := m.localNets(); len(local) > 0 {
 		fmt.Fprintf(&b, "add element inet %s local_nets { %s }\n", table, setElems(local))
 	}
@@ -177,6 +177,21 @@ func (m *Manager) syncTransit(peerSubnets map[string]string) {
 			el = append(el, fmt.Sprintf("%s : 0x%x", p.Masked(), mark))
 		}
 		fmt.Fprintf(&b, "add element inet %s transit_gw { %s }\n", table, strings.Join(el, ", "))
+	}
+	if len(srcs) > 0 {
+		// Domain proxy exit; markBase alone means the host's routes.
+		mark := uint32(markBase)
+		if m.opt.TransitDomainsGateway != nil {
+			if dgw := m.opt.TransitDomainsGateway(); dgw != "" {
+				m.ensureGateway(dgw)
+				mark = markBase + uint32(m.gateways[dgw])
+			}
+		}
+		el := make([]string, 0, len(srcs))
+		for _, p := range srcs {
+			el = append(el, fmt.Sprintf("%s : 0x%x", p.Masked(), mark))
+		}
+		fmt.Fprintf(&b, "add element inet %s transit_dom_gw { %s }\n", table, strings.Join(el, ", "))
 	}
 	if len(allows) > 0 {
 		fmt.Fprintf(&b, "add element inet %s site_allow { %s }\n", table, allowElems(allows))

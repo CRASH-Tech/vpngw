@@ -58,6 +58,10 @@ type Options struct {
 	DomainPool netip.Prefix
 	DNSServer  netip.Addr
 	DNSPort    int
+	// TransitDomainsGateway is the exit (like TransitGateway) for
+	// TransitSources' connections to domain pool addresses; nil or "": the
+	// host's routes.
+	TransitDomainsGateway func() string
 }
 
 // Allowance lets traffic arriving on a tunnel interface reach a network.
@@ -240,6 +244,8 @@ func (m *Manager) steerRules() []string {
 		// Their other traffic: the transit gateway (TUNNEL_TRANSIT_GATEWAY);
 		// rule 15001 still keeps the host's specific routes (LANs).
 		"ip saddr @transit_src ip daddr != @tunnel_dst meta mark set ip saddr map @transit_gw",
+		// Their domain proxy connections: TransitDomainsGateway.
+		"ip saddr @transit_src ip daddr @domain_pool meta mark set ip saddr map @transit_dom_gw",
 		// This site's own networks always use the host's routes, also when
 		// the internet goes through another site (vpnGateway).
 		fmt.Sprintf("meta mark and 0x%x == 0x%x ip daddr @local_nets meta mark set %s", markMask, markBase, mark),
@@ -256,10 +262,13 @@ func (m *Manager) dnatRules() []string {
 	if !m.opt.DomainPool.IsValid() || m.opt.DNSPort == 0 {
 		return nil
 	}
-	return []string{
-		fmt.Sprintf("ip saddr @pools ip daddr %s meta l4proto { tcp, udp } th dport 53 redirect to :%d", m.opt.DNSServer, m.opt.DNSPort),
-		"ip saddr @pools ip daddr @domain_pool dnat ip to ip daddr map @domain_nat",
+	var out []string
+	for _, src := range []string{"@pools", "@transit_src"} {
+		out = append(out,
+			fmt.Sprintf("ip saddr %s ip daddr %s meta l4proto { tcp, udp } th dport 53 redirect to :%d", src, m.opt.DNSServer, m.opt.DNSPort),
+			fmt.Sprintf("ip saddr %s ip daddr @domain_pool dnat ip to ip daddr map @domain_nat", src))
 	}
+	return out
 }
 
 // inputRules keep the local resolver for VPN clients (through dnatRules).
@@ -269,6 +278,7 @@ func (m *Manager) inputRules() []string {
 	}
 	return []string{
 		fmt.Sprintf("meta l4proto { tcp, udp } th dport %d ct status dnat ip saddr @pools accept", m.opt.DNSPort),
+		fmt.Sprintf("meta l4proto { tcp, udp } th dport %d ct status dnat ip saddr @transit_src accept", m.opt.DNSPort),
 		fmt.Sprintf("meta l4proto { tcp, udp } th dport %d drop", m.opt.DNSPort),
 	}
 }
@@ -303,6 +313,7 @@ table inet %[1]s {
 	set site_allow { type ifname . ipv4_addr; flags interval; }
 	map tunmark { type ifname : mark; }
 	map transit_gw { type ipv4_addr : mark; flags interval; }
+	map transit_dom_gw { type ipv4_addr : mark; flags interval; }
 	set local_nets { type ipv4_addr; flags interval; auto-merge; }
 	chain forward {
 		type filter hook forward priority filter - 10; policy accept;

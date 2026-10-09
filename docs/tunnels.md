@@ -80,6 +80,23 @@ through the host's default gateway.
 With Docker installed, vpngw adds `DOCKER-USER` rules (comment
 `vpngw-transit`) so these packets pass Docker's `FORWARD` policy.
 
+Chosen **sites** can leave through an exit while the rest of the internet
+does not (domain proxy, like `vpnDomains` for VPN groups):
+
+```sh
+TUNNEL_TRANSIT_DOMAINS="youtube.com googlevideo.com *.example"  # names and subdomains
+TUNNEL_TRANSIT_DOMAINS_GATEWAY=lat     # their exit; empty: TUNNEL_TRANSIT_GATEWAY
+TUNNEL_TRANSIT_DOMAINS_DNS=8.8.8.8     # resolves them, queried through the exit
+```
+
+The hosts use this node's DNS server, the first address of
+`VPN_DOMAIN_POOL` (`198.18.0.1` by default), e.g. from DHCP. It answers the
+listed names with pool addresses, which the node translates to the real
+ones and sends through the exit; other names go to the node's resolvers.
+When this node is not the hosts' default gateway they also need a route to
+`VPN_DOMAIN_POOL` through it (DHCP option 121). This works with and
+without `OIDC_ISSUER`.
+
 Without `OIDC_ISSUER` the gateway runs only the tunnels (no AnyConnect,
 OpenVPN or IKEv2); transit is then the way traffic uses them.
 

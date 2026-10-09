@@ -205,11 +205,11 @@ func run() error {
 	// Domain proxy (vpnDomains): the gateway's DNS server and its pool.
 	domainPool, domainDNS := cfg.DomainPool()
 	dnsPort := 0
-	if cfg.VPNEnabled() && domainPool.IsValid() {
+	if domainPool.IsValid() {
 		dnsPort = dnsproxy.Port
 	}
 	fw := firewall.New(firewall.Options{Pools: prefixes(cfg), EgressIface: cfg.Str("VPN_EGRESS_IFACE"),
-		DomainPool: domainPool, DNSServer: domainDNS, DNSPort: dnsPort,
+		DomainPool: domainPool, DNSServer: domainDNS, DNSPort: dnsPort, TransitDomainsGateway: cfg.TransitDomainsGateway,
 		ClientToClient: cfg.Bool("CLIENT_TO_CLIENT"), DockerCompat: cfg.Bool("DOCKER_COMPAT"),
 		Resolve: func(gw string) firewall.Target {
 			if p, ok := tun.Find(gw); ok {
@@ -284,12 +284,21 @@ func run() error {
 		dp = &dnsproxy.Server{
 			Pool: domainPool,
 			Lookup: func(ip netip.Addr) (dnsproxy.Policy, bool) {
-				s, ok := c.SessionByIP(ip)
-				if !ok || s.Profile == nil || len(s.Profile.Domains) == 0 {
-					return dnsproxy.Policy{}, false
+				if s, ok := c.SessionByIP(ip); ok {
+					p := s.Profile
+					if p == nil || len(p.Domains) == 0 {
+						return dnsproxy.Policy{}, false
+					}
+					return dnsproxy.Policy{Domains: p.Domains, Upstream: p.Upstream, Gateway: p.Gateway, Mark: fw.GatewayMark(p.Gateway)}, true
 				}
-				p := s.Profile
-				return dnsproxy.Policy{Domains: p.Domains, Upstream: p.Upstream, Gateway: p.Gateway, Mark: fw.GatewayMark(p.Gateway)}, true
+				// Hosts routed through this node (TUNNEL_TRANSIT_SOURCES).
+				for _, src := range cfg.TransitSources() {
+					if src.Contains(ip) {
+						gw := cfg.TransitDomainsGateway()
+						return dnsproxy.Policy{Domains: cfg.TransitDomains(), Upstream: cfg.Addrs("TUNNEL_TRANSIT_DOMAINS_DNS"), Gateway: gw, Mark: fw.GatewayMark(gw)}, true
+					}
+				}
+				return dnsproxy.Policy{}, false
 			},
 			Forwarders: func() []string {
 				if dns := cfg.DNS(); len(dns) > 0 {
@@ -387,7 +396,7 @@ func run() error {
 			switch k {
 			case "LOG_LEVEL":
 				logx.SetLevel(cfg.Str("LOG_LEVEL"))
-			case "TUNNEL_TRANSIT_SOURCES", "TUNNEL_TRANSIT_GATEWAY", "TUNNEL_LOCAL_NETWORKS":
+			case "TUNNEL_TRANSIT_SOURCES", "TUNNEL_TRANSIT_GATEWAY", "TUNNEL_LOCAL_NETWORKS", "TUNNEL_TRANSIT_DOMAINS_GATEWAY":
 				fw.Reconcile()
 				continue
 			case "CLIENT_TO_CLIENT", "VPN_EGRESS_IFACE":

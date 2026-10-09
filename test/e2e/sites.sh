@@ -4,7 +4,8 @@
 #   site A — exit into its network: lets site B reach 10.66.0.0/24
 #            (its LAN 10.66.0.0/23 also has 10.66.1.10, which must stay closed)
 #   site B — gateway for its hosts (10.77.0.0/24) to site A's network, and
-#            lets hosts of site A reach its network back
+#            lets hosts of site A reach its network back; its hosts reach
+#            site.test (in site A's "internet") through the domain proxy
 # Both keep the default (automatic) TUNNEL_ADDRESS; B connects to A and gets
 # its tunnel address from A.
 # Requires the image vpngw:latest and vpngw-testclient (test/e2e/client).
@@ -52,7 +53,8 @@ node a 172.31.240.10 lan-a 10.66.0.2 \
 node b 172.31.240.20 lan-b 10.77.0.2 \
   -e TUNNEL_PRIVATE_KEY=$KEY_B -e TUNNEL_TRANSIT_SOURCES=10.77.0.0/24 -e TUNNEL_TRANSIT_GATEWAY=SITEA \
   -e TUNNEL_PEER_SITEA_PUBLIC_KEY=$PUB_A -e TUNNEL_PEER_SITEA_ENDPOINT=172.31.240.10:444 -e TUNNEL_PEER_SITEA_SUBNETS=10.66.0.0/23 \
-  -e TUNNEL_PEER_SITEA_ALLOW=10.77.0.0/24 -e TUNNEL_PEER_SITEA_EXIT=true
+  -e TUNNEL_PEER_SITEA_ALLOW=10.77.0.0/24 -e TUNNEL_PEER_SITEA_EXIT=true \
+  -e TUNNEL_TRANSIT_DOMAINS=site.test -e TUNNEL_TRANSIT_DOMAINS_GATEWAY=SITEA -e TUNNEL_TRANSIT_DOMAINS_DNS=10.88.0.10
 
 client() { # name lan ip gateway
   docker run -d --rm --name $P-$1 --network $P-$2 --ip $3 --cap-add NET_ADMIN vpngw-testclient >/dev/null
@@ -66,9 +68,13 @@ client inet net-x 10.88.0.10 10.88.0.1
 # Bulk TCP targets on both sites (MTU checks).
 STATE=$(cd "$(dirname "$0")" && pwd)/.state; mkdir -p "$STATE"
 CGO_ENABLED=0 go build -C "$(dirname "$0")/fsrv" -o "$STATE/fsrv" .
-for t in target host-b; do docker cp "$STATE/fsrv" $P-$t:/fsrv >/dev/null; done
+for t in target host-b inet; do docker cp "$STATE/fsrv" $P-$t:/fsrv >/dev/null; done
 docker exec -d $P-target /fsrv 10.66.0.10:8080
 docker exec -d $P-host-b /fsrv 10.77.0.10:8080
+# site A's "internet": web server and the DNS server for site.test, both
+# reachable only through site A.
+docker exec -d $P-inet /fsrv 10.88.0.10:8080
+docker exec -d $P-inet /fsrv -dns 10.88.0.10:53 site.test=10.88.0.10
 
 sleep 12
 check "tunnel A<->B established" "docker logs $P-b 2>&1 | grep -q 'SITEA\] connected'"
@@ -85,6 +91,13 @@ check "MTU: larger packets get fragmentation-needed (mtu 1260)" "docker exec $P-
 check "MTU: 10 MB over TCP from site A to site B's host" "[ \"\$(docker exec $P-host-b curl -s -m 60 -o /dev/null -w '%{size_download}' http://10.66.0.10:8080/10M)\" = 10000000 ]"
 check "MTU: 10 MB over TCP from site B to site A's host" "[ \"\$(docker exec $P-target curl -s -m 60 -o /dev/null -w '%{size_download}' http://10.77.0.10:8080/10M)\" = 10000000 ]"
 check "site B node itself does not use the tunnel" "! docker exec $P-b ping -c1 -W2 10.66.0.10 >/dev/null"
+# Domain proxy for routed hosts: site B's DNS (198.18.0.1) resolves
+# site.test with 10.88.0.10 through site A and gives a pool address.
+FAKE=$(docker exec $P-host-b dig +short +time=3 @198.18.0.1 www.site.test A | tail -1)
+check "domain proxy: routed host gets a pool address for a listed name ($FAKE)" "echo '$FAKE' | grep -q '^198\.18\.'"
+check "domain proxy: its connections reach the name's real address through the exit site" "[ \"\$(docker exec $P-host-b curl -s -m 60 -o /dev/null -w '%{size_download}' http://$FAKE:8080/10M)\" = 10000000 ]"
+check "domain proxy: unknown names are not given pool addresses" "! docker exec $P-host-b dig +short +time=3 @198.18.0.1 other.test A | grep -q '^198\.18\.'"
+check "domain proxy: site A without TUNNEL_TRANSIT_DOMAINS gives its hosts no pool addresses" "! docker exec $P-target dig +short +time=3 @198.18.0.1 www.site.test A | grep -q '^198\.18\.'"
 
 [ -n "${KEEP:-}" ] || cleanup
 exit $fail

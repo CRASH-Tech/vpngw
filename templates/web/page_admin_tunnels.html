@@ -33,6 +33,8 @@
       {{if $d.TransitFixed}}<span class="faint">set in the environment</span>{{else}}<button class="btn small">Apply</button>{{end}}
     </form>
     {{with $d.TransitGatewayInfo}}{{if .Missing}}<div class="alert bad mt-8">{{.Desc}}</div>{{end}}{{end}}
+    {{if $d.TransitDomains}}<p class="mt-8">Sites {{range $d.TransitDomains}}<span class="tag">{{.}}</span> {{end}}via {{$d.TransitDomainsVia}}</p>
+    <p class="faint">{{if $d.DomainDNS.IsValid}}The hosts need DNS server <span class="mono">{{$d.DomainDNS}}</span> (routed through this node).{{else}}VPN_DOMAIN_POOL is not usable: these sites are not redirected.{{end}}</p>{{end}}
     {{if $d.Gateways}}<h3 class="mt-16">vpnGateway of groups</h3>
     <dl class="kv">{{range $gw, $g := $d.Gateways}}<dt class="mono">{{$gw}}</dt><dd>{{if $g.Missing}}<span class="pill bad">not found</span> <span class="faint">traffic is dropped</span>{{else}}{{$g.Desc}}{{end}}</dd>{{end}}</dl>{{end}}
   </section>
