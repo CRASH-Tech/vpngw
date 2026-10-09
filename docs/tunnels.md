@@ -84,7 +84,7 @@ Chosen **sites** can leave through an exit while the rest of the internet
 does not (domain proxy, like `vpnDomains` for VPN groups):
 
 ```sh
-TUNNEL_TRANSIT_DOMAINS="youtube.com googlevideo.com *.example"  # names and subdomains
+TUNNEL_TRANSIT_DOMAINS="youtube.com googlevideo.com *.com !google.com"  # names and subdomains; ! excludes
 TUNNEL_TRANSIT_DOMAINS_GATEWAY=lat     # their exit; empty: TUNNEL_TRANSIT_GATEWAY
 TUNNEL_TRANSIT_DOMAINS_DNS=8.8.8.8     # resolves them, queried through the exit
 ```

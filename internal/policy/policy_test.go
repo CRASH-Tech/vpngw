@@ -250,3 +250,32 @@ func TestDomains(t *testing.T) {
 		t.Fatalf("no pool: %+v", p)
 	}
 }
+
+func TestDomainExclusions(t *testing.T) {
+	claim, _ := ParseClaim([]byte(`{
+		"vpn-proxy": {"vpnDomains": ["*.com", "!google.com", "maps.google.com", "youtu.be", "*.youtu.be", "!Mail.Youtu.Be"]},
+		"vpn-none": {"vpnDomains": ["!google.com"], "vpnRoutes": ["10.1.0.0/16"]}
+	}`))
+	p, err := Resolve("vpn-proxy", claim, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(p.DomainLabels(), " ") + " | " + strings.Join(p.ExceptLabels(), " "); got != "*.com maps.google.com youtu.be | google.com mail.youtu.be" {
+		t.Fatal(got)
+	}
+	for name, want := range map[string]bool{
+		"example.com": true, "google.com": false, "www.google.com": false, "maps.google.com": true,
+		"a.maps.google.com": true, "youtu.be": true, "mail.youtu.be": false, "x.mail.youtu.be": false, "example.org": false,
+	} {
+		if MatchDomain(p.Domains, name) != want {
+			t.Errorf("%s: want %v", name, want)
+		}
+	}
+	if MatchDomain([]string{"example.com", "!example.com"}, "example.com") {
+		t.Error("on a tie the exclusion wins")
+	}
+	// Only exclusions: no domain proxy at all.
+	if p, err := Resolve("vpn-none", claim, nil, ""); err != nil || p.Domains != nil {
+		t.Fatalf("only exclusions: %+v %v", p, err)
+	}
+}

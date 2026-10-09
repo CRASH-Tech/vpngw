@@ -27,12 +27,19 @@ A group can also send chosen **sites** through another site (domain proxy):
 vpnDomains:           # names and their subdomains; "*.com" for a whole top-level domain
   - youtube.com
   - googlevideo.com
+  - "*.com"
+  - "!google.com"     # "!" excludes a name with its subdomains (quote it in YAML)
 vpnGateway: lat       # the site their traffic leaves through
 vpnDNS:               # servers that resolve them, queried through vpnGateway
   - 8.8.8.8
 vpnRoutes:            # optional here: networks as usual
   - 10.4.0.0/16
 ```
+
+Like networks, the most specific entry decides: with `*.com` and
+`!google.com` everything in .com goes through `vpnGateway` except
+google.com and its subdomains; adding `maps.google.com` would send that one
+through again. Excluded names are resolved and reached as usual.
 
 With `vpnDomains` the client gets the gateway's own DNS server. It answers
 the listed names with addresses from `VPN_DOMAIN_POOL` (default

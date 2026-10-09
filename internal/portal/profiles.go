@@ -131,7 +131,9 @@ func appleDNS(p *policy.Profile) string {
 	}
 	b.WriteString("</array>\n\t\t\t\t<key>SupplementalMatchDomains</key><array>")
 	for _, d := range p.Domains {
-		fmt.Fprintf(&b, "<string>%s</string>", xmlEscape(d))
+		if !strings.HasPrefix(d, "!") { // excluded names are answered normally
+			fmt.Fprintf(&b, "<string>%s</string>", xmlEscape(d))
+		}
 	}
 	b.WriteString("</array>\n\t\t\t\t<key>SupplementalMatchDomainsNoSearch</key><integer>1</integer>\n\t\t\t</dict>")
 	return b.String()

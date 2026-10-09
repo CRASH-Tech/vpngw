@@ -121,14 +121,24 @@ type Profile struct {
 	Pool     netip.Prefix `json:"pool,omitempty"`
 }
 
-// DomainLabels returns Domains for people: a top-level domain as "*.com".
-func (p *Profile) DomainLabels() []string {
-	out := make([]string, len(p.Domains))
-	for i, d := range p.Domains {
+// DomainLabels returns the included Domains for people: a top-level
+// domain as "*.com".
+func (p *Profile) DomainLabels() []string { return domainLabels(p.Domains, false) }
+
+// ExceptLabels returns the excluded Domains ("!name") without the "!".
+func (p *Profile) ExceptLabels() []string { return domainLabels(p.Domains, true) }
+
+func domainLabels(domains []string, excluded bool) []string {
+	var out []string
+	for _, d := range domains {
+		d, exc := strings.CutPrefix(d, "!")
+		if exc != excluded {
+			continue
+		}
 		if !strings.Contains(d, ".") {
 			d = "*." + d
 		}
-		out[i] = d
+		out = append(out, d)
 	}
 	return out
 }
@@ -241,6 +251,9 @@ func Build(group string, sources []GroupRoutes, defaultDNS []netip.Addr, default
 	}
 	p.Allow = Subtract(inc, exc)
 	p.Domains = uniqDomains(domains)
+	if len(domainLabels(p.Domains, false)) == 0 {
+		p.Domains = nil // only exclusions: nothing to send
+	}
 	if len(p.Allow) == 0 && len(p.Domains) == 0 {
 		return nil, errors.New("no routes")
 	}
@@ -290,9 +303,12 @@ func (p *Profile) WithDomainProxy(pool netip.Prefix, dnsServer netip.Addr) *Prof
 
 // NormalizeDomain checks a vpnDomains entry: a DNS name, optionally with a
 // leading "*." or "." (subdomains always match). A single label such as a
-// top-level domain needs the wildcard ("*.com").
+// top-level domain needs the wildcard ("*.com"). "!" excludes the name and
+// its subdomains; it is kept in the result.
 func NormalizeDomain(s string) (string, error) {
 	n := strings.ToLower(strings.TrimSpace(s))
+	n, exc := strings.CutPrefix(n, "!")
+	n = strings.TrimSpace(n)
 	wildcard := strings.HasPrefix(n, "*.") || strings.HasPrefix(n, ".")
 	n = strings.TrimPrefix(n, "*.")
 	n = strings.TrimPrefix(n, ".")
@@ -311,18 +327,28 @@ func NormalizeDomain(s string) (string, error) {
 			}
 		}
 	}
+	if exc {
+		n = "!" + n
+	}
 	return n, nil
 }
 
-// MatchDomain reports whether name is one of domains or a subdomain.
+// MatchDomain reports whether name is one of domains or a subdomain. The
+// most specific entry decides, so "!google.com" excludes it from "*.com"
+// and "maps.google.com" includes that one again; on a tie "!" wins.
 func MatchDomain(domains []string, name string) bool {
 	name = strings.TrimSuffix(strings.ToLower(name), ".")
+	best, match := -1, false
 	for _, d := range domains {
-		if name == d || strings.HasSuffix(name, "."+d) {
-			return true
+		d, exc := strings.CutPrefix(d, "!")
+		if name != d && !strings.HasSuffix(name, "."+d) {
+			continue
+		}
+		if len(d) > best || len(d) == best && exc {
+			best, match = len(d), !exc
 		}
 	}
-	return false
+	return match
 }
 
 func uniqDomains(in []string) []string {

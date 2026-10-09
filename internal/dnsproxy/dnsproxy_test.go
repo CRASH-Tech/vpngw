@@ -33,7 +33,7 @@ func newServer(t *testing.T) (*Server, map[netip.Addr]netip.Addr, *[]query) {
 	nat := map[netip.Addr]netip.Addr{}
 	var queries []query
 	clients := map[netip.Addr]Policy{
-		netip.MustParseAddr("10.250.0.2"): {Domains: []string{"example.com"}, Upstream: []netip.Addr{netip.MustParseAddr("8.8.8.8")}, Gateway: "lat", Mark: 0x76670001},
+		netip.MustParseAddr("10.250.0.2"): {Domains: []string{"example.com", "!skip.example.com"}, Upstream: []netip.Addr{netip.MustParseAddr("8.8.8.8")}, Gateway: "lat", Mark: 0x76670001},
 		netip.MustParseAddr("10.250.0.3"): {Domains: []string{"example.com"}, Gateway: "kz", Mark: 0x76670002},
 	}
 	s := &Server{
@@ -112,6 +112,10 @@ func TestDomainProxy(t *testing.T) {
 	n := len(*queries)
 	if r := ask(s, "10.250.0.2", "other.org.", dns.TypeA); len(r.Answer) != 2 || (*queries)[n].server != "127.0.0.53:53" || (*queries)[n].mark != 0 {
 		t.Fatalf("forward: %v %+v", r, (*queries)[n])
+	}
+	n = len(*queries)
+	if r := ask(s, "10.250.0.2", "a.skip.example.com.", dns.TypeA); len(r.Answer) != 2 || (*queries)[n].server != "127.0.0.53:53" || (*queries)[n].mark != 0 {
+		t.Fatalf("excluded name must be forwarded: %v", r)
 	}
 	if r := ask(s, "10.250.9.9", "www.example.com.", dns.TypeA); r.Rcode != dns.RcodeRefused {
 		t.Fatal("unknown clients are refused")

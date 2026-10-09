@@ -84,7 +84,9 @@ func (a *Admin) renderTunnels(w http.ResponseWriter, r *http.Request, status int
 		"TransitGateway": a.Cfg.Str("TUNNEL_TRANSIT_GATEWAY")}
 	_, data["TransitFixed"] = a.Cfg.EnvValue("TUNNEL_TRANSIT_GATEWAY")
 	if doms := a.Cfg.TransitDomains(); len(doms) > 0 {
-		labels := (&policy.Profile{Domains: doms}).DomainLabels()
+		dp := &policy.Profile{Domains: doms}
+		labels := dp.DomainLabels()
+		data["TransitExcept"] = dp.ExceptLabels()
 		via := "the host's default gateway"
 		if gw := a.Cfg.TransitDomainsGateway(); gw != "" {
 			via = a.describeGateway(gw)
