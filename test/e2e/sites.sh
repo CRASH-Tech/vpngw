@@ -91,6 +91,14 @@ check "MTU: larger packets get fragmentation-needed (mtu 1260)" "docker exec $P-
 check "MTU: 10 MB over TCP from site A to site B's host" "[ \"\$(docker exec $P-host-b curl -s -m 60 -o /dev/null -w '%{size_download}' http://10.66.0.10:8080/10M)\" = 10000000 ]"
 check "MTU: 10 MB over TCP from site B to site A's host" "[ \"\$(docker exec $P-target curl -s -m 60 -o /dev/null -w '%{size_download}' http://10.77.0.10:8080/10M)\" = 10000000 ]"
 check "site B node itself does not use the tunnel" "! docker exec $P-b ping -c1 -W2 10.66.0.10 >/dev/null"
+# A site reaches only what it is allowed, the other node's own services
+# included: site B drops a connection to its portal from site A's host.
+BTUN=$(docker logs $P-b 2>&1 | grep -o 'tunnel IP 10\.255\.[0-9.]*' | head -1 | cut -d' ' -f3)
+drops() { docker exec $P-b nft list counter inet vpngw tunnel_in_dropped | grep -o 'packets [0-9]*' | cut -d' ' -f2; }
+D0=$(drops)
+check "host of site A cannot open site B's own services (portal :8443 on $BTUN)" "! docker exec $P-target timeout 4 bash -c '</dev/tcp/$BTUN/8443' 2>/dev/null"
+check "site B dropped it (tunnel_in_dropped grew from $D0)" "[ \"\$(drops)\" -gt \"$D0\" ]"
+check "control: site B's portal listens on :8443" "docker exec $P-b timeout 4 bash -c '</dev/tcp/127.0.0.1/8443' 2>/dev/null"
 # Domain proxy for routed hosts: site B's DNS (198.18.0.1) resolves
 # site.test with 10.88.0.10 through site A and gives a pool address.
 FAKE=$(docker exec $P-host-b dig +short +time=3 @198.18.0.1 www.site.test A | tail -1)

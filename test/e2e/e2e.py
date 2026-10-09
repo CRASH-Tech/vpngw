@@ -336,6 +336,33 @@ def main():
             step("domains (anyconnect): the client uses the gateway's DNS", bool(sys_fake) and sys_fake[0].startswith(pool), " ".join(sys_fake[:1]))
         disconnect(c)
         c.stop()
+    # Isolation: what the profile does not allow is blocked, not just left
+    # out of the routes. The client routes everything into the tunnel by
+    # hand: an excluded and a foreign network, another client, a service of
+    # the gateway host itself and a domain pool address given to another
+    # client (pool addresses are per client).
+    a.post("/admin/settings", {"v_EMERGENCY_ROUTES": "10.4.0.0/16 !10.4.5.0/24"})
+    peer = Client("iso-peer")
+    peer_ip = connect(peer, "anyconnect", ADMIN, APASS)
+    peer_fake = (peer.ex("dig", "+short", "+time=3", "@198.18.0.1", "speed.cloudflare.com", "A").stdout.split() or [""])[-1]
+    for proto in ("openvpn", "anyconnect", "ikev2"):
+        c = Client("iso-" + proto)
+        ip = connect(c, proto, ADMIN, APASS)
+        dev = "tun0" if proto != "ikev2" else "eth0"
+        gw = POOLS[proto] + "1"
+        for t in (ALLOWED, "10.4.5.1", "192.0.2.1", peer_ip or "", gw, peer_fake):
+            if t:
+                c.ex("ip", "route", "replace", t + "/32", "dev", dev, "src", ip or "")
+        tcp = lambda host, port: c.ex("sh", "-c", "timeout 4 bash -c '</dev/tcp/%s/%s' && echo open" % (host, port)).stdout.strip() == "open"
+        leaks = [n for n, open_ in (("excluded 10.4.5.1", c.ping("10.4.5.1")), ("192.0.2.1", c.ping("192.0.2.1")),
+                                    ("other client", bool(peer_ip) and c.ping(peer_ip)), ("gateway host port 8443", tcp(gw, 8443)),
+                                    ("other client's pool address", bool(peer_fake) and tcp(peer_fake, 443))) if open_]
+        step("isolation (%s): only the profile's networks, even with routes added by hand" % proto,
+             ip is not None and c.ping(ALLOWED) and not leaks, ", ".join(leaks) or ip or "no tunnel")
+        disconnect(c)
+        c.stop()
+    disconnect(peer)
+    peer.stop()
     a.post("/admin/settings", {"reset_EMERGENCY_ROUTES": "1", "reset_EMERGENCY_DOMAINS": "1", "reset_EMERGENCY_GATEWAY": "1"})
     # vpnGateway naming this node itself: the host's default route.
     page = a.get("/admin/tunnels").text

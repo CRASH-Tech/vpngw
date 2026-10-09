@@ -29,8 +29,11 @@ type query struct {
 	mark         uint32
 }
 
+var grants []string
+
 func newServer(t *testing.T) (*Server, map[netip.Addr]netip.Addr, *[]query) {
 	nat := map[netip.Addr]netip.Addr{}
+	grants = nil
 	var queries []query
 	clients := map[netip.Addr]Policy{
 		netip.MustParseAddr("10.250.0.2"): {Domains: []string{"example.com", "!skip.example.com"}, Upstream: []netip.Addr{netip.MustParseAddr("8.8.8.8")}, Gateway: "lat", Mark: 0x76670001},
@@ -41,6 +44,10 @@ func newServer(t *testing.T) (*Server, map[netip.Addr]netip.Addr, *[]query) {
 		Lookup:     func(c netip.Addr) (Policy, bool) { p, ok := clients[c]; return p, ok },
 		Forwarders: func() []string { return []string{"127.0.0.53:53"} },
 		Map:        func(f, r netip.Addr) error { nat[f] = r; return nil },
+		Grant: func(c, f netip.Addr) error {
+			grants = append(grants, c.String()+" "+f.String())
+			return nil
+		},
 		Unmap: func(fs []netip.Addr) error {
 			for _, f := range fs {
 				delete(nat, f)
@@ -85,6 +92,9 @@ func TestDomainProxy(t *testing.T) {
 	fake, _ := netip.AddrFromSlice(r.Answer[0].(*dns.A).A.To4())
 	if !s.Pool.Contains(fake) || fake == s.Pool.Addr().Next() || nat[fake].String() != "93.184.216.34" {
 		t.Fatalf("fake %s nat %v", fake, nat)
+	}
+	if len(grants) != 1 || grants[0] != "10.250.0.2 "+fake.String() {
+		t.Fatalf("the client must be granted its address: %v", grants)
 	}
 	if q := (*queries)[0]; q.server != "8.8.8.8:53" || q.mark != 0x76670001 {
 		t.Fatalf("upstream query %+v", q)

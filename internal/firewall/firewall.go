@@ -81,11 +81,12 @@ type Manager struct {
 	opt        Options
 	egress     string
 	profiles   map[string]*profileState
-	sessions   map[netip.Addr]string     // client IP → profile id
-	gateways   map[string]int            // gateway → index
-	replies    map[string]int            // tunnel interface → reply table index
-	transitSig string                    // transit sources applied to DOCKER-USER
-	domainNAT  map[netip.Addr]netip.Addr // domain pool address → real address
+	sessions   map[netip.Addr]string              // client IP → profile id
+	gateways   map[string]int                     // gateway → index
+	replies    map[string]int                     // tunnel interface → reply table index
+	transitSig string                             // transit sources applied to DOCKER-USER
+	domainNAT  map[netip.Addr]netip.Addr          // domain pool address → real address
+	grants     map[netip.Addr]map[netip.Addr]bool // client → pool addresses it was given
 	run        func(ctx context.Context, name string, stdin string, args ...string) (string, error)
 	Log        []string // executed scripts in DryRun mode
 }
@@ -175,6 +176,7 @@ func (m *Manager) Init() error {
 	m.profiles = map[string]*profileState{}
 	m.sessions = map[netip.Addr]string{}
 	m.domainNAT = map[netip.Addr]netip.Addr{}
+	m.grants = map[netip.Addr]map[netip.Addr]bool{}
 	m.transitSig = "-"
 	if err := m.nft(m.baseScript()); err != nil {
 		return err
@@ -230,6 +232,9 @@ func (m *Manager) forwardRules() []string {
 		c2c,
 		"ip daddr @pools ct state established,related accept",
 		"ip daddr @pools counter name inbound_dropped drop",
+		// Domain proxy: only pool addresses the client was given (MapDomain,
+		// GrantDomain), translated to their real address.
+		"ip saddr @pools ct status dnat ip saddr . ct original ip daddr @domain_grant counter accept",
 		"ip saddr @pools ip saddr vmap @sess",
 		"ip saddr @pools counter name dropped drop",
 	}
@@ -271,16 +276,27 @@ func (m *Manager) dnatRules() []string {
 	return out
 }
 
-// inputRules keep the local resolver for VPN clients (through dnatRules).
+// inputRules filter what reaches this host itself. VPN clients reach its
+// addresses only as their profile allows (plus ping, DNS and the domain
+// proxy's resolver): a route a client adds by hand to one of the host's
+// addresses must not open the host's services. Sites through the tunnels
+// likewise reach only what they are allowed (site_allow), and ping.
 func (m *Manager) inputRules() []string {
-	if m.opt.DNSPort == 0 {
-		return nil
+	var out []string
+	if m.opt.DNSPort != 0 {
+		out = append(out,
+			fmt.Sprintf("meta l4proto { tcp, udp } th dport %d ct status dnat ip saddr @pools accept", m.opt.DNSPort),
+			fmt.Sprintf("meta l4proto { tcp, udp } th dport %d ct status dnat ip saddr @transit_src accept", m.opt.DNSPort),
+			fmt.Sprintf("meta l4proto { tcp, udp } th dport %d drop", m.opt.DNSPort))
 	}
-	return []string{
-		fmt.Sprintf("meta l4proto { tcp, udp } th dport %d ct status dnat ip saddr @pools accept", m.opt.DNSPort),
-		fmt.Sprintf("meta l4proto { tcp, udp } th dport %d ct status dnat ip saddr @transit_src accept", m.opt.DNSPort),
-		fmt.Sprintf("meta l4proto { tcp, udp } th dport %d drop", m.opt.DNSPort),
-	}
+	return append(out,
+		"ip saddr @pools ct state established,related accept",
+		"ip saddr @pools icmp type echo-request accept",
+		"ip saddr @pools meta l4proto { tcp, udp } th dport 53 accept",
+		"ip saddr @pools ip saddr vmap @sess",
+		"ip saddr @pools counter name local_dropped drop",
+		`iifname "gp-*" ct state new meta l4proto != icmp iifname . ip daddr != @site_allow counter name tunnel_in_dropped drop`,
+	)
 }
 
 func (m *Manager) postroutingRules() []string {
@@ -303,9 +319,11 @@ table inet %[1]s {
 	counter inbound_dropped { }
 	counter tunnel_in_dropped { }
 	counter domain_unmapped { }
+	counter local_dropped { }
 	set pools { type ipv4_addr; flags interval; elements = { %[2]s } }
 	set domain_pool { type ipv4_addr; flags interval;%[6]s }
 	map domain_nat { type ipv4_addr : ipv4_addr; }
+	set domain_grant { type ipv4_addr . ipv4_addr; }
 	map sess { type ipv4_addr : verdict; }
 	map sessmark { type ipv4_addr : mark; }
 	set transit_src { type ipv4_addr; flags interval; auto-merge; }
@@ -331,7 +349,7 @@ table inet %[1]s {
 		type nat hook prerouting priority dstnat; policy accept;
 %[7]s
 	}
-	chain domain_in {
+	chain local_in {
 		type filter hook input priority filter - 10; policy accept;
 %[8]s
 	}
@@ -421,14 +439,24 @@ func (m *Manager) MapDomain(fake, real netip.Addr) error {
 	return nil
 }
 
-// UnmapDomain removes translations of domain pool addresses.
+// UnmapDomain removes translations of domain pool addresses and the
+// clients' grants for them (an address may later serve another name).
 func (m *Manager) UnmapDomain(fakes []netip.Addr) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var b strings.Builder
+	gone := map[netip.Addr]bool{}
 	for _, f := range fakes {
+		gone[f] = true
 		if _, ok := m.domainNAT[f]; ok {
 			fmt.Fprintf(&b, "delete element inet %s domain_nat { %s }\n", table, f)
+		}
+	}
+	for c, fs := range m.grants {
+		for f := range fs {
+			if gone[f] {
+				fmt.Fprintf(&b, "delete element inet %s domain_grant { %s . %s }\n", table, c, f)
+			}
 		}
 	}
 	if b.Len() == 0 {
@@ -440,6 +468,33 @@ func (m *Manager) UnmapDomain(fakes []netip.Addr) error {
 	for _, f := range fakes {
 		delete(m.domainNAT, f)
 	}
+	for c, fs := range m.grants {
+		for f := range fs {
+			if gone[f] {
+				delete(fs, f)
+			}
+		}
+		if len(fs) == 0 {
+			delete(m.grants, c)
+		}
+	}
+	return nil
+}
+
+// GrantDomain lets a VPN client use a domain pool address it was given.
+func (m *Manager) GrantDomain(client, fake netip.Addr) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.grants[client][fake] {
+		return nil
+	}
+	if err := m.nft(fmt.Sprintf("add element inet %s domain_grant { %s . %s }\n", table, client, fake)); err != nil {
+		return err
+	}
+	if m.grants[client] == nil {
+		m.grants[client] = map[netip.Addr]bool{}
+	}
+	m.grants[client][fake] = true
 	return nil
 }
 
@@ -479,10 +534,14 @@ func (m *Manager) RemoveSession(ip netip.Addr) error {
 		return nil
 	}
 	script := fmt.Sprintf("delete element inet %[1]s sess { %[2]s }\ndelete element inet %[1]s sessmark { %[2]s }\n", table, ip)
+	for f := range m.grants[ip] {
+		script += fmt.Sprintf("delete element inet %s domain_grant { %s . %s }\n", table, ip, f)
+	}
 	if err := m.nft(script); err != nil {
 		return err
 	}
 	delete(m.sessions, ip)
+	delete(m.grants, ip)
 	m.gcProfiles()
 	return nil
 }
@@ -508,8 +567,6 @@ func (m *Manager) ensureProfile(b *strings.Builder, id string, allow []netip.Pre
 		fmt.Fprintf(b, "add set inet %s %s { type ipv4_addr; flags interval; }\n", table, set)
 		fmt.Fprintf(b, "add chain inet %s %s\n", table, chain)
 		fmt.Fprintf(b, "add rule inet %s %s ip daddr @%s counter accept\n", table, chain, set)
-		// Domain proxy: the destination was a domain pool address.
-		fmt.Fprintf(b, "add rule inet %s %s ct status dnat ct original ip daddr @%s counter accept\n", table, chain, set)
 	} else {
 		fmt.Fprintf(b, "flush set inet %s %s\n", table, set)
 	}

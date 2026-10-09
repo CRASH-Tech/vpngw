@@ -20,6 +20,7 @@ var counterLabels = map[string]string{
 	"inbound_dropped":   "Blocked inbound to clients",
 	"tunnel_in_dropped": "Blocked from sites",
 	"domain_unmapped":   "Domain addresses not resolved",
+	"local_dropped":     "Blocked to this gateway",
 }
 
 func (a *Admin) counters() map[string][2]uint64 {

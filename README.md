@@ -20,7 +20,9 @@ application generates it, starts the servers and reloads them.
 - Built-in RADIUS server: PAP for ocserv, EAP-MSCHAPv2 (RFC 2759/3079/2548/3579)
   for strongSwan.
 - Addresses from per-protocol pools; firewall table `inet vpngw` allows each
-  client only its networks, regardless of the routes on the client.
+  client only its networks, regardless of the routes on the client — the
+  gateway host's own services included (clients may only ping it and use its
+  DNS); sites through the tunnels likewise reach only what they are allowed.
 - Session revalidation against the IdP every 5 minutes, grace period when the
   IdP is down (fail closed afterwards), back-channel logout, immediate
   firewall updates when groups change.

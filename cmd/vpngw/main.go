@@ -312,6 +312,7 @@ func run() error {
 			},
 			Map:   fw.MapDomain,
 			Unmap: fw.UnmapDomain,
+			Grant: fw.GrantDomain,
 		}
 		if err := dp.Start(ctx); err != nil {
 			// The rest of the gateway works; vpnDomains names do not resolve.

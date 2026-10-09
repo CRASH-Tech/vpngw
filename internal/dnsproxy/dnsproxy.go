@@ -43,9 +43,11 @@ type Server struct {
 	Lookup func(client netip.Addr) (Policy, bool)
 	// Forwarders resolve other names (host:port).
 	Forwarders func() []string
-	// Map and Unmap program the firewall translation.
+	// Map and Unmap program the firewall translation; Grant lets one
+	// client use a pool address it was given (no other client can).
 	Map   func(fake, real netip.Addr) error
 	Unmap func(fakes []netip.Addr) error
+	Grant func(client, fake netip.Addr) error
 	TTL   time.Duration // TTL of pool answers (default 30s)
 	Idle  time.Duration // translations unused this long are removed (default 1h)
 
@@ -182,7 +184,7 @@ func (s *Server) ServeDNS(w dns.ResponseWriter, r *dns.Msg) {
 	if q.Qclass == dns.ClassINET && policy.MatchDomain(pol.Domains, q.Name) {
 		switch q.Qtype {
 		case dns.TypeA:
-			s.answerA(w, r, pol)
+			s.answerA(w, r, pol, client)
 			return
 		case dns.TypeAAAA, dns.TypeHTTPS, dns.TypeSVCB:
 			// IPv4 only; HTTPS records could carry real address hints.
@@ -206,7 +208,7 @@ func servers(up []netip.Addr, def func() []string) []string {
 	return out
 }
 
-func (s *Server) answerA(w dns.ResponseWriter, r *dns.Msg, pol Policy) {
+func (s *Server) answerA(w dns.ResponseWriter, r *dns.Msg, pol Policy, client netip.Addr) {
 	q := r.Question[0]
 	name := strings.TrimSuffix(strings.ToLower(q.Name), ".")
 	e, err := s.entryFor(name, pol)
@@ -226,6 +228,13 @@ func (s *Server) answerA(w dns.ResponseWriter, r *dns.Msg, pol Policy) {
 	m.RecursionAvailable = true
 	m.Rcode = rcode
 	if rcode == dns.RcodeSuccess && real.IsValid() {
+		if s.Grant != nil {
+			if err := s.Grant(client, e.addr); err != nil {
+				slog.Warn("domain proxy: grant", "name", name, "client", client, "err", err)
+				s.reply(w, r, dns.RcodeServerFailure)
+				return
+			}
+		}
 		m.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: q.Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: uint32(s.TTL / time.Second)},
 			A: net.IP(e.addr.AsSlice())}}
 	}
@@ -286,6 +295,13 @@ func (s *Server) allocate(key string) (netip.Addr, bool) {
 	}
 	delete(s.byKey, lru.key)
 	delete(s.byAddr, lru.addr)
+	// The address serves another name now: drop its translation and the
+	// clients' grants first.
+	if s.Unmap != nil {
+		if err := s.Unmap([]netip.Addr{lru.addr}); err != nil {
+			slog.Warn("domain proxy: reuse address", "addr", lru.addr, "err", err)
+		}
+	}
 	return lru.addr, true
 }
 
