@@ -31,7 +31,7 @@ func TestRoutedPlan(t *testing.T) {
 	}
 	all := strings.Join(problems, "\n")
 	for _, w := range []string{
-		"ROUTED_SOURCES 10.250.0.0/16: 10.250.0.0/18 (VPN pool of vpn-test) and 10.250.0.0/18 (VPN pool of vpn-test4) overlap",
+		"ROUTED_SOURCES 10.250.0.0/16: several nodes announce the same addresses (10.250.0.0/18: VPN pool of vpn-test, vpn-test4)",
 		"ROUTED_SOURCES 10.99.0.0/16: no node announces it",
 	} {
 		if !strings.Contains(all, w) {

@@ -57,7 +57,7 @@ there.
 
 ## Tasks
 
-Done so far (2026-12-21): the plan, [addressing.md](addressing.md); N1;
+Done so far (2026-12-21): the plan, [addressing.md](addressing.md); N1; N2;
 OpenVPN
 with an address outside its `server` subnet checked on Linux (works, see
 *Daemons*); the test cluster and the image registry checked (below).
@@ -107,21 +107,41 @@ with an address outside its `server` subnet checked on Linux (works, see
 
 ### N2 — Routed sources
 
-- [ ] `ROUTED_SOURCES` setting (one list per node).
-- [ ] Node records carry pools in use, `TUNNEL_TRANSIT_SOURCES`,
-      `ROUTED_SOURCES`.
-- [ ] Source node: skip the userspace NAT towards a node for the sources it
-      lists.
-- [ ] Destination: skip the `gp-*` masquerade and the egress masquerade for
-      listed sources (except the internet); the host's other interfaces are
-      NATed unless listed (the silent no-NAT case goes away).
-- [ ] Route listed ranges announced by other nodes into their interfaces
-      (`rp_filter`, LAN-reachable clients stay closed for new connections).
-- [ ] Problems: a listed range announced by two nodes, a listed range nobody
-      announces.
-- [ ] Panel hint: the routes the LAN router needs.
-- [ ] e2e on the lab: branch 10.221/24 ↔ dc 10.210/24 and a VPN client with
-      real addresses; unlisted sources still NATed.
+- [x] `ROUTED_SOURCES` setting (one list per node, IPv4 ranges /8 or
+      longer), in Settings and on the Tunnels page next to the exports.
+- [x] Node records carry pools in use (`p`), `TUNNEL_TRANSIT_SOURCES`
+      (`ts`), `ROUTED_SOURCES` (`rs`); a change floods at once (group pools
+      come and go with their sessions).
+- [x] Source node: the userspace NAT towards a node is skipped both ways
+      for the sources it lists.
+- [x] Destination: `routed_src` accepted towards `local_nets` before any
+      masquerade (counter `routed_kept`); VPN clients are masqueraded on
+      every interface but the tunnels (`VPN_EGRESS_IFACE` and the silent
+      no-NAT are gone); the internet is always translated.
+- [x] Listed ranges other nodes announce are routed into their interfaces
+      (main table, metric 7667, proto 118, flushed at start and stop);
+      new connections from the LAN to VPN clients stay closed.
+- [x] Problems on the Tunnels page: a listed range several nodes announce,
+      a listed range nobody announces.
+- [x] Panel hint: "LAN routers 10.210.0.0/24 need: … via <host address>
+      (<interface>)".
+- [x] Unit tests (mesh: NAT skipped both ways, others translated; firewall
+      rules and routes; tunnels: routes, problems, LAN hints).
+- [x] Lab, 2026-12-21: vpn-test has `VPN_POOLS=10.240.0.0/20`, vpn-test3
+      and vpn-test4 `ROUTED_SOURCES="10.240.0.0/20 10.221.0.0/24"`.
+      Branch host 10.221.0.10 (routed by vpn-test2) reaches dc
+      10.210.0.10 and the LANs of vpn-test3 and vpn-test4 as 10.221.0.10
+      (before vpn-test4 listed it: as 10.203.0.1); an
+      AnyConnect client of vpn-test (10.240.0.2) reaches dc (via
+      vpn-test4) and vpn-test3's LAN with its own address, vpn-test2's LAN
+      (not listed there) as 10.201.0.1. A client of vpn-test3 (10.250.0.2,
+      not listed) reaches its own LAN, dc and vpn-test4's LAN translated;
+      with its own pool listed, its LAN and dc see 10.250.0.2 while
+      1.1.1.1 still works (translated). The branch host's internet through
+      the exits vpn-test3/vpn-test4 works (95.165.4.233). A connection from
+      the dc network to 10.240.0.2 times out. Listing the shared default
+      pool 10.250.0.0/18 shows the problem "several nodes announce the
+      same addresses".
 
 ### U0 — UI frame
 

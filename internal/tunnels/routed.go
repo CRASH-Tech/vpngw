@@ -50,10 +50,6 @@ type announcer struct {
 	kind   string // "VPN pool" or "routed hosts"
 }
 
-func (a announcer) String() string {
-	return fmt.Sprintf("%s (%s of %s)", a.prefix, a.kind, a.node)
-}
-
 // announcers lists the source ranges of every node, this one first.
 func (m *Manager) announcers() []announcer {
 	nodes := m.Nodes()
@@ -108,19 +104,19 @@ func (m *Manager) routedPlan() ([]SourceRoute, []string) {
 			problem(fmt.Sprintf("ROUTED_SOURCES %s: no node announces it as its VPN pool or routed hosts (a typo, or a group pool without sessions now)", l))
 			continue
 		}
+		var clashing []announcer
 		for i, a := range in {
 			clash := false
 			for j, b := range in {
 				if i != j && a.node != b.node && a.prefix.Overlaps(b.prefix) {
 					clash = true
-					x, y := a, b
-					if y.node < x.node {
-						x, y = y, x
-					}
-					problem(fmt.Sprintf("ROUTED_SOURCES %s: %s and %s overlap: the LAN can route those addresses to one place only, so their traffic is ambiguous here. Give the nodes different ranges.", l, x, y))
 				}
 			}
-			if clash || a.self || a.iface == "" {
+			if clash {
+				clashing = append(clashing, a)
+				continue
+			}
+			if a.self || a.iface == "" {
 				continue
 			}
 			p := a.prefix
@@ -129,9 +125,44 @@ func (m *Manager) routedPlan() ([]SourceRoute, []string) {
 			}
 			routes = append(routes, SourceRoute{Prefix: p.Masked(), Dev: a.iface, Node: a.node})
 		}
+		if len(clashing) > 0 {
+			problem(fmt.Sprintf("ROUTED_SOURCES %s: several nodes announce the same addresses (%s): the LAN can route them to one place only, so their traffic is ambiguous here. Give the nodes different ranges.",
+				l, describeClash(clashing)))
+		}
 	}
 	sort.Slice(routes, func(i, j int) bool { return routes[i].Prefix.String() < routes[j].Prefix.String() })
 	return dedupRoutes(routes), problems
+}
+
+// describeClash lists announcers by range: "10.250.0.0/18: VPN pool of a,
+// b".
+func describeClash(as []announcer) string {
+	type key struct {
+		p    netip.Prefix
+		kind string
+	}
+	nodes := map[key][]string{}
+	var keys []key
+	for _, a := range as {
+		k := key{a.prefix, a.kind}
+		if nodes[k] == nil {
+			keys = append(keys, k)
+		}
+		nodes[k] = append(nodes[k], a.node)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if keys[i].p != keys[j].p {
+			return keys[i].p.String() < keys[j].p.String()
+		}
+		return keys[i].kind < keys[j].kind
+	})
+	var parts []string
+	for _, k := range keys {
+		ns := nodes[k]
+		sort.Strings(ns)
+		parts = append(parts, fmt.Sprintf("%s: %s of %s", k.p, k.kind, strings.Join(ns, ", ")))
+	}
+	return strings.Join(parts, "; ")
 }
 
 func dedupRoutes(rs []SourceRoute) []SourceRoute {
@@ -180,8 +211,10 @@ func (m *Manager) LANRoutes(hostSource func(netip.Addr) (string, netip.Addr)) []
 	byVia := map[netip.Addr]*LANRoute{}
 	var order []netip.Addr
 	for _, n := range nets {
-		dev, src := hostSource(n.Addr().Next())
-		if !src.IsValid() || strings.HasPrefix(dev, "gp-") {
+		// The network's own address: its first host may be this host
+		// (then the answer is lo).
+		dev, src := hostSource(n.Addr())
+		if !src.IsValid() || dev == "lo" || strings.HasPrefix(dev, "gp-") {
 			continue
 		}
 		r := byVia[src]
