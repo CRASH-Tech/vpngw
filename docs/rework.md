@@ -54,3 +54,81 @@ the limits listed in [addressing.md](addressing.md#kubernetes).
 
 Each stage: tests, docs in the same commit, rollout to the lab and a check
 there.
+
+## Tasks
+
+Done so far (2026-12-21): the plan, [addressing.md](addressing.md); OpenVPN
+with an address outside its `server` subnet checked on Linux (works, see
+*Daemons*); the test cluster and the image registry checked (below).
+
+### N1 — Pools
+
+- [ ] ocserv: a `Framed-IP-Address` outside `ipv4-network` (container
+      experiment as for OpenVPN: address, routes, traffic both ways).
+- [ ] Decide the per-session route for each daemon from the results (OpenVPN:
+      `/32` into its interface; ocserv: its `vpnsN`; strongSwan: XFRM or the
+      libipsec TUN).
+- [ ] `VPN_POOLS`: one range for all protocols (default `10.250.0.0/18`) or
+      per protocol with several ranges each; config parsing, validation,
+      settings help.
+- [ ] IPAM: allocate from the session's pool (group pool, else the
+      protocol's ranges in order); shared allocator per group range.
+- [ ] IdP claim `vpnPool` (CIDR) per group; plain login `user`: the pool its
+      groups agree on, none: site pools, different: refused.
+- [ ] Refusals with reasons (portal, journal): overlaps with site pools, this
+      site's networks or exports, another group's different range; pool full.
+- [ ] OpenVPN: `server` = first OpenVPN range, `ifconfig-push` with the
+      range's mask, `push "route-gateway <first host>"`, `/32` route.
+- [ ] Firewall: `@pools` dynamic (site pools + group pools in use).
+- [ ] Unit tests; e2e on the lab with all three protocols, a group pool and
+      a full pool.
+- [ ] Later, with the user: OpenVPN on Windows and macOS with an address
+      outside `server`; DCO.
+
+### N2 — Routed sources
+
+- [ ] `ROUTED_SOURCES` setting (one list per node).
+- [ ] Node records carry pools in use, `TUNNEL_TRANSIT_SOURCES`,
+      `ROUTED_SOURCES`.
+- [ ] Source node: skip the userspace NAT towards a node for the sources it
+      lists.
+- [ ] Destination: skip the `gp-*` masquerade and the egress masquerade for
+      listed sources (except the internet); the host's other interfaces are
+      NATed unless listed (the silent no-NAT case goes away).
+- [ ] Route listed ranges announced by other nodes into their interfaces
+      (`rp_filter`, LAN-reachable clients stay closed for new connections).
+- [ ] Problems: a listed range announced by two nodes, a listed range nobody
+      announces.
+- [ ] Panel hint: the routes the LAN router needs.
+- [ ] e2e on the lab: branch 10.221/24 ↔ dc 10.210/24 and a VPN client with
+      real addresses; unlisted sources still NATed.
+
+### U0 — UI frame
+
+- [ ] `web/` with Vue 3, TypeScript, Vite, Tailwind 4; omni's tokens
+      (`internal/ui/personal-ui/theme.css` in omni) and utilities (btn, card,
+      chip, tab-bar, data-table, input).
+- [ ] Shell: sidebar with sections and problem counters, page header with
+      chips, tabs, search (Ctrl+K) placeholder.
+- [ ] JSON API under `/api/`, SSE streams, cookie session, CSRF header;
+      embedded with `go:embed`; Node build stage in the Dockerfile; Makefile
+      targets; Go tests build without the UI.
+- [ ] Behind an Ingress: `TRUSTED_PROXIES` (`X-Forwarded-For` for blocks,
+      journal, sessions), plain HTTP portal option.
+
+### U1, U2, N3, U3
+
+As in the table above; break them into tasks when U0 is done.
+
+### K — Kubernetes
+
+- [ ] Manifests in `deploy/k8s`: Deployment without and with `hostNetwork`,
+      LoadBalancer Service for the VPN ports (`externalTrafficPolicy:
+      Local`, Cilium LB IPAM pool label), Ingress for the portal, `/data` on a
+      host path (the test cluster has no StorageClass), privileged namespace.
+- [ ] Images for the cluster: Docker Hub `crashntech/vpngw` (public), test
+      tags `dev-<commit>`; never overwrite the `v*` tags.
+- [ ] Check on the test cluster: VPN through the load balancer with client
+      addresses kept, IKEv2 over NAT-T, the portal through the Ingress,
+      routed sources with `hostNetwork` and a return route to the load
+      balancer address, vpngw's marks and rules beside Cilium.
