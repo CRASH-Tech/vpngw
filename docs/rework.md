@@ -63,11 +63,12 @@ with an address outside its `server` subnet checked on Linux (works, see
 
 ### N1 — Pools
 
-- [ ] ocserv: a `Framed-IP-Address` outside `ipv4-network` (container
-      experiment as for OpenVPN: address, routes, traffic both ways).
-- [ ] Decide the per-session route for each daemon from the results (OpenVPN:
-      `/32` into its interface; ocserv: its `vpnsN`; strongSwan: XFRM or the
-      libipsec TUN).
+- [x] ocserv: a `Framed-IP-Address` outside `ipv4-network` (works, see
+      [addressing.md](addressing.md#daemons)).
+- [x] Per-session routes: OpenVPN a `/32` into its interface (vpngw adds
+      it); ocserv none (its point-to-point `vpnsN` brings the `/32`);
+      strongSwan none (per-session selectors). `Framed-IP-Netmask` is the
+      mask of the session's range, not of the site pool.
 - [ ] `VPN_POOLS`: one range for all protocols (default `10.250.0.0/18`) or
       per protocol with several ranges each; config parsing, validation,
       settings help.

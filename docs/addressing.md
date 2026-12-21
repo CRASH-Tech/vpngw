@@ -49,7 +49,19 @@ per daemon subnet:
 
 - **strongSwan** takes the address from RADIUS (`pools = radius`): no change.
 - **ocserv** takes `Framed-IP-Address` from RADIUS; `ipv4-network` is only its
-  default (verify an address outside it in stage N1).
+  default and the source of its own end of every `vpns` link (the first host,
+  the same on all of them). Checked 2026-12-21 with ocserv 1.3 and
+  openconnect 9 (Debian 13): sessions with 10.241.0.1, .5 and .6 while
+  `ipv4-network` is 10.250.0.0/24 get their addresses; each `vpnsN` is a
+  point-to-point link `10.250.0.1 peer 10.241.0.5/32`, so the kernel adds the
+  `/32` route itself; the client routes its `Framed-IP-Netmask` range into
+  the tunnel; LAN ↔ client, client ↔ client in the range and the first host
+  of the range all work. Packets from the server's own end (10.250.0.1) do not
+  come back, because the client has no route to the site pool: harmless,
+  vpngw does not talk to clients from that address. Nothing to add.
+- **strongSwan**: each child SA's remote traffic selector is the session's
+  `/32` (XFRM policies; libipsec routes them into its TUN the same way), so
+  the range plays no part.
 - **OpenVPN** keeps `server <first openvpn range>` as a nominal subnet; a
   session outside it gets `ifconfig-push <addr> <mask of its range>`,
   `push "route-gateway <first host of its range>"`, and a `/32` route into
