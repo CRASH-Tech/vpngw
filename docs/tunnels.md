@@ -483,8 +483,9 @@ What happens with packets of each size:
   like data) find the largest size that crosses, and the interface MTU and
   MSS are lowered to it (*Tunnels* shows *path MTU*; the log says "the path
   carries N-byte packets"). The size is confirmed every minute and a larger
-  one looked for every ten. Set `TUNNEL_MTU` to that value on both sides to
-  avoid the search after each restart.
+  one looked for every ten. It is kept per neighbour: after a restart the
+  link starts with it and only confirms it (*Mesh → Links* shows *path MTU
+  N (found)*). Nothing to set by hand; `TUNNEL_MTU` stays the ceiling.
 
 `make e2e` and `make e2e-sites` check this: 1260-byte packets pass, larger
 ones are signalled, 10 MB TCP transfers complete, also over a path narrower

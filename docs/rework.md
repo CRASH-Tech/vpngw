@@ -544,7 +544,7 @@ today, and what A does with it.
       reconnects; `TUNNEL_ADDRESS` set by hand never moves, a clash with it
       stays a problem. The join no longer refuses a clash: the joining node
       moves first.
-- [ ] A3 Path MTU kept: the size each link's search found is stored per
+- [x] A3 Path MTU kept: the size each link's search found is stored per
       neighbour (key) and the next link to it starts there (confirmed and
       grown as now); the "lower `TUNNEL_MTU` on both sides" problem goes,
       the link shows *path MTU (found)*.

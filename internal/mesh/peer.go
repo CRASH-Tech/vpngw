@@ -24,6 +24,8 @@ type peer struct {
 
 	rx, tx atomic.Uint64 // bytes over all its sessions so far (transit included)
 
+	pmtu atomic.Int32 // the last path MTU found (0: none yet); the next link starts with it
+
 	stop     chan struct{} // closed when the peer is removed or the node stops
 	stopOnce sync.Once
 	onDown   func() // called when one of its sessions closes
@@ -217,7 +219,11 @@ func (n *Node) newLink(p *peer, outbound bool, sess session, transport string, v
 		since:     time.Now(),
 	}
 	l.eff.Store(int32(mtu))
-	l.probe = newProber(l.since, n.cfg.ProbeInterval, mtu, transport == UDP)
+	known := int(p.pmtu.Load())
+	if known == 0 && n.cfg.KnownPathMTU != nil {
+		known = n.cfg.KnownPathMTU(p.pub)
+	}
+	l.probe = newProber(l.since, n.cfg.ProbeInterval, mtu, transport == UDP, known)
 	return l
 }
 
@@ -394,6 +400,9 @@ func (n *Node) runProber(l *link) {
 			_ = l.sess.WriteControl(probeMsg{typ: msgPing, seq: seq, sent: now.UnixNano(), size: uint16(size)}.encode(), size)
 		}
 		if pm := l.probe.pathMTU(); pm != 0 {
+			if old := l.p.pmtu.Swap(int32(pm)); int(old) != pm && n.cfg.OnPathMTU != nil {
+				n.cfg.OnPathMTU(l.p.pub, l.p.name, pm)
+			}
 			eff := min(pm, l.mtu)
 			if int32(eff) != l.eff.Load() {
 				if eff < l.mtu {

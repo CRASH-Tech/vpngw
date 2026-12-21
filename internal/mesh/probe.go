@@ -48,10 +48,11 @@ type prober struct {
 	pmtu *pmtuSearch // nil: not searched (stream transports)
 }
 
-func newProber(now time.Time, interval time.Duration, maxMTU int, searchMTU bool) *prober {
+// newProber: known is a path MTU found earlier (0: none), see newPMTUSearch.
+func newProber(now time.Time, interval time.Duration, maxMTU int, searchMTU bool, known int) *prober {
 	p := &prober{interval: interval, started: now}
 	if searchMTU {
-		p.pmtu = newPMTUSearch(maxMTU, now)
+		p.pmtu = newPMTUSearch(maxMTU, now, known)
 	}
 	return p
 }
@@ -217,8 +218,16 @@ type pmtuSearch struct {
 	nextGrow    time.Time
 }
 
-func newPMTUSearch(max int, now time.Time) *pmtuSearch {
-	return &pmtuSearch{max: max, lo: pmtuMin, hi: max}
+// newPMTUSearch starts a search up to max. A size found earlier below max
+// (known) is taken as the result at once and confirmed with the first
+// probe; a larger one is looked for as usual, every ten minutes.
+func newPMTUSearch(max int, now time.Time, known int) *pmtuSearch {
+	s := &pmtuSearch{max: max, lo: pmtuMin, hi: max}
+	if known >= pmtuMin && known < max {
+		s.found, s.result, s.lo = true, known, known
+		s.nextCheck, s.nextGrow = now, now.Add(pmtuGrowEvery)
+	}
+	return s
 }
 
 // next decides the size to probe now (false: wait).

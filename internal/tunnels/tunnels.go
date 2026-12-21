@@ -680,6 +680,8 @@ func (m *Manager) nodeConfig() (mesh.Config, error) {
 		FwMark:       fwMark,
 		Listen:       listen,
 		ListenSoft:   m.listenDefault(),
+		KnownPathMTU: m.knownPathMTU,
+		OnPathMTU:    m.keepPathMTU,
 		TLSHost:      "www.microsoft.com",
 		MaxPad:       255,
 		Cover:        true,

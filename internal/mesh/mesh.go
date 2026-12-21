@@ -171,6 +171,13 @@ type Config struct {
 	LogConns bool                          // log every connection through the tunnels
 	Logf     func(format string, a ...any) // nil = discard
 
+	// KnownPathMTU, if set, gives the path MTU found to a neighbour before
+	// (kept from an earlier run; 0 = none): its links start with it, and
+	// the search confirms it instead of starting over. OnPathMTU is told
+	// each new result, to keep it.
+	KnownPathMTU func(key keys.PublicKey) int
+	OnPathMTU    func(key keys.PublicKey, name string, size int)
+
 	// OpenDevice creates a site's TUN; nil = OpenTUN.
 	OpenDevice func(name string, addr netip.Prefix, mtu int) (Device, error)
 }

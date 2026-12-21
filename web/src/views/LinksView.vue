@@ -124,7 +124,7 @@ const since = (t?: string) => (t ? duration(Date.now() - Date.parse(t)) : '')
               <template v-if="l.connected">
                 <p class="mt-1 text-xs text-slate-500" title="Round-trip time (smoothed) and probes lost over the last 30 s">RTT {{ ms(l.rtt) }} · loss {{ pct(l.loss) }}</p>
                 <p v-if="l.path_mtu" class="mt-1">
-                  <StateChip state="warn" :title="`Larger packets are lost on the path; the link uses ${l.path_mtu}. Lower TUNNEL_MTU to ${l.path_mtu} on both sides to make it permanent.`">path MTU {{ l.path_mtu }}</StateChip>
+                  <span class="chip" :title="`Larger packets are lost on the path: the link carries packets up to ${l.path_mtu} bytes, found by itself and kept for the next start.`">path MTU {{ l.path_mtu }} (found)</span>
                 </p>
                 <p class="mt-1 text-xs text-slate-500">up {{ since(l.up_since) }}{{ l.reconnects ? ` · ${l.reconnects} reconnects` : '' }}</p>
               </template>

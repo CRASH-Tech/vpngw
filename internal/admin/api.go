@@ -259,14 +259,6 @@ func (a *Admin) summary(ctx context.Context) Summary {
 		for _, f := range st.Info.ListenFailed {
 			add("nodes", "warning", "This node does not accept other nodes there", f+". Free the port, or set TUNNEL_LISTEN to another port (or off).")
 		}
-		for _, p := range st.Peers {
-			for _, l := range p.Live.Links {
-				if l.Active && p.Connected && l.PathMTU > 0 && l.PathMTU < l.MTU {
-					add("links", "warning", fmt.Sprintf("Path MTU to %s is %d", p.Name, l.PathMTU),
-						fmt.Sprintf("Larger packets are lost between the nodes; the link uses %d instead of %d. Lower TUNNEL_MTU on both sides to make it permanent.", l.PathMTU, l.MTU))
-				}
-			}
-		}
 		for _, p := range t.Planner().RuleProblems(t.Rules()) {
 			add("networks", "warning", "Exit rules of this gateway", p)
 		}

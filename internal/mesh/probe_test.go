@@ -10,7 +10,7 @@ import (
 func runPMTU(t *testing.T, max, pathMax int) (int, int) {
 	t.Helper()
 	now := time.Unix(1000, 0)
-	s := newPMTUSearch(max, now)
+	s := newPMTUSearch(max, now, 0)
 	var seq uint32
 	probes := 0
 	for i := 0; i < 400 && !s.found; i++ {
@@ -47,7 +47,7 @@ func TestPMTUSearch(t *testing.T) {
 // A single lost probe of a size that passes does not shrink the result.
 func TestPMTUSearchToleratesLoss(t *testing.T) {
 	now := time.Unix(1000, 0)
-	s := newPMTUSearch(1320, now)
+	s := newPMTUSearch(1320, now, 0)
 	size, _ := s.next(now)
 	s.pendingSeq = 1
 	_ = size // lost
@@ -67,7 +67,7 @@ func TestPMTUSearchToleratesLoss(t *testing.T) {
 // later a larger size is looked for again.
 func TestPMTUSearchAdapts(t *testing.T) {
 	now := time.Unix(1000, 0)
-	s := newPMTUSearch(1320, now)
+	s := newPMTUSearch(1320, now, 0)
 	s.next(now)
 	s.pendingSeq = 1
 	s.answered(1, 1320, now)
@@ -98,7 +98,7 @@ func TestPMTUSearchAdapts(t *testing.T) {
 
 func TestProberLossAndState(t *testing.T) {
 	now := time.Unix(1000, 0)
-	p := newProber(now, time.Second, 1320, false)
+	p := newProber(now, time.Second, 1320, false, 0)
 	for i := 0; i < 20; i++ {
 		now = now.Add(time.Second)
 		seq := p.ping(now)
@@ -142,5 +142,43 @@ func TestParseEndpoints(t *testing.T) {
 		if _, err := ParseEndpoints(bad, UDP); err == nil {
 			t.Errorf("%q: no error", bad)
 		}
+	}
+}
+
+// A size found earlier is the result at once and is confirmed with the
+// first probe; when it no longer passes, the search starts below it.
+func TestPMTUSearchKnown(t *testing.T) {
+	now := time.Unix(1000, 0)
+	s := newPMTUSearch(1320, now, 1200)
+	if !s.found || s.result != 1200 {
+		t.Fatalf("known size not taken: found %v result %d", s.found, s.result)
+	}
+	now = now.Add(time.Second)
+	size, ok := s.next(now)
+	if !ok || size != 1200 {
+		t.Fatalf("first probe %d %v, want the known size", size, ok)
+	}
+	s.pendingSeq = 1
+	s.answered(1, size, now)
+	if !s.found || s.result != 1200 {
+		t.Fatalf("confirmed: found %v result %d", s.found, s.result)
+	}
+	// The path got narrower: two losses of the known size start a search.
+	s2 := newPMTUSearch(1320, now, 1200)
+	for i := uint32(1); i <= 2; i++ {
+		now = now.Add(3 * time.Second)
+		if size, ok := s2.next(now); !ok || size != 1200 {
+			t.Fatalf("probe %d: %d %v", i, size, ok)
+		}
+		s2.pendingSeq = i
+	}
+	now = now.Add(3 * time.Second)
+	s2.next(now)
+	if s2.found || s2.hi >= 1200 {
+		t.Fatalf("lost twice: found %v hi %d", s2.found, s2.hi)
+	}
+	// A known size at or above the link MTU is no shortcut.
+	if s3 := newPMTUSearch(1320, now, 1400); s3.found {
+		t.Fatal("a known size above the link MTU was taken")
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"vpngw/internal/mesh"
+	"vpngw/internal/mesh/keys"
 )
 
 // The overlay address. Set by hand (TUNNEL_ADDRESS) it never moves. Else it
@@ -212,4 +213,27 @@ func (m *Manager) joinerAddress(key string, addr netip.Addr, auto bool) (use net
 	}
 	a, found := freeAddress(key, func(a netip.Addr) bool { _, ok := taken[a]; return ok })
 	return a, t, found
+}
+
+// The path MTU found to each neighbour is kept (by key), so links after a
+// restart start with it instead of searching again.
+
+const kvPathMTU = "tunnel/pmtu/"
+
+func (m *Manager) knownPathMTU(key keys.PublicKey) int {
+	b, err := m.Store.GetKV(kvPathMTU + key.String())
+	if err != nil {
+		return 0
+	}
+	n, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+	return n
+}
+
+func (m *Manager) keepPathMTU(key keys.PublicKey, name string, size int) {
+	if m.knownPathMTU(key) == size {
+		return
+	}
+	if err := m.Store.PutKV(kvPathMTU+key.String(), []byte(strconv.Itoa(size))); err != nil {
+		slog.Error("keep the path MTU", "node", name, "err", err)
+	}
 }

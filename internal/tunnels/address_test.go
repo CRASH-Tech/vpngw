@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"vpngw/internal/mesh"
+	"vpngw/internal/mesh/keys"
 )
 
 // The automatic address is candidate 0 of the key (what nodes always
@@ -129,5 +130,21 @@ func TestJoinMovesAddress(t *testing.T) {
 	inv2, _ := mesh.ParseInvitation(s2)
 	if a := m.answerJoin(inv2.JoinKey.Public(), free, mesh.ProtocolVersion); a == nil || a.Error != "" || a.Address != "" {
 		t.Fatalf("a free address moved: %+v", a)
+	}
+}
+
+func TestPathMTUKept(t *testing.T) {
+	m := newManager(t)
+	k, _ := keys.GeneratePrivateKey()
+	if n := m.knownPathMTU(k.Public()); n != 0 {
+		t.Fatalf("nothing found yet: %d", n)
+	}
+	m.keepPathMTU(k.Public(), "dc1", 1260)
+	if n := m.knownPathMTU(k.Public()); n != 1260 {
+		t.Fatalf("kept %d", n)
+	}
+	cfg, err := m.nodeConfig()
+	if err != nil || cfg.KnownPathMTU == nil || cfg.KnownPathMTU(k.Public()) != 1260 || cfg.OnPathMTU == nil {
+		t.Fatalf("node config does not use the kept sizes: %v", err)
 	}
 }
