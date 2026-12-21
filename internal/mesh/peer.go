@@ -368,6 +368,10 @@ func (n *Node) control(l *link, msg []byte) {
 		n.gotRequest(l, msg[1:])
 	case msgRPC:
 		n.gotRPC(msg)
+	case msgRekey:
+		n.gotRekey(l, msg)
+	case msgRekeyAck:
+		n.gotRekeyAck(msg)
 	default:
 		// A message of a newer version.
 	}

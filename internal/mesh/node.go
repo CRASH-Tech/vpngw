@@ -56,8 +56,12 @@ type Node struct {
 	OnJoin func(invite keys.PublicKey, req JoinRequest, version int) *JoinAnswer
 	// OnQuery, if set, answers queries of other nodes (see Query).
 	OnQuery QueryHandler
+	// OnRekey, if set, decides on a neighbour's new key (see Rekey);
+	// without it new keys are refused.
+	OnRekey RekeyHandler
 
 	rpc      rpcState
+	rekeys   rekeyWaiters
 	sessions atomic.Int64 // VPN sessions here, told in the record
 
 	mu      sync.Mutex // serialises changes of the peer set and start/stop

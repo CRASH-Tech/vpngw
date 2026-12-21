@@ -140,13 +140,16 @@ type Config struct {
 	// AddressFixed: the address was set by hand; a node with an automatic
 	// address that clashes with it moves (see the record's af).
 	AddressFixed bool
-	Exports      []netip.Prefix // networks offered to the mesh; 0.0.0.0/0 = internet exit
-	ACL          []string       // nodes (names or keys) that may use them; empty = every node
-	Public       []string       // how other nodes reach this one (in the record)
-	Sources      Sources        // client and host ranges here, and what reaches this node untranslated
-	MTU          int
-	FwMark       int        // SO_MARK of the tunnels' own sockets
-	Listen       []Endpoint // where sites may connect; empty = we only connect out
+	// PrevKey: the key this node had before a new one (empty: none, or long
+	// ago); the record names it so the other nodes drop its old record.
+	PrevKey string
+	Exports []netip.Prefix // networks offered to the mesh; 0.0.0.0/0 = internet exit
+	ACL     []string       // nodes (names or keys) that may use them; empty = every node
+	Public  []string       // how other nodes reach this one (in the record)
+	Sources Sources        // client and host ranges here, and what reaches this node untranslated
+	MTU     int
+	FwMark  int        // SO_MARK of the tunnels' own sockets
+	Listen  []Endpoint // where sites may connect; empty = we only connect out
 	// ListenSoft: a listener that cannot be opened (the port is taken) is
 	// logged and left out (Info.ListenFailed) instead of stopping the node;
 	// for the default listen address, which nobody chose.

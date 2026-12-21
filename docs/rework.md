@@ -548,7 +548,7 @@ today, and what A does with it.
       neighbour (key) and the next link to it starts there (confirmed and
       grown as now); the "lower `TUNNEL_MTU` on both sides" problem goes,
       the link shows *path MTU (found)*.
-- [ ] A4 Key rotation over the links: *Nodes → this node → New key* sends
+- [x] A4 Key rotation over the links: *Nodes → this node → New key* sends
       each neighbour that is up the new public key (`rekey` query, proved
       with the link's PSK); the neighbour replaces the stored key of a
       neighbour from the database and answers; then the node restarts with

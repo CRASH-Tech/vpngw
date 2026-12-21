@@ -1,6 +1,7 @@
 package tunnels
 
 import (
+	"context"
 	"net/netip"
 	"strings"
 	"testing"
@@ -18,7 +19,7 @@ func TestAutoAddressKept(t *testing.T) {
 	if !auto || a.Addr() != addressCandidate(m.PublicKey(), 0) || a.Bits() != 32 {
 		t.Fatalf("address %s auto %v", a, auto)
 	}
-	if _, err := m.RegenerateKey(); err != nil {
+	if _, _, err := m.NewKey(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	m.addr = addrCache{} // as after a restart of the gateway

@@ -1,6 +1,7 @@
 package tunnels
 
 import (
+	"context"
 	"net/netip"
 	"path/filepath"
 	"strings"
@@ -225,20 +226,83 @@ func TestNodeConfig(t *testing.T) {
 	}
 }
 
-func TestRegenerateKey(t *testing.T) {
+func TestNewKey(t *testing.T) {
 	m := newManager(t)
+	dc1Key := pub(t)
 	old := m.PublicKey()
-	pub, err := m.RegenerateKey()
-	if err != nil || pub == old || m.PublicKey() != pub {
-		t.Fatalf("regenerate: %v %q %q", err, old, pub)
+	pub, changes, err := m.NewKey(context.Background())
+	if err != nil || pub == old || m.PublicKey() != pub || len(changes) != 0 {
+		t.Fatalf("new key: %v %q %q %+v", err, old, pub, changes)
+	}
+	if m.prevKey() != old {
+		t.Fatalf("previous key %q, want %q", m.prevKey(), old)
+	}
+	if cfg, _ := m.nodeConfig(); cfg.PrevKey != old {
+		t.Fatalf("the record does not name the previous key: %q", cfg.PrevKey)
+	}
+	// Without a running node every neighbour is down: not told.
+	if err := m.Save(Peer{Name: "dc1", PublicKey: dc1Key, Source: "admin"}); err != nil {
+		t.Fatal(err)
+	}
+	if ch, err := m.CheckNewKey(context.Background()); err != nil || len(ch) != 1 || !ch[0].Down || ch[0].OK {
+		t.Fatalf("check without a node: %v %+v", err, ch)
 	}
 	k, _ := keys.GeneratePrivateKey()
 	m.Cfg = config.NewFromMap(map[string]string{"TUNNEL_PRIVATE_KEY": k.String()})
 	if !m.KeyConfigured() {
 		t.Fatal("key from TUNNEL_PRIVATE_KEY")
 	}
-	if _, err := m.RegenerateKey(); err == nil {
-		t.Fatal("a configured key must not be regenerated")
+	if _, _, err := m.NewKey(context.Background()); err == nil {
+		t.Fatal("a configured key must not be replaced")
+	}
+}
+
+// A neighbour's new key: stored for a neighbour from the database (with
+// its path MTU), refused for one from the environment.
+func TestHandleRekey(t *testing.T) {
+	m := newManager(t)
+	var journal []string
+	m.Audit = func(level, msg string) { journal = append(journal, msg) }
+	oldK, _ := keys.GeneratePrivateKey()
+	newK, _ := keys.GeneratePrivateKey()
+	envK, _ := keys.GeneratePrivateKey()
+	t.Setenv("TUNNEL_PEER_ENVDC_PUBLIC_KEY", envK.Public().String())
+	if err := m.Save(Peer{Name: "dc1", PublicKey: oldK.Public().String(), PSK: "link-psk", Source: "admin"}); err != nil {
+		t.Fatal(err)
+	}
+	m.keepPathMTU(oldK.Public(), "dc1", 1200)
+	if why, _ := m.handleRekey("ENVDC", envK.Public(), newK.Public(), false); !strings.Contains(why, "set TUNNEL_PEER_ENVDC_PUBLIC_KEY there") {
+		t.Fatalf("env neighbour: %q", why)
+	}
+	if why, _ := m.handleRekey("x", newK.Public(), oldK.Public(), false); why == "" {
+		t.Fatal("an unknown neighbour's key was taken")
+	}
+	if why, _ := m.handleRekey("dc1", oldK.Public(), envK.Public(), true); !strings.Contains(why, "ENVDC's here") {
+		t.Fatalf("another neighbour's key: %q", why)
+	}
+	why, done := m.handleRekey("dc1", oldK.Public(), newK.Public(), false)
+	if why != "" || done != nil {
+		t.Fatalf("check: %q %v", why, done != nil)
+	}
+	why, done = m.handleRekey("dc1", oldK.Public(), newK.Public(), true)
+	if why != "" || done == nil {
+		t.Fatalf("apply: %q", why)
+	}
+	done()
+	var got Peer
+	for _, p := range m.Peers() {
+		if p.Name == "dc1" {
+			got = p
+		}
+	}
+	if got.PublicKey != newK.Public().String() || got.PSK != "link-psk" {
+		t.Fatalf("stored %+v", got)
+	}
+	if m.knownPathMTU(newK.Public()) != 1200 {
+		t.Fatal("the path MTU did not follow the key")
+	}
+	if len(journal) != 1 || !strings.Contains(journal[0], "neighbour dc1 has a new key") {
+		t.Fatalf("journal %q", journal)
 	}
 }
 

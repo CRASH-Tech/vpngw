@@ -151,6 +151,12 @@ into `gp-X` goes to node X wherever it is; what X sends to us comes out of
 `gp-X`, so the existing reply routing (conntrack mark per tunnel) and NAT keep
 working unchanged.
 
+**New keys.** A node's new key is handed to its neighbours over the links
+(control messages `rekey` and its answer, a check first, then the change);
+they store it and drop the old key's record, and the node's record names
+its previous key (`pk`) for an hour, so every other node drops that record
+too and the new key gets the old interface name.
+
 **Addresses.** Each node has an overlay address `10.255.x.y` derived from its
 key once and kept, or set with `TUNNEL_ADDRESS`. A clash resolves itself:
 the record says whether the address was set by hand (`af`), and the node

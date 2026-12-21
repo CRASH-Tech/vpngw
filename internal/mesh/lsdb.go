@@ -25,6 +25,7 @@ type Record struct {
 	Seq     int64          `json:"s"`             // origin's clock (ns) when made: newer wins
 	Addr    string         `json:"a"`             // overlay address
 	Fixed   bool           `json:"af,omitempty"`  // the address was set by hand: it never moves
+	Prev    string         `json:"pk,omitempty"`  // the node's previous key: its record is gone
 	Version string         `json:"v,omitempty"`   // application version
 	Links   []RecordLink   `json:"l,omitempty"`   // links that are up
 	Exports []string       `json:"e,omitempty"`   // networks it offers; 0.0.0.0/0 = internet exit
@@ -123,6 +124,9 @@ type lsEntry struct {
 type lsdb struct {
 	mu    sync.Mutex
 	byKey map[keys.PublicKey]*lsEntry
+	// retired: keys a node had before its current one (Record.Prev), with
+	// when that was learnt; their records are dropped and not taken again.
+	retired map[keys.PublicKey]time.Time
 }
 
 func newLSDB() *lsdb { return &lsdb{byKey: map[keys.PublicKey]*lsEntry{}} }
@@ -143,11 +147,33 @@ func (d *lsdb) merge(raw []byte, self keys.PublicKey, now time.Time) (*Record, b
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if _, gone := d.retired[k]; gone {
+		return nil, false, nil
+	}
 	if e := d.byKey[k]; e != nil && e.rec.Seq >= r.Seq {
 		return nil, false, nil
 	}
 	d.byKey[k] = &lsEntry{rec: r, raw: append([]byte(nil), raw...), received: now}
+	if prev, err := keys.ParsePublicKey(r.Prev); err == nil && prev != k && prev != self {
+		if d.retired == nil {
+			d.retired = map[keys.PublicKey]time.Time{}
+		}
+		d.retired[prev] = now // as retire, under the lock held
+		delete(d.byKey, prev)
+	}
 	return &r, true, nil
+}
+
+// retire drops the record of a key a node no longer has and keeps it from
+// being taken again (until expire forgets it).
+func (d *lsdb) retire(k keys.PublicKey, now time.Time) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.retired == nil {
+		d.retired = map[keys.PublicKey]time.Time{}
+	}
+	d.retired[k] = now
+	delete(d.byKey, k)
 }
 
 // expire drops records not renewed for ttl whose node keep is false for
@@ -156,6 +182,11 @@ func (d *lsdb) expire(now time.Time, ttl time.Duration, keep func(keys.PublicKey
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	dropped := false
+	for k, at := range d.retired {
+		if now.Sub(at) > ttl {
+			delete(d.retired, k)
+		}
+	}
 	for k, e := range d.byKey {
 		if now.Sub(e.received) > ttl && !keep(k) {
 			delete(d.byKey, k)

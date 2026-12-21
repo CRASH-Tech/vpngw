@@ -250,6 +250,15 @@ export interface LANRoute {
   networks: string[]
 }
 
+// What a new node key means for a neighbour: it takes it over the link
+// itself (ok), or has to be given it by hand (down, or why).
+export interface KeyChange {
+  name: string
+  ok: boolean
+  down?: boolean
+  why?: string
+}
+
 export interface SelfNode {
   name: string
   key: string
@@ -436,7 +445,8 @@ export const mesh = {
   self: () => api.get<SelfNode>('/api/mesh/self'),
   setExports: (exports: string, acl: string, routed: string) => api.put<Message>('/api/mesh/self/exports', { exports, acl, routed }),
   setTransitGateway: (nodes: string[]) => api.put<Message>('/api/mesh/self/transit-gateway', { gateway: nodes }),
-  regenerateKey: () => api.post<Message>('/api/mesh/self/regenerate-key'),
+  checkNewKey: () => api.get<{ neighbours: KeyChange[] }>('/api/mesh/self/new-key'),
+  newKey: () => api.post<Message & { key: string; neighbours: KeyChange[] }>('/api/mesh/self/new-key'),
   restart: () => api.post<Message>('/api/mesh/self/restart'),
 
   links: () => api.get<Links>('/api/mesh/links'),

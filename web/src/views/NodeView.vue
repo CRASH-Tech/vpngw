@@ -6,7 +6,7 @@ import StateChip from '@/components/StateChip.vue'
 import TabBar from '@/components/TabBar.vue'
 import CopyButton from '@/components/CopyButton.vue'
 import { access, type MeshSession } from '@/api/access'
-import { isDefault, linkState, mesh, roleInfo, type MeshNode, type Origin, type SelfNode } from '@/api/mesh'
+import { isDefault, linkState, mesh, roleInfo, type KeyChange, type MeshNode, type Origin, type SelfNode } from '@/api/mesh'
 import { act } from '@/lib/actions'
 import { ago, bytes, ms, pct, proto, when } from '@/lib/format'
 import { coverage } from '@/lib/meshmap'
@@ -87,10 +87,36 @@ const saveExports = async () => {
 const saveTransit = async () => {
   if (await act(null, () => mesh.setTransitGateway(transit.value))) void loadSelf()
 }
-const regenerate = async () => {
+// A new key: first what it means for each neighbour, then the change.
+const keyPlan = ref<KeyChange[] | null>(null)
+const keyDone = ref(false)
+const checkingKey = ref(false)
+const byHand = computed(() => (keyPlan.value ?? []).filter((c) => !c.ok))
+const checkNewKey = async () => {
+  checkingKey.value = true
+  keyDone.value = false
+  await act(null, async () => {
+    keyPlan.value = (await mesh.checkNewKey()).neighbours
+  })
+  checkingKey.value = false
+}
+const newKey = async () => {
+  const hand = byHand.value.map((c) => c.name)
   const ok = await act(
-    { title: 'Generate a new key for this node?', detail: 'Every link stays down until each neighbour has the new public key: links made with a join string must be made again.', action: 'Regenerate', danger: true },
-    () => mesh.regenerateKey(),
+    {
+      title: 'Give this node a new key?',
+      detail: hand.length
+        ? `The neighbours with a link take it themselves. ${hand.join(', ')} must be given it by hand: their links stay down until then.`
+        : 'Every neighbour takes it over its link; the links reconnect in a few seconds.',
+      action: 'New key',
+      danger: hand.length > 0,
+    },
+    async () => {
+      const res = await mesh.newKey()
+      keyPlan.value = res.neighbours
+      keyDone.value = true
+      return res
+    },
   )
   if (ok) void loadSelf()
 }
@@ -390,12 +416,28 @@ const panelLink = (x: MeshNode) => x.panel && !x.self ? `${x.panel.replace(/\/$/
 
           <section class="card p-4">
             <h2 class="mb-1 text-sm font-semibold">Key</h2>
-            <p class="mb-3 text-sm text-slate-500">Neighbours know this node by its public key. A new key breaks every link until each neighbour has it.</p>
+            <p class="mb-3 text-sm text-slate-500">Neighbours know this node by its public key. A new key is handed to every neighbour with a link over that link; the overlay address stays.</p>
             <div class="flex flex-wrap items-center gap-2">
               <span class="font-mono text-xs wrap-anywhere">{{ self.key }}</span>
               <CopyButton :text="self.key" what="Public key" />
             </div>
-            <button v-if="self.key_from !== 'env'" type="button" class="btn-danger mt-3" @click="regenerate">Regenerate</button>
+            <template v-if="self.key_from !== 'env'">
+              <ul v-if="keyPlan" class="mt-3 space-y-1 text-sm">
+                <li v-if="!keyPlan.length" class="text-slate-500">No neighbours: nothing to tell.</li>
+                <li v-for="c in keyPlan" :key="c.name" class="flex flex-wrap items-baseline gap-2">
+                  <StateChip :state="c.ok ? 'ok' : c.down ? 'warn' : 'bad'">{{ c.ok ? (keyDone ? 'took it' : 'takes it') : c.down ? 'down' : 'refuses' }}</StateChip>
+                  <RouterLink :to="{ name: 'node', params: { name: c.name } }" class="font-medium hover:underline">{{ c.name }}</RouterLink>
+                  <span v-if="!c.ok" class="text-xs text-slate-500">{{ c.why }}{{ c.down ? ': give it the new key by hand, or join again' : '' }}</span>
+                </li>
+              </ul>
+              <div class="mt-3 flex flex-wrap gap-2">
+                <button v-if="!keyPlan || keyDone" type="button" class="btn-secondary" :disabled="checkingKey" @click="checkNewKey">New key…</button>
+                <template v-else>
+                  <button type="button" :class="byHand.length ? 'btn-danger' : 'btn-primary'" @click="newKey">Give this node a new key</button>
+                  <button type="button" class="btn-secondary" @click="keyPlan = null">Cancel</button>
+                </template>
+              </div>
+            </template>
             <p v-else class="mt-3 text-xs text-slate-500">Set with TUNNEL_PRIVATE_KEY in the environment.</p>
           </section>
         </div>

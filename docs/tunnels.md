@@ -230,10 +230,18 @@ The same image serves every node; `OIDC_ISSUER` empty means tunnels only.
 - **VPN gateway** — the above plus users (OIDC).
 
 Keys: every node generates its own key pair on first start and keeps it
-(encrypted) in its database; give each neighbour the other's public key from
-*Mesh → Nodes → this node → Settings → Key*. *Regenerate* there replaces it (every neighbour then
-needs the new public key). To manage keys yourself, set `TUNNEL_PRIVATE_KEY`
-(`docker run --rm vpngw:latest keypair` prints a pair).
+(encrypted) in its database; a join string carries it to the neighbour, so
+nobody copies keys (by hand: *Mesh → Nodes → this node → Settings → Key*).
+*New key…* there first asks every neighbour with a link whether it takes a
+new key by itself, and lists the ones that do not: those without a link now
+(they need the key by hand, or a new join) and those that declare the link
+in their environment (`TUNNEL_PEER_<NAME>_PUBLIC_KEY` there). Confirmed, the
+new public key goes to the neighbours over their links (the Noise session
+proves who sends it), they store it, and the node restarts with it; the
+overlay address, the PSKs and the path MTUs stay. For an hour its record
+names the old key, so the other nodes drop the old record at once. To
+manage keys yourself, set `TUNNEL_PRIVATE_KEY` (`docker run --rm
+vpngw:latest keypair` prints a pair).
 `make e2e-sites` runs three nodes in containers (a site with a network and
 an exit, a gateway for its hosts, a transit node; two of them offer the same
 networks: balance, pin, deny, failover and failback).

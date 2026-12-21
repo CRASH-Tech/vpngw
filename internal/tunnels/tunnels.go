@@ -553,7 +553,7 @@ func (m *Manager) privateKey() (keys.PrivateKey, error) {
 	if s := m.Cfg.Str("TUNNEL_PRIVATE_KEY"); s != "" {
 		return keys.ParsePrivateKey(s)
 	}
-	const kv = "tunnel/private_key"
+	const kv = kvPrivateKey
 	if enc, err := m.Store.GetKV(kv); err == nil {
 		raw, err := m.Box.Open(enc, kv)
 		if err != nil {
@@ -579,25 +579,6 @@ func (m *Manager) SiteName() string { return m.Cfg.SiteName() }
 // KeyConfigured reports whether the node key comes from TUNNEL_PRIVATE_KEY
 // (then it cannot be regenerated here).
 func (m *Manager) KeyConfigured() bool { return m.Cfg.Str("TUNNEL_PRIVATE_KEY") != "" }
-
-// RegenerateKey replaces the generated node key and restarts the node.
-// Every neighbour has to be given the new public key.
-func (m *Manager) RegenerateKey() (string, error) {
-	if m.KeyConfigured() {
-		return "", errors.New("the key is set with TUNNEL_PRIVATE_KEY; change it there")
-	}
-	k, err := keys.GeneratePrivateKey()
-	if err != nil {
-		return "", err
-	}
-	const kv = "tunnel/private_key"
-	if err := m.Store.PutKV(kv, m.Box.Seal([]byte(k.String()), kv)); err != nil {
-		return "", err
-	}
-	slog.Info("regenerated the tunnel node key", "public_key", k.Public().String())
-	m.Restart()
-	return k.Public().String(), nil
-}
 
 // PublicKey returns this node's public key.
 func (m *Manager) PublicKey() string {
@@ -672,6 +653,7 @@ func (m *Manager) nodeConfig() (mesh.Config, error) {
 		Panel:        m.panelURL(),
 		Address:      addr,
 		AddressFixed: m.addressFixed(),
+		PrevKey:      m.prevKey(),
 		Exports:      m.Exports(),
 		ACL:          m.ACL(),
 		Public:       public,
@@ -835,6 +817,7 @@ func (m *Manager) runOnce(ctx context.Context) error {
 	}
 	n.OnJoin = m.answerJoin
 	n.OnQuery = m.handleQuery
+	n.OnRekey = m.handleRekey
 	m.mu.Lock()
 	m.node, m.stop = n, stop
 	m.mu.Unlock()

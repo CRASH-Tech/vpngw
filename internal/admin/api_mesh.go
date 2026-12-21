@@ -47,7 +47,8 @@ func (a *Admin) registerMeshAPI() {
 	m.HandleFunc("GET /api/mesh/self", on(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, a.meshSelf()) }))
 	m.HandleFunc("PUT /api/mesh/self/exports", on(a.apiSetExports))
 	m.HandleFunc("PUT /api/mesh/self/transit-gateway", on(a.apiSetTransitGateway))
-	m.HandleFunc("POST /api/mesh/self/regenerate-key", on(a.apiRegenerateKey))
+	m.HandleFunc("GET /api/mesh/self/new-key", on(a.apiCheckNewKey))
+	m.HandleFunc("POST /api/mesh/self/new-key", on(a.apiNewKey))
 	m.HandleFunc("POST /api/mesh/self/restart", on(a.apiRestartNode))
 
 	m.HandleFunc("GET /api/mesh/links", on(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, a.linksState()) }))
@@ -455,14 +456,48 @@ func (a *Admin) apiSetTransitGateway(w http.ResponseWriter, r *http.Request) {
 	msg(w, "Routed hosts now reach the internet via "+desc+".")
 }
 
-func (a *Admin) apiRegenerateKey(w http.ResponseWriter, r *http.Request) {
-	pub, err := a.Hooks.Tunnels.RegenerateKey()
+// apiCheckNewKey: what a new node key would mean for each neighbour.
+func (a *Admin) apiCheckNewKey(w http.ResponseWriter, r *http.Request) {
+	ch, err := a.Hooks.Tunnels.CheckNewKey(r.Context())
 	if err != nil {
-		apiError(w, http.StatusUnprocessableEntity, "key not regenerated: "+err.Error())
+		apiError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
-	a.auditMesh(r, "warn", "regenerated the tunnel node key, new public key "+pub)
-	msg(w, "New public key "+pub+". Links stay down until every neighbour has it.")
+	writeJSON(w, map[string]any{"neighbours": ch})
+}
+
+// apiNewKey replaces the node key; the neighbours with a link take the new
+// one themselves.
+func (a *Admin) apiNewKey(w http.ResponseWriter, r *http.Request) {
+	pub, ch, err := a.Hooks.Tunnels.NewKey(r.Context())
+	if err != nil {
+		apiError(w, http.StatusUnprocessableEntity, "key not changed: "+err.Error())
+		return
+	}
+	var told, hand []string
+	for _, c := range ch {
+		if c.OK {
+			told = append(told, c.Name)
+		} else {
+			hand = append(hand, c.Name)
+		}
+	}
+	text := "New public key " + pub + "."
+	if len(told) > 0 {
+		text += " Taken by " + strings.Join(told, ", ") + "."
+	}
+	if len(hand) > 0 {
+		text += " Give it by hand to " + strings.Join(hand, ", ") + ": their links stay down until then."
+	}
+	a.auditMesh(r, "warn", "new tunnel node key "+pub+"; taken by "+orNone(told)+"; by hand: "+orNone(hand))
+	writeJSON(w, map[string]any{"message": text, "key": pub, "neighbours": ch})
+}
+
+func orNone(s []string) string {
+	if len(s) == 0 {
+		return "none"
+	}
+	return strings.Join(s, ", ")
 }
 
 func (a *Admin) apiRestartNode(w http.ResponseWriter, r *http.Request) {

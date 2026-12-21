@@ -114,7 +114,7 @@ func (n *Node) makeRecord(now time.Time, links []RecordLink) selfRecord {
 	public := slices.Clone(n.public)
 	src := n.sources
 	n.expMu.Unlock()
-	r := Record{Key: n.PublicKey().String(), Name: n.cfg.Name, Seq: now.UnixNano(), Addr: n.cfg.Address.Addr().String(), Fixed: n.cfg.AddressFixed,
+	r := Record{Key: n.PublicKey().String(), Name: n.cfg.Name, Seq: now.UnixNano(), Addr: n.cfg.Address.Addr().String(), Fixed: n.cfg.AddressFixed, Prev: n.cfg.PrevKey,
 		Version: n.cfg.Version, Links: links, ACL: acl, Public: public, Panel: n.cfg.Panel,
 		Exports: prefixStrings(exports), Pools: prefixStrings(src.Pools), Transit: prefixStrings(src.Transit), Routed: prefixStrings(src.Routed)}
 	if ses := n.sessions.Load(); ses > 0 {
@@ -169,7 +169,7 @@ func (n *Node) gotRecord(l *link, raw []byte) {
 	}
 	n.flood(append([]byte{msgRecord}, raw...), l.p)
 	if r.Addr == n.cfg.Address.Addr().String() {
-		n.cfg.Logf("node %s has this node's overlay address %s: set TUNNEL_ADDRESS on one of them", r.Name, r.Addr)
+		n.cfg.Logf("node %s has this node's overlay address %s: the one with an automatic address moves", r.Name, r.Addr)
 	}
 	n.kick()
 }
@@ -271,6 +271,13 @@ func (n *Node) syncRemotes(recs map[keys.PublicKey]lsEntry, routes map[keys.Publ
 			usedIf[r.iface] = true
 		}
 	}
+	// Close the gone ones before new ones open: a new key of a node gets
+	// the interface name its old key had.
+	for k, r := range old.byKey {
+		if next.byKey[k] != r {
+			r.close()
+		}
+	}
 	keysSorted := make([]keys.PublicKey, 0, len(want))
 	for k := range want {
 		keysSorted = append(keysSorted, k)
@@ -332,11 +339,6 @@ func (n *Node) syncRemotes(recs map[keys.PublicKey]lsEntry, routes map[keys.Publ
 		n.setMTU(r, mtu)
 	}
 	n.remotes.Store(next)
-	for k, r := range old.byKey {
-		if next.byKey[k] != r {
-			r.close()
-		}
-	}
 }
 
 // routingSig summarises what the owner's routing depends on: remotes, their
