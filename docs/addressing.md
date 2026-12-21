@@ -138,6 +138,24 @@ leaving the pod and the pod's address is not stable:
 - routed hosts (`TUNNEL_TRANSIT_SOURCES`): LAN hosts cannot use a pod as
   their gateway.
 
-For those: `hostNetwork: true` (the same as Docker's host mode today), or a
-second interface into the LAN (Multus, macvlan) with a stable address the
-LAN routes to. A manifest example goes to `deploy/k8s` (stage K).
+For those the pod runs with `hostNetwork: true`: the node's network namespace,
+the same as Docker's host mode today. Multus and macvlan are not used.
+
+With `hostNetwork`:
+
+- The LAN router routes the listed sources and the routed hosts' replies to
+  the address of the node the pod runs on: pin the pod to that node
+  (`nodeSelector`). Moving it to another node needs the router changed — or
+  a load balancer address that follows the pod on the LAN's segment (MetalLB
+  in L2 mode with `externalTrafficPolicy: Local` answers ARP for it on the
+  pod's node only), and the router routes to that address.
+- The node's ports 80, 443, 8443, 500, 4500, 1194 and the mesh port must be
+  free: no ingress controller on the host network there, no CNI IPsec on
+  500/4500.
+- The pools must not overlap the cluster's pod and Service ranges.
+- vpngw's table `inet vpngw`, its policy routing rules (15010–15999) and
+  packet marks share the node with kube-proxy and the CNI: check the CNI's
+  marks and `FORWARD` policy (as with Docker's `DOCKER-USER`) on the cluster.
+- The namespace must allow privileged pods (Pod Security `privileged`).
+
+A manifest example goes to `deploy/k8s` (stage K).
