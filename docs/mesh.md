@@ -3,8 +3,8 @@
 Status: stages 0–4 done — links (probes, failover, reasons, path MTU), mesh
 routing (records, transit, exports), exit policy (rules, group overrides,
 balance, failover and failback) and joining with a string; see
-[tunnels.md](tunnels.md). Stage 5 (map): the map, link history and users
-of every node done; users' paths and trace next.
+[tunnels.md](tunnels.md). Stage 5 (map): the map, link history, networks
+and users of every node done; users' paths and trace next.
 
 ## Goals
 
@@ -244,6 +244,13 @@ Done:
 - **Link panel:** RTT, loss and throughput over the last hour, as one end
   measures it (this node when it is an end, otherwise asked from the other
   node). Each node samples its links every 15 s and keeps one hour.
+- **Show networks:** every network a node offers (not `0.0.0.0/0`: the exit
+  badge) as a box tied to its node, the tie styled by the export's role here
+  (in use, backup, down, not used); a network offered by several nodes is
+  one box tied to all of them, placed where it covers the fewest links,
+  nodes and boxes. Network panel: the path from here to the exits in use
+  (highlighted), who offers it with their roles, the rule. Data from the map
+  stream; no queries.
 - **Show users:** VPN users around their ingress node, fetched from every
   reachable node in parallel (4 s each); a node that does not answer is
   named, the others still show. User panel: login, group, protocol,
@@ -302,7 +309,7 @@ Done: `vpngw_mesh_link_up`, `_degraded`, `_rtt_seconds`, `_loss_ratio`,
 | 2 | Mesh routing (done) | link-state records, forwarding by destination node, TUN per remote node, exports and ACL replace SUBNETS/EXIT/ALLOW |
 | 3 | Policy (done) | gateway rules, group overrides, per-client stickiness, failover/failback; panel pages and user page updated |
 | 4 | Join (done) | invitations, join strings in the handshake, `TUNNEL_JOIN`, `vpngw invite` / `vpngw join` |
-| 5 | Map (in progress) | done: mesh RPC, topology, load, node/link panels, link history, users of every node; next: users' paths, trace |
+| 5 | Map (in progress) | done: mesh RPC, topology, load, node/link panels, link history, networks, users of every node; next: users' paths, trace |
 
 Each stage ships with e2e scenarios in containers (`make e2e-sites`, three
 nodes since stage 2, to grow): transit A→B→C, two sites with the same network (pin, deny,

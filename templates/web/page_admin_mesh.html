@@ -2,11 +2,12 @@
 <div class="row between">
   <h1>Mesh</h1>
   <div class="row mesh-controls">
+    <label class="check"><input type="checkbox" id="mesh-nets" checked> Show networks</label>
     <label class="check"><input type="checkbox" id="mesh-users"> Show users</label>
     <a class="btn small" href="/admin/tunnels">Tunnels</a>
   </div>
 </div>
-<p class="muted">The mesh as node <b>{{$d.SiteName}}</b> sees it, live. Drag nodes to place them; click a node, a link or a user for details.</p>
+<p class="muted">The mesh as node <b>{{$d.SiteName}}</b> sees it, live. Drag nodes to place them; click a node, a link, a network or a user for details.</p>
 
 <div class="mesh-wrap section">
   <section class="card glass mesh-card">
@@ -17,12 +18,13 @@
       <span><i class="lg bad dash"></i> down</span>
       <span><i class="lg off dash"></i> disabled</span>
       <span><i class="lg exit"></i> internet exit</span>
+      <span><i class="lg net"></i> network: solid in use, dashed backup, dotted not used here</span>
       <span>line width: traffic · label: round-trip time</span>
       <span id="mesh-updated"></span>
     </div>
   </section>
   <aside class="card glass mesh-panel" id="mesh-panel" aria-live="polite">
-    <p class="faint">Select a node, a link or a user.</p>
+    <p class="faint">Select a node, a link, a network or a user.</p>
   </aside>
 </div>
 <script src="/static/mesh.js?v={{.Asset}}" defer></script>

@@ -244,9 +244,15 @@ nodes (reachable or not, internet exit, VPN sessions), links (width =
 traffic, colour = state, label = round trip and loss). Drag nodes to place
 them; the places are saved on this node. Click a node for the path to it
 (highlighted on the map), what it offers and what that means here, its
-links; a link for its round trip, loss and traffic over the last hour;
-*Show users* for the VPN users of every node, asked from each node over the
-mesh (a node that does not answer is named).
+links; a link for its round trip, loss and traffic over the last hour.
+*Show networks* (on by default) draws the networks the nodes offer (the
+internet is the exit badge), tied to their nodes: solid when this node uses
+that node for it, dashed for a backup, dotted when it is not used here (a
+rule, the ACL, this node's own routes). A network offered by several nodes
+is drawn once, between them. Click a network for the way to it, who offers
+it and the rule. *Show users* adds the VPN users of every node, asked from
+each node over the mesh (a node that does not answer is named). Both
+toggles are remembered in the browser.
 
 ## Configuration
 

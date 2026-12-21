@@ -1,20 +1,23 @@
-// Mesh map: nodes, links and users of the mesh, live (no inline scripts: strict CSP).
+// Mesh map: nodes, links, networks and users of the mesh, live (no inline scripts: strict CSP).
 (function () {
   "use strict";
   const svg = document.getElementById("mesh-map");
   if (!svg) return;
   const panel = document.getElementById("mesh-panel");
   const usersBox = document.getElementById("mesh-users");
+  const netsBox = document.getElementById("mesh-nets");
   const updated = document.getElementById("mesh-updated");
   const csrfMeta = document.querySelector('meta[name="csrf-token"]');
   const NS = "http://www.w3.org/2000/svg";
+  const hint = "Select a node, a link, a network or a user.";
   const W = 1000, H = 620, R = 30;
 
   let map = null;          // last map from the stream
   let sessions = [];       // users of all nodes (when shown)
   let sessionErrors = {};
-  let selected = null;     // {kind: "node"|"link"|"user", id}
+  let selected = null;     // {kind: "node"|"link"|"user"|"net", id}
   const placed = {};       // key → {x, y}: where nodes are drawn now
+  let netBoxes = {};       // prefix → {x, y, w, h}: where networks are drawn now
   let drag = null;
 
   // --- helpers ---
@@ -66,6 +69,7 @@
   function nodeByName(name) {
     return map && map.nodes.find((n) => n.name.toLowerCase() === String(name).toLowerCase());
   }
+  function isDefault(prefix) { return prefix === "0.0.0.0/0" || prefix === "::/0"; }
   function pill(cls, text, title) { const p = h("span", { class: "pill " + cls }, text); if (title) p.title = title; return p; }
 
   const roles = {
@@ -78,6 +82,9 @@
     acl: ["warn", "not offered to this node"],
     host: ["", "not used: this node's own routes"],
   };
+  // How a node's tie to a network is drawn, by what the network means here.
+  const tieClass = { here: "self", active: "ok", balance: "ok", backup: "dash", down: "bad dash", rule: "off dot", acl: "off dot", host: "off dot" };
+  function used(role) { return role === "here" || role === "active" || role === "balance"; }
 
   // --- layout ---
   function layout() {
@@ -125,7 +132,10 @@
       el("title", {}, g).textContent = (nodeByKey(l.a) || {}).name + " — " + (nodeByKey(l.b) || {}).name + ": " + l.state +
         (l.rtt ? ", " + ms(l.rtt) : "") + ", " + rate(l.rate);
     }
+    netBoxes = {};
+    const boxes = netsBox.checked ? drawNetworks(svg) : null;
     highlightPaths(svg);
+    if (boxes) svg.appendChild(boxes); // above the highlighted paths
     if (usersBox.checked) drawUsers(svg);
     const gn = el("g", { class: "nodes" }, svg);
     for (const n of map.nodes) {
@@ -160,8 +170,7 @@
       const n = nodeByName(name);
       if (!n || !placed[n.key]) continue;
       const p = placed[n.key], list = byNode[name];
-      // Fan the users out on the side away from the middle of the map, where links rarely go.
-      const out = Math.atan2(p.y - H / 2, p.x - W / 2) || -Math.PI / 2;
+      const out = usersDir(p);
       const per = 9;
       list.forEach((s, i) => {
         const row = Math.floor(i / per), k = i % per, inRow = Math.min(per, list.length - row * per);
@@ -175,20 +184,210 @@
     }
   }
 
-  // The selected user's or node's way through the mesh.
-  function highlightPaths(root) {
-    if (!selected || selected.kind !== "node") return;
-    const n = nodeByKey(selected.id);
-    if (!n || n.self || !n.path) return;
+  // Users fan out on the side away from the middle of the map, where links rarely go.
+  function usersDir(p) { return Math.atan2(p.y - H / 2, p.x - W / 2) || -Math.PI / 2; }
+  function usersOf(n) { return usersBox.checked ? sessions.filter((s) => s.node === n.name).length : 0; }
+
+  // Networks the nodes offer (not the internet: that is the exit badge), by prefix.
+  function networks() {
+    const out = new Map();
+    for (const n of map.nodes) {
+      for (const e of n.exports || []) {
+        if (isDefault(e.prefix)) continue;
+        if (!out.has(e.prefix)) out.set(e.prefix, []);
+        out.get(e.prefix).push({ node: n, exp: e });
+      }
+    }
+    return out;
+  }
+  function boxWidth(prefix) { return 18 + prefix.length * 7.7; }
+  const BOX_H = 24;
+
+  // The middle of the widest free sector around a node: away from its
+  // links, its name (below) and its users.
+  function freeDir(n) {
+    const p = placed[n.key];
+    const occ = [Math.PI / 2];
+    for (const l of map.links) {
+      if (l.a !== n.key && l.b !== n.key) continue;
+      const q = placed[l.a === n.key ? l.b : l.a];
+      if (q) occ.push(Math.atan2(q.y - p.y, q.x - p.x));
+    }
+    if (usersOf(n)) { const u = usersDir(p); occ.push(u - 0.9, u, u + 0.9); }
+    const a = occ.map((x) => ((x % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)).sort((x, y) => x - y);
+    let best = -Math.PI / 2, gap = -1;
+    for (let i = 0; i < a.length; i++) {
+      const from = a[i], to = i + 1 < a.length ? a[i + 1] : a[0] + 2 * Math.PI;
+      if (to - from > gap + 1e-6) { gap = to - from; best = (from + to) / 2; }
+    }
+    return best;
+  }
+
+  function clampBox(b) {
+    b.x = Math.max(4, Math.min(W - 4 - b.w, b.x));
+    b.y = Math.max(4, Math.min(H - 4 - b.h, b.y));
+    return b;
+  }
+
+  // --- geometry for placing networks ---
+  function segDist(px, py, x1, y1, x2, y2) {
+    const dx = x2 - x1, dy = y2 - y1, l2 = dx * dx + dy * dy;
+    const t = l2 ? Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / l2)) : 0;
+    return Math.hypot(px - x1 - t * dx, py - y1 - t * dy);
+  }
+  function segCross(a, b, c, d) {
+    const o = (p, q, r) => Math.sign((q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x));
+    return o(a, b, c) !== o(a, b, d) && o(c, d, a) !== o(c, d, b);
+  }
+  function segHitsBox(x1, y1, x2, y2, b, pad) {
+    const l = b.x - pad, t = b.y - pad, r = b.x + b.w + pad, btm = b.y + b.h + pad;
+    const inside = (x, y) => x >= l && x <= r && y >= t && y <= btm;
+    if (inside(x1, y1) || inside(x2, y2)) return true;
+    const a = { x: x1, y: y1 }, c = { x: x2, y: y2 };
+    const corners = [{ x: l, y: t }, { x: r, y: t }, { x: r, y: btm }, { x: l, y: btm }];
+    for (let i = 0; i < 4; i++) if (segCross(a, c, corners[i], corners[(i + 1) % 4])) return true;
+    return false;
+  }
+  function boxesMeet(a, b, pad) {
+    return a.x < b.x + b.w + pad && b.x < a.x + a.w + pad && a.y < b.y + b.h + pad && b.y < a.y + a.h + pad;
+  }
+  // How bad a box is at b, tied to the nodes in ties: links and ties it
+  // covers, nodes (with their names) and boxes it meets, ties that cross nodes.
+  function boxCost(b, ties) {
+    let cost = 0;
+    for (const l of map.links) {
+      const p = placed[l.a], q = placed[l.b];
+      if (p && q && segHitsBox(p.x, p.y, q.x, q.y, b, 4)) cost += 10;
+    }
+    const mx = b.x + b.w / 2, my = b.y + b.h / 2;
+    for (const n of map.nodes) {
+      const p = placed[n.key];
+      if (!p) continue;
+      if (boxesMeet(b, { x: p.x - R - 30, y: p.y - R, w: 2 * R + 60, h: 2 * R + 46 }, 4)) cost += 25;
+      for (const t of ties) {
+        if (t !== n.key && segDist(p.x, p.y, placed[t].x, placed[t].y, mx, my) < R + 4) cost += 8;
+      }
+    }
+    for (const k in netBoxes) if (boxesMeet(b, netBoxes[k], 6)) cost += 25;
+    if (b.x < 4 || b.y < 4 || b.x + b.w > W - 4 || b.y + b.h > H - 4) cost += 30;
+    return cost;
+  }
+
+  // Where each network goes: one offered by a single node next to it, in
+  // its free sector; one offered by several between them, where it covers
+  // the least.
+  function placeNetworks(nets) {
+    const own = {}; // node key → prefixes
+    const shared = [];
+    for (const [prefix, by] of nets) {
+      const at = by.filter((x) => placed[x.node.key]);
+      if (at.length === 1) (own[at[0].node.key] = own[at[0].node.key] || []).push(prefix);
+      else if (at.length > 1) shared.push([prefix, at.map((x) => x.node.key)]);
+    }
+    for (const key in own) {
+      const n = nodeByKey(key), p = placed[key], list = own[key].sort();
+      const a = freeDir(n);
+      const c = Math.cos(a), s = Math.sin(a), gap = 6;
+      if (Math.abs(c) >= 0.45) {
+        // To the side: a column, its inner edge towards the node.
+        const total = list.length * BOX_H + (list.length - 1) * gap;
+        const ax = p.x + c * (R + 26), ay = p.y + s * (R + 26 + total / 2);
+        list.forEach((prefix, i) => {
+          const w = boxWidth(prefix);
+          netBoxes[prefix] = clampBox({ x: c > 0 ? ax : ax - w, y: ay - total / 2 + i * (BOX_H + gap), w: w, h: BOX_H });
+        });
+      } else {
+        // Above or below (below the name): rows of two.
+        const rows = [];
+        for (let i = 0; i < list.length; i += 2) rows.push(list.slice(i, i + 2));
+        const ax = p.x + c * (R + 30);
+        let y = s < 0 ? p.y - R - 22 - BOX_H : p.y + R + 50;
+        if (s < 0) y -= (rows.length - 1) * (BOX_H + gap);
+        for (const row of rows) {
+          const ws = row.map(boxWidth), total = ws.reduce((x, v) => x + v, 0) + (row.length - 1) * gap;
+          let x = ax - total / 2;
+          row.forEach((prefix, i) => {
+            netBoxes[prefix] = clampBox({ x: x, y: y, w: ws[i], h: BOX_H });
+            x += ws[i] + gap;
+          });
+          y += BOX_H + gap;
+        }
+      }
+    }
+    shared.sort((x, y) => x[0].localeCompare(y[0]));
+    for (const [prefix, keys] of shared) {
+      let cx = 0, cy = 0;
+      for (const k of keys) { cx += placed[k].x; cy += placed[k].y; }
+      cx /= keys.length; cy /= keys.length;
+      const w = boxWidth(prefix);
+      let best = null, bestCost = Infinity;
+      for (const d of [0, 40, 70, 100, 140, 190]) {
+        for (let i = 0; i < (d ? 16 : 1); i++) {
+          const a = (2 * Math.PI * i) / 16;
+          const b = { x: cx + d * Math.cos(a) - w / 2, y: cy + d * Math.sin(a) - BOX_H / 2, w: w, h: BOX_H };
+          const c = boxCost(b, keys) + d / 60;
+          if (c < bestCost) { best = b; bestCost = c; }
+        }
+      }
+      netBoxes[prefix] = clampBox(best);
+    }
+  }
+
+  function drawNetworks(root) {
+    const nets = networks();
+    placeNetworks(nets);
+    const ties = el("g", { class: "net-ties" }, root);
+    const boxes = el("g", { class: "nets" }, root);
+    for (const [prefix, by] of nets) {
+      const b = netBoxes[prefix];
+      if (!b) continue;
+      const mx = b.x + b.w / 2, my = b.y + b.h / 2;
+      for (const x of by) {
+        const p = placed[x.node.key];
+        if (!p) continue;
+        const t = el("line", { x1: p.x, y1: p.y, x2: mx, y2: my, class: "tie " + (tieClass[x.exp.role] || "off dot") }, ties);
+        el("title", {}, t).textContent = x.node.name + " offers " + prefix + ": " + (roles[x.exp.role] || ["", x.exp.role])[1];
+      }
+      const cls = by.some((x) => used(x.exp.role)) ? "ok" : by.some((x) => x.exp.role === "backup") ? "" :
+        by.every((x) => x.exp.role === "down") ? "bad" : "off";
+      const g = el("g", { class: "mnet " + cls + (selected && selected.kind === "net" && selected.id === prefix ? " sel" : ""),
+        transform: "translate(" + b.x + "," + b.y + ")", "data-net": prefix }, boxes);
+      el("rect", { width: b.w, height: b.h, rx: 7 }, g);
+      const t = el("text", { x: b.w / 2, y: 16.5 }, g);
+      t.textContent = prefix;
+      el("title", {}, g).textContent = prefix + " · offered by " + by.map((x) => x.node.name).join(", ");
+    }
+    return boxes;
+  }
+
+  // The way from this node to another, as lines between nodes.
+  function drawPath(g, n) {
     const self = map.nodes.find((x) => x.self);
+    if (!self || !n || n.self || !n.path) return;
     let prev = placed[self.key];
-    const g = el("g", { class: "paths" }, root);
     for (const hop of n.path) {
       const hn = nodeByName(hop);
       if (!hn || !placed[hn.key]) break;
       const p = placed[hn.key];
       el("line", { x1: prev.x, y1: prev.y, x2: p.x, y2: p.y, class: "path" }, g);
       prev = p;
+    }
+  }
+
+  // The selected node's or network's way through the mesh.
+  function highlightPaths(root) {
+    if (!selected) return;
+    if (selected.kind === "node") {
+      drawPath(el("g", { class: "paths" }, root), nodeByKey(selected.id));
+    } else if (selected.kind === "net") {
+      const b = netBoxes[selected.id];
+      const g = el("g", { class: "paths" }, root);
+      for (const x of networks().get(selected.id) || []) {
+        if (!used(x.exp.role)) continue;
+        drawPath(g, x.node);
+        const p = placed[x.node.key];
+        if (b && p) el("line", { x1: p.x, y1: p.y, x2: b.x + b.w / 2, y2: b.y + b.h / 2, class: "path" }, g);
+      }
     }
   }
 
@@ -199,7 +398,8 @@
     if (selected.kind === "node") body = nodePanel(nodeByKey(selected.id));
     else if (selected.kind === "link") body = linkPanel(map.links.find((l) => l.a + "|" + l.b === selected.id));
     else if (selected.kind === "user") body = userPanel(sessions.find((s) => s.node + "|" + s.addr === selected.id));
-    if (!body) { selected = null; panel.replaceChildren(h("p", { class: "faint" }, "Select a node, a link or a user.")); return; }
+    else if (selected.kind === "net") body = netPanel(selected.id);
+    if (!body) { selected = null; panel.replaceChildren(h("p", { class: "faint" }, hint)); return; }
     if (panel.firstChild && panel.firstChild.dataset && panel.firstChild.dataset.keep === selected.kind + selected.id) {
       // Keep the history chart; refresh the facts only.
       const facts = panel.querySelector("[data-facts]");
@@ -243,7 +443,8 @@
     if (!ex.length) facts.appendChild(h("p", { class: "faint" }, "nothing"));
     for (const e of ex) {
       const r = roles[e.role] || ["", e.role];
-      facts.appendChild(h("div", { class: "row mt-4" }, h("span", { class: "mono" }, e.prefix === "0.0.0.0/0" ? "internet" : e.prefix), " ",
+      const name = isDefault(e.prefix) ? h("span", { class: "mono" }, "internet") : h("a", { href: "#", class: "mono", "data-select-net": e.prefix }, e.prefix);
+      facts.appendChild(h("div", { class: "row mt-4" }, name, " ",
         pill(r[0], r[1], e.rule ? "rule: " + e.rule : "")));
     }
     if (!n.allows_us) facts.appendChild(h("p", { class: "faint small mt-8" }, "Its TUNNEL_EXPORT_ACL does not name this node."));
@@ -287,6 +488,38 @@
     wrap.appendChild(facts);
     wrap.appendChild(h("h3", { class: "mt-16" }, "Last hour"));
     wrap.appendChild(h("div", { id: "mesh-history" }, h("p", { class: "faint" }, "loading…")));
+    return wrap;
+  }
+
+  function netPanel(prefix) {
+    const by = networks().get(prefix);
+    if (!by) return null;
+    const self = map.nodes.find((x) => x.self);
+    const inUse = by.filter((x) => used(x.exp.role));
+    const wrap = h("div", {});
+    const head = by.some((x) => x.exp.role === "here") ? pill("ok", "offered here") :
+      inUse.length ? pill("ok", "reachable") : by.some((x) => x.exp.role === "backup") ? pill("warn", "backups only") : pill("", "not used here");
+    wrap.appendChild(h("h2", {}, h("span", { class: "mono" }, prefix), " ", head));
+    const facts = h("div", { "data-facts": "" });
+    const via = inUse.filter((x) => x.exp.role !== "here").map((x) => {
+      const n = x.node;
+      return !n.reachable ? n.name + " (unreachable)" : n.hops === 1 ? n.name + " (direct link)" : self.name + " → " + n.path.join(" → ");
+    });
+    const rule = by.map((x) => x.exp.rule).find((r) => r);
+    facts.appendChild(dl([
+      ["From here", by.some((x) => x.exp.role === "here") ? "this node's own network" : via.length ? via.join("; ") :
+        "not through the mesh: " + (by.every((x) => x.exp.role === "host") ? "this node's own routes" : "no exporter is in use")],
+      ["Clients", inUse.length > 1 ? "shared over " + inUse.map((x) => x.node.name).join(", ") + " (each client stays on one)" : null],
+      ["Rule", rule ? h("span", { class: "mono" }, rule) : null],
+    ]));
+    facts.appendChild(h("h3", { class: "mt-16" }, "Offered by"));
+    for (const x of by) {
+      const r = roles[x.exp.role] || ["", x.exp.role];
+      facts.appendChild(h("div", { class: "row mt-4" }, h("a", { href: "#", class: "nowrap", "data-select-node": x.node.key }, x.node.name), " ",
+        pill(r[0], r[1], x.exp.rule ? "rule: " + x.exp.rule : ""),
+        x.node.self ? null : h("span", { class: "faint small" }, " " + (x.node.reachable ? (x.node.hops === 1 ? "direct" : x.node.hops + " hops") : "unreachable"))));
+    }
+    wrap.appendChild(facts);
     return wrap;
   }
 
@@ -401,13 +634,19 @@
     if (l) { select("link", l.getAttribute("data-link")); return; }
     const u = ev.target.closest("[data-user]");
     if (u) { select("user", u.getAttribute("data-user")); return; }
-    if (!ev.target.closest("[data-node]")) { selected = null; render(); panel.replaceChildren(h("p", { class: "faint" }, "Select a node, a link or a user.")); }
+    const nt = ev.target.closest("[data-net]");
+    if (nt) { select("net", nt.getAttribute("data-net")); return; }
+    if (!ev.target.closest("[data-node]")) { selected = null; render(); panel.replaceChildren(h("p", { class: "faint" }, hint)); }
   });
   panel.addEventListener("click", (ev) => {
     const l = ev.target.closest("[data-select-link]");
     if (l) { ev.preventDefault(); select("link", l.getAttribute("data-select-link")); return; }
     const u = ev.target.closest("[data-select-user]");
-    if (u) { ev.preventDefault(); select("user", u.getAttribute("data-select-user")); }
+    if (u) { ev.preventDefault(); select("user", u.getAttribute("data-select-user")); return; }
+    const nt = ev.target.closest("[data-select-net]");
+    if (nt) { ev.preventDefault(); select("net", nt.getAttribute("data-select-net")); return; }
+    const n = ev.target.closest("[data-select-node]");
+    if (n) { ev.preventDefault(); select("node", n.getAttribute("data-select-node")); }
   });
   function select(kind, id) {
     selected = { kind, id };
@@ -426,7 +665,20 @@
     } catch (_) { /* keep the last list */ }
     render();
   }
-  usersBox.addEventListener("change", () => {
+  // The toggles are remembered in this browser.
+  function remember(box, name, def) {
+    let v = null;
+    try { v = localStorage.getItem("mesh." + name); } catch (_) { /* storage off */ }
+    box.checked = v == null ? def : v === "1";
+    box.addEventListener("change", () => { try { localStorage.setItem("mesh." + name, box.checked ? "1" : "0"); } catch (_) { /* storage off */ } });
+  }
+  remember(netsBox, "nets", true);
+  remember(usersBox, "users", false);
+  netsBox.addEventListener("change", () => {
+    if (!netsBox.checked && selected && selected.kind === "net") { selected = null; panel.replaceChildren(h("p", { class: "faint" }, hint)); }
+    render();
+  });
+  function usersChanged() {
     clearInterval(usersTimer);
     if (usersBox.checked) {
       loadSessions();
@@ -436,7 +688,9 @@
       if (selected && selected.kind === "user") selected = null;
       render();
     }
-  });
+  }
+  usersBox.addEventListener("change", usersChanged);
+  if (usersBox.checked) usersChanged();
 
   let es = null;
   function connect() {

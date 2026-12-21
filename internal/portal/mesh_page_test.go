@@ -19,7 +19,7 @@ func TestMeshPageRenders(t *testing.T) {
 	html := b.String()
 	for _, want := range []string{
 		`id="mesh-map"`, `data-stream="/admin/mesh/stream"`, `src="/static/mesh.js?v=abc"`, "node <b>gw</b>",
-		`id="mesh-users"`, `id="mesh-panel"`,
+		`id="mesh-users"`, `id="mesh-nets"`, `id="mesh-panel"`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("page lacks %q", want)
