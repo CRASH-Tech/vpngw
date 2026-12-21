@@ -1,0 +1,35 @@
+# A test site: vpngw in tunnels-only mode (no OIDC_ISSUER) and a host in the
+# site's network that answers HTTP with its name and address (traefik/whoami).
+# Copied to /opt/vpngw/docker-compose.yml on the site; .env there holds the
+# settings and LAB_LAN_* (the network behind the site).
+services:
+  vpngw:
+    image: vpngw:latest
+    build:
+      context: ./src
+      args:
+        CLIENTS: "false"
+    container_name: vpngw
+    network_mode: host
+    cap_add: [NET_ADMIN]
+    devices: [/dev/net/tun]
+    volumes: [./data:/data]
+    restart: unless-stopped
+    env_file: .env
+  lan-host:
+    image: traefik/whoami:latest
+    container_name: lan-host
+    restart: unless-stopped
+    command: ["--name", "${NODE_NAME}"]
+    networks:
+      lan:
+        ipv4_address: ${LAB_LAN_HOST}
+networks:
+  lan:
+    driver: bridge
+    driver_opts:
+      # Reached through the site's routing, not through Docker's NAT.
+      com.docker.network.bridge.gateway_mode_ipv4: routed
+    ipam:
+      config:
+        - subnet: ${LAB_LAN_SUBNET}
