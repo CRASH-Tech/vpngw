@@ -303,3 +303,29 @@ func TestAPIConfigStale(t *testing.T) {
 		t.Fatalf("rebase of nothing: %d", code)
 	}
 }
+
+// Settings vpngw derives or generates say so, with the value in use.
+func TestSettingsAutomatic(t *testing.T) {
+	s := testSignedIn(t, 0)
+	s.Hooks.IKEIdentity = func() string { return "vpn.example.com" }
+	var v SettingsView
+	if code := s.do("GET", "/api/settings", "", &v); code != http.StatusOK {
+		t.Fatalf("settings: %d", code)
+	}
+	got := map[string]SettingView{}
+	for _, x := range v.Settings {
+		got[x.Key] = x
+	}
+	if n := got["NODE_NAME"]; n.Origin != "auto" || !strings.Contains(n.Auto, s.Cfg.SiteName()) {
+		t.Errorf("NODE_NAME: %+v", n)
+	}
+	if n := got["IKEV2_LOCAL_ID"]; n.Origin != "auto" || !strings.HasPrefix(n.Auto, "vpn.example.com") {
+		t.Errorf("IKEV2_LOCAL_ID: %+v", n)
+	}
+	if n := got["MASTER_KEY"]; n.Origin != "auto" {
+		t.Errorf("MASTER_KEY: %+v", n)
+	}
+	if n := got["SESSION_LIMIT"]; n.Origin != "default" || n.Auto != "" {
+		t.Errorf("SESSION_LIMIT: %+v", n)
+	}
+}

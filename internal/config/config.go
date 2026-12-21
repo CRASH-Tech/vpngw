@@ -175,24 +175,67 @@ const (
 type Config struct {
 	mu       sync.RWMutex
 	env      map[string]string
+	files    map[string]string // key → file its value was read from (<KEY>_FILE)
+	fileErrs []string
 	override map[string]string
 	onChange []func(keys []string)
 }
 
+// FileSuffix: a secret setting KEY may be read from the file named in
+// KEY_FILE (a Kubernetes Secret, a Docker secret); KEY itself wins.
+const FileSuffix = "_FILE"
+
 // New builds a Config from the process environment.
 func New() *Config {
-	env := map[string]string{}
+	return newFromLookup(os.LookupEnv, os.ReadFile)
+}
+
+func newFromLookup(lookup func(string) (string, bool), read func(string) ([]byte, error)) *Config {
+	c := &Config{env: map[string]string{}, files: map[string]string{}, override: map[string]string{}}
 	for _, d := range Defs {
-		if v, ok := os.LookupEnv(d.Key); ok {
-			env[d.Key] = strings.TrimSpace(v)
+		if v, ok := lookup(d.Key); ok && strings.TrimSpace(v) != "" {
+			c.env[d.Key] = strings.TrimSpace(v)
+			continue
 		}
+		path, ok := lookup(d.Key + FileSuffix)
+		if !ok || d.Kind != Secret {
+			continue
+		}
+		path = strings.TrimSpace(path)
+		b, err := read(path)
+		if err != nil {
+			c.fileErrs = append(c.fileErrs, fmt.Sprintf("%s%s: %v", d.Key, FileSuffix, err))
+			continue
+		}
+		v := strings.TrimSpace(string(b))
+		if err := Validate(&d, v); err != nil {
+			c.fileErrs = append(c.fileErrs, fmt.Sprintf("%s (from %s): %v", d.Key, path, err))
+			continue
+		}
+		c.env[d.Key] = v
+		c.files[d.Key] = path
 	}
-	return &Config{env: env, override: map[string]string{}}
+	return c
+}
+
+// File returns the file a setting's value was read from (KEY_FILE).
+func (c *Config) File(key string) (string, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	p, ok := c.files[key]
+	return p, ok
+}
+
+// FileProblems lists the KEY_FILE settings whose file could not be read.
+func (c *Config) FileProblems() []string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return slices.Clone(c.fileErrs)
 }
 
 // NewFromMap builds a Config with explicit environment values (tests).
 func NewFromMap(env map[string]string) *Config {
-	c := &Config{env: map[string]string{}, override: map[string]string{}}
+	c := &Config{env: map[string]string{}, files: map[string]string{}, override: map[string]string{}}
 	for k, v := range env {
 		c.env[k] = v
 	}
@@ -471,6 +514,14 @@ func CheckEnv(environ []string) []string {
 				problems = append(problems, fmt.Sprintf("%s: %v", k, err))
 			}
 			continue
+		}
+		if base, ok := strings.CutSuffix(k, FileSuffix); ok {
+			if d, ok := defIndex[base]; ok {
+				if d.Kind != Secret {
+					problems = append(problems, fmt.Sprintf("%s: only secret settings are read from files; set %s itself", k, base))
+				}
+				continue
+			}
 		}
 		if strings.HasPrefix(k, "TUNNEL_PEER_") {
 			continue

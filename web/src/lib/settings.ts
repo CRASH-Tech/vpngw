@@ -13,7 +13,7 @@ export function formValues(settings: Setting[]): Record<string, string> {
 export function changes(settings: Setting[], form: Record<string, string>, reset: Set<string>): { set: Record<string, string>; reset: string[] } {
   const set: Record<string, string> = {}
   for (const s of settings) {
-    if (s.origin === 'env' || reset.has(s.key)) continue
+    if (s.origin === 'env' || s.origin === 'file' || reset.has(s.key)) continue
     const v = (form[s.key] ?? '').trim()
     if (s.kind === 'secret' ? v !== '' : v !== s.value) set[s.key] = v
   }
@@ -26,7 +26,13 @@ export function matches(s: Setting, query: string): boolean {
   return !q || `${s.key} ${s.title} ${s.help ?? ''}`.toLowerCase().includes(q) || s.key.toLowerCase().includes(q.replace(/\s+/g, '_'))
 }
 
-const originText: Record<Setting['origin'], string> = { env: 'set in the environment', panel: 'set in the panel', default: 'default' }
+const originText: Record<Setting['origin'], string> = {
+  env: 'set in the environment',
+  file: 'read from a file',
+  panel: 'set in the panel',
+  default: 'default',
+  auto: 'automatic',
+}
 
 // origin says where a setting's value comes from.
 export function origin(s: Setting): string {

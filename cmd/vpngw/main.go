@@ -217,14 +217,19 @@ func configError(problems []string) error {
 func run() error {
 	cfg := config.New()
 	logx.Setup(os.Stdout, cfg.Str("LOG_LEVEL"))
+	if problems := cfg.FileProblems(); len(problems) > 0 {
+		return configError(problems)
+	}
 	if missing := cfg.CheckRequired(); len(missing) > 0 {
 		return fmt.Errorf("missing required settings: %s", strings.Join(missing, ", "))
 	}
 	if problems := append(config.CheckEnv(os.Environ()), tunnels.CheckEnv(cfg, prefixes(cfg))...); len(problems) > 0 {
 		return configError(problems)
 	}
-	for _, k := range []string{"OIDC_CLIENT_SECRET", "EMERGENCY_PASS", "MASTER_KEY", "METRICS_TOKEN", "TUNNEL_JOIN"} {
-		logx.AddRedaction(cfg.Str(k))
+	for _, d := range config.Defs {
+		if d.Kind == config.Secret {
+			logx.AddRedaction(cfg.Str(d.Key))
+		}
 	}
 	slog.Info("starting vpngw", "version", version)
 
@@ -683,6 +688,7 @@ func run() error {
 		HostSource:       fw.HostSource,
 		StrongswanConns:  strongswanConns(sw),
 		Tunnels:          tun,
+		IKEIdentity:      tlsm.IKEIdentity,
 		DomainMappings: func() []dnsproxy.Mapping {
 			if dp == nil {
 				return nil

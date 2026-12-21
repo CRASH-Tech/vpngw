@@ -10,7 +10,7 @@ const props = defineProps<{ s: Setting; error?: string; reset: boolean; highligh
 const value = defineModel<string>({ required: true })
 const emit = defineEmits<{ reset: [on: boolean] }>()
 
-const fixed = computed(() => props.s.origin === 'env')
+const fixed = computed(() => props.s.origin === 'env' || props.s.origin === 'file')
 const id = computed(() => `setting-${props.s.key}`)
 const changed = computed(() => !fixed.value && (props.s.kind === 'secret' ? value.value !== '' : value.value.trim() !== props.s.value))
 const checked = computed({
@@ -29,7 +29,7 @@ const placeholder = computed(() => {
       <label :for="id + '-input'" class="text-sm font-medium">{{ s.title }}<span v-if="s.required" class="text-red-600 dark:text-red-400"> *</span></label>
       <p class="mt-0.5 flex flex-wrap items-center gap-1 text-[11px] text-slate-500">
         <span class="font-mono">{{ s.key }}</span>
-        <span class="chip !py-0 text-[10px]" :class="s.origin === 'env' ? '!bg-sky-100 dark:!bg-sky-900/40' : s.origin === 'panel' ? '!bg-violet-100 dark:!bg-violet-900/40' : ''">{{ origin(s) }}</span>
+        <span class="chip !py-0 text-[10px]" :class="fixed ? '!bg-sky-100 dark:!bg-sky-900/40' : s.origin === 'panel' ? '!bg-violet-100 dark:!bg-violet-900/40' : s.origin === 'auto' ? '!bg-emerald-100 dark:!bg-emerald-900/40' : ''" :title="s.file ? `${s.key}_FILE=${s.file}` : undefined">{{ origin(s) }}</span>
         <span v-if="s.restart === 'gateway'" class="chip !py-0 text-[10px]" title="Takes effect after the gateway restarts">gateway restart</span>
         <span v-else-if="s.restart === 'part'" class="chip !py-0 text-[10px]" title="Its daemon or the mesh node restarts by itself">restarts its part</span>
       </p>
@@ -65,8 +65,10 @@ const placeholder = computed(() => {
       <p v-if="error" class="text-xs text-red-700 dark:text-red-300">{{ error }}</p>
       <p v-else-if="s.problem" class="text-xs text-red-700 dark:text-red-300">{{ s.problem }}</p>
       <p v-if="fixed && s.panel !== undefined" class="text-xs text-amber-700 dark:text-amber-300">
-        The panel has <span class="font-mono">{{ s.panel || '(empty)' }}</span> for it, but the environment wins.
+        The panel has <span class="font-mono">{{ s.panel || '(empty)' }}</span> for it, but the {{ s.origin === 'file' ? 'file' : 'environment' }} wins.
       </p>
+      <p v-if="s.file" class="text-xs text-slate-500">From <span class="font-mono">{{ s.file }}</span> ({{ s.key }}_FILE).</p>
+      <p v-if="s.auto && !changed" class="text-xs text-emerald-700 dark:text-emerald-300">In use: <span class="font-mono wrap-anywhere">{{ s.auto }}</span>. Set a value only to override it.</p>
       <p v-if="s.help" class="text-xs text-slate-500">{{ s.help }}</p>
     </div>
   </div>

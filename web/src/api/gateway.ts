@@ -60,7 +60,11 @@ export interface Setting {
   value: string
   set: boolean
   default: string
-  origin: 'env' | 'panel' | 'default'
+  // env and file are fixed; auto: not set, vpngw derives or generates it
+  // (auto says what is in use).
+  origin: 'env' | 'file' | 'panel' | 'default' | 'auto'
+  file?: string
+  auto?: string
   panel?: string
   required?: boolean
   restart?: 'gateway' | 'part'

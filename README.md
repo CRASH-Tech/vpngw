@@ -119,6 +119,17 @@ shows it greyed out and it can only be changed in the environment
 (docker-compose). The other settings are changed in the panel; *reset*
 returns them to the default.
 
+Nothing about keys, certificates of the internal CA or daemon configs has
+to be set: vpngw generates, derives and renews them (the node key, the
+overlay address, the mesh listener on `0.0.0.0:444`, the path MTU of each
+link, the OpenVPN CA and keys, the daemon configs). *Settings* marks such
+values *automatic* and shows the value in use; a value set by hand wins.
+For declarative deployments every secret setting can also be read from a
+file: `<KEY>_FILE=/run/secrets/…` (a Kubernetes or Docker secret), e.g.
+`EMERGENCY_PASS_FILE`, `OIDC_CLIENT_SECRET_FILE`, `MASTER_KEY_FILE`,
+`TUNNEL_PRIVATE_KEY_FILE`; the variable itself wins, and a file that cannot
+be read stops the gateway.
+
 The environment is checked at startup, tunnel peers (`TUNNEL_PEER_*`)
 included, with the same rules as the panel. Invalid values, unknown
 variables that look like settings (typos) and invalid peers stop the

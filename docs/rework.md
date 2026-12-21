@@ -562,7 +562,7 @@ today, and what A does with it.
       made against; when the generated config changes later (a setting,
       a new version), *Problems* and the config's page say so, with the
       difference between the old and the new generated config.
-- [ ] A7 Where a value comes from: settings show *automatic* with the
+- [x] A7 Where a value comes from: settings show *automatic* with the
       value in use for derived ones (overlay address, node key → its
       public key, public endpoints, `VPN_HOSTNAME`, node name, IKEv2
       identity), besides environment, file, panel and default. Every secret

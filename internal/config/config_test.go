@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"net/netip"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -157,5 +158,50 @@ func TestTunnelListenValues(t *testing.T) {
 		if err := Validate(d, v); err == nil {
 			t.Errorf("%q accepted", v)
 		}
+	}
+}
+
+// A secret setting comes from KEY_FILE when KEY is not set; KEY wins; an
+// unreadable or invalid file is a problem; only secrets are read from files.
+func TestSecretFiles(t *testing.T) {
+	env := map[string]string{
+		"EMERGENCY_PASS_FILE":     "/run/secrets/pass",
+		"OIDC_CLIENT_SECRET":      "from-env",
+		"OIDC_CLIENT_SECRET_FILE": "/run/secrets/oidc",
+		"MASTER_KEY_FILE":         "/missing",
+		"TUNNEL_JOIN_FILE":        "/run/secrets/join",
+		"LOG_LEVEL_FILE":          "/run/secrets/level",
+	}
+	files := map[string]string{"/run/secrets/pass": "s3cret-pass\n", "/run/secrets/oidc": "from-file", "/run/secrets/join": "junk", "/run/secrets/level": "debug"}
+	lookup := func(k string) (string, bool) { v, ok := env[k]; return v, ok }
+	read := func(p string) ([]byte, error) {
+		if v, ok := files[p]; ok {
+			return []byte(v), nil
+		}
+		return nil, os.ErrNotExist
+	}
+	c := newFromLookup(lookup, read)
+	if v, src := c.Resolve("EMERGENCY_PASS"); v != "s3cret-pass" || src != SourceEnv {
+		t.Fatalf("EMERGENCY_PASS %q %s", v, src)
+	}
+	if p, ok := c.File("EMERGENCY_PASS"); !ok || p != "/run/secrets/pass" {
+		t.Fatalf("file %q %v", p, ok)
+	}
+	if c.Str("OIDC_CLIENT_SECRET") != "from-env" {
+		t.Fatal("the file won over the variable")
+	}
+	if _, ok := c.File("OIDC_CLIENT_SECRET"); ok {
+		t.Fatal("a value from the environment is said to come from a file")
+	}
+	if c.Str("LOG_LEVEL") != "info" {
+		t.Fatal("a setting that is no secret was read from a file")
+	}
+	p := strings.Join(c.FileProblems(), "\n")
+	if !strings.Contains(p, "MASTER_KEY_FILE") || c.Str("TUNNEL_JOIN") != "junk" { // a join string is checked with the tunnels
+		t.Fatalf("problems %q", p)
+	}
+	environ := []string{"LOG_LEVEL_FILE=/x", "EMERGENCY_PASS_FILE=/run/secrets/pass"}
+	if got := strings.Join(CheckEnv(environ), "\n"); !strings.Contains(got, "LOG_LEVEL_FILE: only secret settings") || strings.Contains(got, "EMERGENCY_PASS_FILE") {
+		t.Fatalf("CheckEnv %q", got)
 	}
 }

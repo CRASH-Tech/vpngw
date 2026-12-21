@@ -299,8 +299,12 @@ type SettingView struct {
 	Value   string   `json:"value"`
 	Set     bool     `json:"set"` // has a value (secrets: the only thing said)
 	Default string   `json:"default"`
-	// Origin: env (fixed by the environment, read-only here), panel or default.
+	// Origin: env (fixed by the environment, read-only here), file (fixed:
+	// read from KEY_FILE, named in File), panel, default, or auto (not set:
+	// vpngw derives or generates the value, Auto says what is in use).
 	Origin string `json:"origin"`
+	File   string `json:"file,omitempty"`
+	Auto   string `json:"auto,omitempty"`
 	// Panel: the panel's value is kept but the environment's wins.
 	Panel    *string `json:"panel,omitempty"`
 	Required bool    `json:"required,omitempty"`
@@ -308,6 +312,48 @@ type SettingView struct {
 	// "part" (its daemon or the mesh node restarts by itself), "".
 	Restart string `json:"restart,omitempty"`
 	Problem string `json:"problem,omitempty"`
+}
+
+// autoValue is what vpngw uses for a setting that is not set, when it
+// derives or generates it.
+func (a *Admin) autoValue(key string) (string, bool) {
+	t := a.Hooks.Tunnels
+	switch key {
+	case "TUNNEL_ADDRESS":
+		if t != nil {
+			p, _ := t.NodeAddress()
+			return p.Addr().String() + ": derived from the node key once and kept; moves by itself if another node has it", true
+		}
+	case "TUNNEL_PRIVATE_KEY":
+		if t != nil {
+			return "generated and kept in the database; public key " + t.PublicKey(), true
+		}
+	case "TUNNEL_PUBLIC_ENDPOINTS":
+		if t != nil {
+			var eps []string
+			for _, e := range t.PublicEndpoints() {
+				eps = append(eps, e.String())
+			}
+			if len(eps) > 0 {
+				return strings.Join(eps, ", ") + ": VPN_HOSTNAME with the listen ports", true
+			}
+		}
+	case "VPN_HOSTNAME":
+		if h := a.Cfg.Str("PORTAL_HOSTNAME"); h != "" {
+			return h + ": PORTAL_HOSTNAME", true
+		}
+	case "NODE_NAME":
+		return a.Cfg.SiteName() + ": the first label of VPN_HOSTNAME", true
+	case "IKEV2_LOCAL_ID":
+		if a.Hooks.IKEIdentity != nil && a.Cfg.Str(key) == "auto" {
+			if id := a.Hooks.IKEIdentity(); id != "" {
+				return id + ": a name of the certificate", true
+			}
+		}
+	case "MASTER_KEY":
+		return "generated in DATA_DIR/master.key", true
+	}
+	return "", false
 }
 
 type settingSection struct {
@@ -346,6 +392,9 @@ func (a *Admin) settingsView() SettingsView {
 		switch src {
 		case config.SourceEnv:
 			sv.Origin = "env"
+			if f, ok := a.Cfg.File(d.Key); ok {
+				sv.Origin, sv.File = "file", f
+			}
 			if p, ok := panel[d.Key]; ok && p != v {
 				sv.Panel = &p
 			}
@@ -353,6 +402,9 @@ func (a *Admin) settingsView() SettingsView {
 			sv.Origin = "panel"
 		default:
 			sv.Origin = "default"
+			if auto, ok := a.autoValue(d.Key); ok {
+				sv.Origin, sv.Auto = "auto", auto
+			}
 		}
 		switch {
 		case d.GatewayRestart():

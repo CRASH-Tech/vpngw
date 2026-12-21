@@ -41,6 +41,8 @@ type Hooks struct {
 	// RestartGateway stops the gateway so that its supervisor (Docker's
 	// restart policy, Kubernetes) starts it again.
 	RestartGateway func()
+	// IKEIdentity is the IKEv2 server identity in use (IKEV2_LOCAL_ID=auto).
+	IKEIdentity func() string
 }
 
 // Admin holds the admin handlers.
