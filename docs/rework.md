@@ -67,7 +67,7 @@ there.
 ## Tasks
 
 Done so far (2026-12-21): the plan, [addressing.md](addressing.md); N1; N2; U0;
-U1; U2; N3; U3;
+U1; U2; N3; U3; A;
 OpenVPN
 with an address outside its `server` subnet checked on Linux (works, see
 *Daemons*); the test cluster and the image registry checked (below).
@@ -572,8 +572,23 @@ today, and what A does with it.
       value not at its default and the neighbours from the database as
       `TUNNEL_PEER_*`; secrets (node key, PSKs, OIDC secret, …) only when
       asked, and the export is journalled.
-- [ ] Tests for every automatic path and every override; docs say what is
-      automatic and how to override it; checked on the lab.
+- [x] Tests for every automatic path and every override; docs say what is
+      automatic and how to override it; checked on the lab (2026-12-21):
+      `TUNNEL_LISTEN` reset to the default on all four nodes, links up.
+      vpn-test4 given vpn-test3's address by hand: vpn-test3 moved to a
+      free one within 12 s (journal), branch → dc and → vpn-test3's LAN
+      kept working; vpn-test4 back to automatic. UDP from vpn-test3 above
+      1100 bytes dropped on vpn-test4: vpn-test3 found 1045, and after a
+      restart its link used 1045 one second after connecting; rule
+      removed. New key on vpn-test and on vpn-test3: every neighbour took
+      it over its link, links back within a second, one record per node,
+      `gp-vpn-test*` names kept, branch-host reached vpn-test3's LAN.
+      openvpn.conf overridden on vpn-test4, `OPENVPN_MTU` changed: *older
+      than generated*, the problem and the difference shown; kept, then
+      reset. Settings show *automatic* for node name, IKEv2 identity, node
+      key, overlay address, public endpoints, master key; the export of
+      vpn-test2 lists its settings and neighbours, `docker compose`
+      reads it as an `env_file`.
 
 ### K — Kubernetes
 
