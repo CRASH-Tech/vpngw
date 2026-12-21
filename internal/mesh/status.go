@@ -4,6 +4,7 @@ import (
 	"net/netip"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -81,6 +82,8 @@ type NodeStatus struct {
 	Updated   time.Time // when its current record arrived
 	RxBytes   uint64    // end to end, this node with it
 	TxBytes   uint64
+	Sessions  int      // its VPN sessions (from its record)
+	Path      []string // names of the nodes traffic to it crosses, it last (empty for this node)
 }
 
 // NodeLink is a link of a node, as its record tells.
@@ -154,7 +157,7 @@ func (n *Node) Nodes() []NodeStatus {
 	info := n.Info()
 	_, ownLinks := n.ownLinks(now)
 	self := NodeStatus{Name: n.cfg.Name, Key: info.PublicKey, Addr: n.cfg.Address.Addr(), Version: n.cfg.Version, Self: true,
-		Reachable: true, Exports: info.Exports, ACL: info.ACL, AllowsUs: true, Links: linksOf(ownLinks)}
+		Reachable: true, Exports: info.Exports, ACL: info.ACL, AllowsUs: true, Links: linksOf(ownLinks), Sessions: int(n.sessions.Load())}
 	n.expMu.Lock()
 	self.Public = slices.Clone(n.public)
 	n.expMu.Unlock()
@@ -170,12 +173,22 @@ func (n *Node) Nodes() []NodeStatus {
 		}
 		if rs := r.rt.Load(); rs != nil {
 			ns.Reachable, ns.Hops, ns.Cost, ns.Via = true, rs.hops, rs.cost, rs.next.name
+			for _, k := range strings.Split(rs.path, ",") {
+				if name := names[k]; name != "" {
+					ns.Path = append(ns.Path, name)
+				} else {
+					ns.Path = append(ns.Path, k)
+				}
+			}
 		}
 		if e, ok := recs[k]; ok {
 			ns.Name, ns.Version, ns.Exports, ns.ACL, ns.Public = e.rec.Name, e.rec.Version, e.rec.exports(), e.rec.ACL, e.rec.Public
 			ns.Links, ns.Updated = linksOf(e.rec.Links), e.received
 			ns.AllowsUs = e.rec.allows(n.cfg.Name, n.PublicKey())
 			ns.Exit = hasDefault(ns.Exports)
+			if e.rec.Stats != nil {
+				ns.Sessions = e.rec.Stats.Sessions
+			}
 		}
 		rest = append(rest, ns)
 	}

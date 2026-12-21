@@ -118,6 +118,9 @@ func (n *Node) makeRecord(now time.Time, links []RecordLink) selfRecord {
 	for _, e := range exports {
 		r.Exports = append(r.Exports, e.String())
 	}
+	if ses := n.sessions.Load(); ses > 0 {
+		r.Stats = &RecordSummary{Sessions: int(ses)}
+	}
 	// What changes routing elsewhere: which links, exports, ACL. RTT and
 	// counters go out with the periodic refresh.
 	var sig strings.Builder
@@ -324,7 +327,7 @@ func (n *Node) syncRemotes(recs map[keys.PublicKey]lsEntry, routes map[keys.Publ
 		if rt.hops > 1 {
 			mtu -= 10 // the frame header
 		}
-		r.rt.Store(&routeState{next: nh, hops: rt.hops, cost: rt.cost, mtu: mtu})
+		r.rt.Store(&routeState{next: nh, hops: rt.hops, cost: rt.cost, mtu: mtu, path: rt.path})
 		n.setMTU(r, mtu)
 	}
 	n.remotes.Store(next)

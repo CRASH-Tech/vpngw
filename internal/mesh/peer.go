@@ -360,6 +360,8 @@ func (n *Node) control(l *link, msg []byte) {
 		n.gotSummary(l, msg[1:])
 	case msgRequest:
 		n.gotRequest(l, msg[1:])
+	case msgRPC:
+		n.gotRPC(msg)
 	default:
 		// A message of a newer version.
 	}

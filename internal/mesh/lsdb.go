@@ -239,7 +239,8 @@ type route struct {
 	next keys.PublicKey // the neighbour to send to
 	cost int
 	hops int
-	mtu  int // smallest link MTU on the path
+	mtu  int    // smallest link MTU on the path
+	path string // the nodes on the way, the destination last: keys joined by ','
 }
 
 // linkCost is the cost of a link: a base per hop, its round-trip time in ms
@@ -304,7 +305,7 @@ func shortestPaths(self keys.PublicKey, own []edge, recs map[keys.PublicKey]lsEn
 	done := map[keys.PublicKey]bool{}
 	queue := []item{}
 	for _, e := range own {
-		r := route{next: e.to, cost: e.cost, hops: 1, mtu: e.mtu}
+		r := route{next: e.to, cost: e.cost, hops: 1, mtu: e.mtu, path: e.to.String()}
 		if c, ok := best[e.to]; !ok || better(r, c) {
 			best[e.to] = r
 			queue = append(queue, item{e.to, r})
@@ -322,7 +323,7 @@ func shortestPaths(self keys.PublicKey, own []edge, recs map[keys.PublicKey]lsEn
 			if e.to == self || done[e.to] {
 				continue
 			}
-			r := route{next: it.r.next, cost: it.r.cost + e.cost, hops: it.r.hops + 1, mtu: minMTU(it.r.mtu, e.mtu)}
+			r := route{next: it.r.next, cost: it.r.cost + e.cost, hops: it.r.hops + 1, mtu: minMTU(it.r.mtu, e.mtu), path: it.r.path + "," + e.to.String()}
 			if c, ok := best[e.to]; !ok || better(r, c) {
 				best[e.to] = r
 				queue = append(queue, item{e.to, r})
@@ -365,10 +366,10 @@ func pathVia(via, dst, self keys.PublicKey, own []edge, edges func(keys.PublicKe
 		return route{}, false
 	}
 	if via == dst {
-		return route{next: via, cost: first.cost, hops: 1, mtu: first.mtu}, true
+		return route{next: via, cost: first.cost, hops: 1, mtu: first.mtu, path: via.String()}, true
 	}
 	// Dijkstra from via, not going back through self.
-	dist := map[keys.PublicKey]route{via: {next: via, cost: first.cost, hops: 1, mtu: first.mtu}}
+	dist := map[keys.PublicKey]route{via: {next: via, cost: first.cost, hops: 1, mtu: first.mtu, path: via.String()}}
 	done := map[keys.PublicKey]bool{self: true}
 	for {
 		var cur keys.PublicKey
@@ -390,7 +391,7 @@ func pathVia(via, dst, self keys.PublicKey, own []edge, edges func(keys.PublicKe
 			if done[e.to] {
 				continue
 			}
-			r := route{next: via, cost: cr.cost + e.cost, hops: cr.hops + 1, mtu: minMTU(cr.mtu, e.mtu)}
+			r := route{next: via, cost: cr.cost + e.cost, hops: cr.hops + 1, mtu: minMTU(cr.mtu, e.mtu), path: cr.path + "," + e.to.String()}
 			if c, ok := dist[e.to]; !ok || better(r, c) {
 				dist[e.to] = r
 			}

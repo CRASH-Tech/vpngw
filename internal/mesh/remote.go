@@ -44,7 +44,8 @@ type routeState struct {
 	next *peer // the neighbour to send to; the remote itself when direct
 	hops int
 	cost int
-	mtu  int // largest packet to the remote
+	mtu  int    // largest packet to the remote
+	path string // see route.path
 }
 
 func newRemote(key keys.PublicKey, name, iface string, tunIP [4]byte, logf func(string, ...any)) *remote {

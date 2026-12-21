@@ -22,6 +22,7 @@
     {{if .Session.IsAdmin}}
     {{if .VPN}}<a href="/admin" class="{{if eq .Nav "sessions"}}active{{end}}">Sessions</a>
     <a href="/admin/users" class="{{if eq .Nav "users"}}active{{end}}">Users</a>{{end}}
+    <a href="/admin/mesh" class="{{if eq .Nav "mesh"}}active{{end}}">Mesh</a>
     <a href="/admin/tunnels" class="{{if eq .Nav "tunnels"}}active{{end}}">Tunnels</a>
     <a href="/admin/audit" class="{{if eq .Nav "audit"}}active{{end}}">Journal</a>
     <a href="/admin/status" class="{{if eq .Nav "status"}}active{{end}}">Status</a>

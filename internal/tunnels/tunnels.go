@@ -83,6 +83,12 @@ type Manager struct {
 	OnChange func()
 	// Audit, if set, records mesh events in the journal (nodes joining).
 	Audit func(level, msg string)
+	// LocalSessions, if set, lists this gateway's VPN sessions (for the
+	// other nodes' maps and the session count in this node's record).
+	LocalSessions func() []MeshSession
+
+	history linkHistory
+	rates   rateMeter // link throughput for the map
 
 	// nodes replaces the running node's view in tests.
 	nodes func() []mesh.NodeStatus
@@ -772,11 +778,13 @@ func (m *Manager) runOnce(ctx context.Context) error {
 		}
 	}
 	n.OnJoin = m.answerJoin
+	n.OnQuery = m.handleQuery
 	m.mu.Lock()
 	m.node, m.stop = n, stop
 	m.mu.Unlock()
 	errc := make(chan error, 1)
 	go func() { errc <- n.Run(stop) }()
+	go m.sampler(n, stop)
 	var runErr error
 	select {
 	case <-ctx.Done():
@@ -793,6 +801,24 @@ func (m *Manager) runOnce(ctx context.Context) error {
 		go m.OnChange()
 	}
 	return runErr
+}
+
+// sampler records the links' history and tells the node its session count
+// until stop is closed.
+func (m *Manager) sampler(n *mesh.Node, stop <-chan struct{}) {
+	t := time.NewTicker(historyEvery)
+	defer t.Stop()
+	for {
+		if m.LocalSessions != nil {
+			n.SetSessions(len(m.LocalSessions()))
+		}
+		select {
+		case <-stop:
+			return
+		case now := <-t.C:
+			m.sample(now)
+		}
+	}
 }
 
 // Restart stops the node; Run starts it again with fresh settings.

@@ -74,6 +74,7 @@ func Register(s *portal.Server, h Hooks) *Admin {
 	m.HandleFunc("POST /admin/configs/{name}", s.RequireAdmin(a.configSave))
 	if h.Tunnels != nil {
 		a.registerTunnels()
+		a.registerMesh()
 	}
 	return a
 }

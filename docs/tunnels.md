@@ -237,6 +237,17 @@ announced in the mesh.
 - More links between nodes of the mesh, for redundancy, are made the same
   way: the inviting node only checks that the name belongs to that node.
 
+## Map
+
+*Mesh* in the panel draws the mesh as this node sees it, updated every 3 s:
+nodes (reachable or not, internet exit, VPN sessions), links (width =
+traffic, colour = state, label = round trip and loss). Drag nodes to place
+them; the places are saved on this node. Click a node for the path to it
+(highlighted on the map), what it offers and what that means here, its
+links; a link for its round trip, loss and traffic over the last hour;
+*Show users* for the VPN users of every node, asked from each node over the
+mesh (a node that does not answer is named).
+
 ## Configuration
 
 Links can be added in the admin panel (*Tunnels*) or with environment

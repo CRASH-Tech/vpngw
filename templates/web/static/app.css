@@ -441,3 +441,45 @@ table.sessions td.profile { max-width: 190px; overflow-wrap: anywhere; }
 .client-name { min-width: 0; overflow-wrap: anywhere; }
 .client-name .faint { font-size: 12px; margin-top: 2px; }
 .client-row .btn { flex: none; }
+
+/* Mesh map */
+.mesh-controls { gap: 14px; align-items: center; }
+.mesh-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 18px; align-items: start; }
+@media (max-width: 1100px) { .mesh-wrap { grid-template-columns: 1fr; } }
+.mesh-wrap > .card { margin: 0; }
+.mesh-card { padding: 10px; }
+#mesh-map { width: 100%; height: auto; display: block; touch-action: none; user-select: none; }
+.mesh-panel { min-height: 200px; }
+.mesh-panel h2 { font-size: 19px; margin: 0 0 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.mesh-panel h3 { font-size: 14px; color: var(--text-2); margin-bottom: 6px; }
+.mesh-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 6px 10px 2px; }
+.mesh-legend #mesh-updated { margin-left: auto; }
+.lg { display: inline-block; width: 22px; height: 0; border-top: 3px solid var(--ok); vertical-align: middle; margin-right: 4px; }
+.lg.warn { border-color: var(--warn); }
+.lg.bad { border-color: var(--bad); }
+.lg.dash { border-top-style: dashed; }
+.lg.off { border-color: var(--text-3); }
+.ml .wire { stroke: var(--ok); stroke-linecap: round; transition: stroke-width .4s; }
+.ml.warn .wire { stroke: var(--warn); }
+.ml.bad .wire { stroke: var(--bad); }
+.ml.off .wire { stroke: var(--text-3); }
+.ml.dash .wire { stroke-dasharray: 8 7; stroke-width: 2; }
+.ml .hit { stroke: transparent; stroke-width: 18; cursor: pointer; }
+.ml.sel .wire { filter: drop-shadow(0 0 6px currentColor); stroke: var(--accent); }
+.ml .lbl { fill: var(--text-2); font-size: 14px; text-anchor: middle; pointer-events: none; paint-order: stroke; stroke: var(--bg); stroke-width: 4px; }
+.paths .path { stroke: var(--accent); stroke-width: 4; stroke-dasharray: 2 8; stroke-linecap: round; fill: none; pointer-events: none; opacity: .9; }
+.mn { cursor: grab; }
+.mn .disc { fill: var(--bg-2); stroke: var(--ok); stroke-width: 3; }
+.mn.bad .disc { stroke: var(--bad); }
+.mn.self .disc { stroke: var(--accent); stroke-width: 4; }
+.mn.sel .disc { filter: drop-shadow(0 0 10px rgba(94,168,255,.8)); }
+.mn .count { fill: var(--text); font-size: 19px; font-weight: 700; text-anchor: middle; pointer-events: none; }
+.mn .name { fill: var(--text); font-size: 17px; font-weight: 600; text-anchor: middle; pointer-events: none; paint-order: stroke; stroke: var(--bg); stroke-width: 4px; }
+.mn .sub { fill: var(--text-3); font-size: 13.5px; text-anchor: middle; pointer-events: none; }
+.mn .badge circle { fill: var(--accent-2); }
+.mn .badge path { fill: #fff; pointer-events: none; }
+.users .mu { fill: var(--accent); stroke: var(--bg); stroke-width: 2; cursor: pointer; }
+.users .mu.sel { fill: var(--warn); }
+.spark { width: 100%; height: 60px; display: block; background: var(--glass); border-radius: 8px; }
+.spark-line { fill: none; stroke: var(--accent); stroke-width: 1.6; vector-effect: non-scaling-stroke; }
+.lg.exit { width: 12px; height: 12px; border: 0; border-radius: 50%; background: var(--accent-2); }

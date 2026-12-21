@@ -51,6 +51,11 @@ type Node struct {
 	// the node is stored as a neighbour, or why it is refused. A request may
 	// come again (a lost answer): give the same answer.
 	OnJoin func(invite keys.PublicKey, req JoinRequest, version int) *JoinAnswer
+	// OnQuery, if set, answers queries of other nodes (see Query).
+	OnQuery QueryHandler
+
+	rpc      rpcState
+	sessions atomic.Int64 // VPN sessions here, told in the record
 
 	mu      sync.Mutex // serialises changes of the peer set and start/stop
 	running atomic.Bool
@@ -84,6 +89,10 @@ func New(cfg Config, peers []PeerConfig) (*Node, error) {
 	n.set.Store(set)
 	return n, nil
 }
+
+// SetSessions sets the number of VPN sessions this node tells in its record
+// (with the next periodic refresh).
+func (n *Node) SetSessions(count int) { n.sessions.Store(int64(count)) }
 
 // PublicKey is this node's public key.
 func (n *Node) PublicKey() keys.PublicKey { return n.cfg.PrivateKey.Public() }

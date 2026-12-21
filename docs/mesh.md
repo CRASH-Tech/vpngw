@@ -3,7 +3,8 @@
 Status: stages 0–4 done — links (probes, failover, reasons, path MTU), mesh
 routing (records, transit, exports), exit policy (rules, group overrides,
 balance, failover and failback) and joining with a string; see
-[tunnels.md](tunnels.md). Stage 5 (map) proposed.
+[tunnels.md](tunnels.md). Stage 5 (map): the map, link history and users
+of every node done; users' paths and trace next.
 
 ## Goals
 
@@ -218,26 +219,53 @@ it and removed after the last one left. Failback without per-client state:
 a node that comes back counts as available for its clients only after the
 hold; until then everyone stays where they are.
 
-## Mesh map (*Mesh → Map*)
+## Mesh map (*Mesh*)
 
-One SVG page, no external scripts, updated live over SSE. Any node shows the
-whole mesh (from the link-state records).
+One SVG page, no external scripts (`static/mesh.js`, strict CSP), updated
+over SSE every 3 s. Any node shows the whole mesh: its own links live, the
+rest from the link-state records.
 
-- **Nodes:** state (up / degraded / unreachable), exit badge, number of
-  exported networks, sessions. Positions can be dragged and are saved.
-- **Links:** width = throughput, colour = loss/RTT, label = RTT; dashed when
-  down.
-- **Node panel:** exports and what each means for this node (active, backup,
-  denied by rule, blocked by ACL), links, traffic.
-- **Link panel:** RTT, loss and throughput over the last hour.
-- **Show users:** VPN users appear around their ingress node (users of other
-  gateways are fetched from those nodes over the control channel on demand).
-- **User panel:** click a user → every path their traffic can take is
-  highlighted: per allowed network, the exit in use (solid) and the backups
-  (dashed), the hops through the mesh, and the user's traffic per exit
-  (per-client counters in nftables).
-- **Trace:** enter a destination (or pick a group) → the exit and path, with
-  the rule that chose it.
+Done:
+
+- **Nodes:** this node, reachable, unreachable; exit badge; number of
+  networks; VPN sessions (each node puts its count in its record, refreshed
+  with the records). Positions are dragged and saved on this node (kv
+  `mesh/positions`); unplaced nodes go on an ellipse.
+- **Links:** width = throughput (log scale), colour = state (degraded or loss
+  over 1% is amber), label = RTT and loss; dashed when down, grey when
+  disabled. A link both ends report is drawn once; its rate comes from the
+  byte counters in the records, tracked per reporting end so that two ends
+  never mix.
+- **Node panel:** the path to it (every hop, from the shortest-path tree),
+  exports and what each means for this node (offered here, in use, shares the
+  clients, backup, left out by a rule, not offered to us, not used because it
+  is a default route of the host), its links, traffic, record age, key.
+  Selecting a node highlights the path on the map.
+- **Link panel:** RTT, loss and throughput over the last hour, as one end
+  measures it (this node when it is an end, otherwise asked from the other
+  node). Each node samples its links every 15 s and keeps one hour.
+- **Show users:** VPN users around their ingress node, fetched from every
+  reachable node in parallel (4 s each); a node that does not answer is
+  named, the others still show. User panel: login, group, protocol,
+  addresses, traffic and rate.
+
+How other nodes are asked: **mesh RPC**, a control message (type 6) routed
+by overlay address like data, through transit nodes: `dst | src | id | kind
+| part/parts`, answers cut into 900-byte parts (at most ~1 MB), paced so a
+burst does not overflow UDP buffers, one retry. Methods: `sessions`, `links`.
+The asker is the node whose overlay address is the source; a node answers
+only nodes it has a record of. Like data, this trusts every member of the
+mesh (only nodes with a link reach it): any node can list the users of any
+other. A query to an unreachable node fails at once.
+
+Next:
+
+- **User paths (5c):** click a user → every path their traffic can take:
+  per allowed network, the exit in use (solid) and the backups (dashed), the
+  hops, and the user's traffic per exit (per-client counters in nftables).
+  The ingress node answers a `user` query from its planner.
+- **Trace (5d):** enter a destination (or pick a group) → the exit and path,
+  with the rule that chose it.
 
 ## Configuration in the environment
 
@@ -274,7 +302,7 @@ Done: `vpngw_mesh_link_up`, `_degraded`, `_rtt_seconds`, `_loss_ratio`,
 | 2 | Mesh routing (done) | link-state records, forwarding by destination node, TUN per remote node, exports and ACL replace SUBNETS/EXIT/ALLOW |
 | 3 | Policy (done) | gateway rules, group overrides, per-client stickiness, failover/failback; panel pages and user page updated |
 | 4 | Join (done) | invitations, join strings in the handshake, `TUNNEL_JOIN`, `vpngw invite` / `vpngw join` |
-| 5 | Map | topology, load, panels, users and their paths, trace |
+| 5 | Map (in progress) | done: mesh RPC, topology, load, node/link panels, link history, users of every node; next: users' paths, trace |
 
 Each stage ships with e2e scenarios in containers (`make e2e-sites`, three
 nodes since stage 2, to grow): transit A→B→C, two sites with the same network (pin, deny,

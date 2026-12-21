@@ -314,6 +314,14 @@ func run() error {
 
 	c := core.New(cfg, st, master, box, oc, fw)
 	tun.Audit = func(level, msg string) { c.Audit(level, "tunnels", "mesh", "", "", "", msg) }
+	tun.LocalSessions = func() []tunnels.MeshSession {
+		var out []tunnels.MeshSession
+		for _, s := range c.Sessions() {
+			out = append(out, tunnels.MeshSession{User: s.Username, Login: s.Login, Group: s.Group, Protocol: s.Protocol,
+				Addr: s.VPNIP.String(), From: s.ClientIP, Since: s.StartedAt, In: s.BytesIn, Out: s.BytesOut, RateIn: s.RateIn, RateOut: s.RateOut})
+		}
+		return out
+	}
 	var dp *dnsproxy.Server
 	// Indexed vpnDomains: per profile, and TUNNEL_TRANSIT_DOMAINS until it
 	// changes.

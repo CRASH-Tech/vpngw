@@ -32,7 +32,9 @@ application generates it, starts the servers and reloads them.
   reach them; `vpnGateway` sends a group's internet through a chosen exit
   node; several addresses per link with failover, probes (RTT, loss, path
   MTU) and the reason a link is down; a node joins with a one-time join
-  string — see [docs/tunnels.md](docs/tunnels.md).
+  string; the *Mesh* page draws the whole mesh live (links, load, RTT,
+  loss, an hour of history, the users of every node) — see
+  [docs/tunnels.md](docs/tunnels.md).
 - Domain proxy: a group with `vpnDomains` (or routed hosts with
   `TUNNEL_TRANSIT_DOMAINS`) sends only those sites through its `vpnGateway`. The gateway's DNS answers them with addresses of a routed pool
   and forwards their connections; other traffic stays outside the tunnel.

@@ -67,7 +67,7 @@ func TestTransitAndReroute(t *testing.T) {
 	})
 	sc := nodeStatus(a.Node, "C")
 	if !sc.Exit || !slices.Contains(sc.Exports, netip.MustParsePrefix("10.3.0.0/24")) || sc.Addr.String() != "10.255.0.3" ||
-		sc.Iface != "gp-c" || sc.Neighbor || sc.MTU != 1320-10 {
+		sc.Iface != "gp-c" || sc.Neighbor || sc.MTU != 1320-10 || !slices.Equal(sc.Path, []string{"B", "C"}) {
 		t.Fatalf("A's view of C: %+v", sc)
 	}
 	waitFor(t, "A known at C", 5*time.Second, func() bool { return nodeStatus(c.Node, "A").Reachable })
@@ -95,7 +95,7 @@ func TestTransitAndReroute(t *testing.T) {
 	}
 	waitFor(t, "direct path to C", 5*time.Second, func() bool {
 		s := nodeStatus(a.Node, "C")
-		return s.Reachable && s.Hops == 1 && s.Via == "C"
+		return s.Reachable && s.Hops == 1 && s.Via == "C" && slices.Equal(s.Path, []string{"C"})
 	})
 	expectPacket(t, a.devs.get(t, "gp-c"), c.devs.get(t, "gp-a"), "a to c direct")
 	transit := b.Info().Transit
