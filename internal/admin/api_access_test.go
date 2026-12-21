@@ -183,3 +183,32 @@ func TestSeriesFillsBuckets(t *testing.T) {
 		t.Fatalf("days: %+v %+v", days[28], days[29])
 	}
 }
+
+func TestAPIGroups(t *testing.T) {
+	s := testSignedIn(t, 0)
+	addUser(t, s.env.Store, "alice", `{"vpn-dc1":{"vpnRoutes":["10.4.0.0/16"],"vpnPool":"10.77.0.0/24"},"vpn-lat":{"vpnRoutes":["10.5.0.0/16"]}}`)
+	addUser(t, s.env.Store, "bob", `{"vpn-dc1":{"vpnRoutes":["10.4.0.0/16"],"vpnPool":"10.77.0.0/24"}}`)
+	var list []apiGroupBrief
+	if code := s.do("GET", "/api/groups", "", &list); code != http.StatusOK || len(list) != 2 {
+		t.Fatalf("groups: %d %+v", code, list)
+	}
+	if g := list[0]; g.Name != "vpn-dc1" || g.Members != 2 || g.Active != 2 || g.Pool != "10.77.0.0/24" || g.Networks != 1 {
+		t.Fatalf("group row: %+v", g)
+	}
+	var d apiGroupDetail
+	if code := s.do("GET", "/api/groups/VPN-DC1", "", &d); code != http.StatusOK {
+		t.Fatalf("group: %d", code)
+	}
+	if d.Profile == nil || d.Profile.Networks[0] != "10.4.0.0/16" || len(d.Members) != 2 || len(d.PoolSource) != 1 || d.PoolSource[0].String() != "10.77.0.0/24" {
+		t.Fatalf("group detail: %+v", d)
+	}
+	var lat apiGroupDetail
+	s.do("GET", "/api/groups/vpn-lat", "", &lat)
+	if len(lat.PoolSource) == 0 || lat.PoolSource[0].String() != "10.250.0.0/18" {
+		t.Fatalf("site pools for a group without vpnPool: %+v", lat.PoolSource)
+	}
+	var e apiErr
+	if code := s.do("GET", "/api/groups/nobody", "", &e); code != http.StatusNotFound {
+		t.Fatalf("no such group: %d %+v", code, e)
+	}
+}

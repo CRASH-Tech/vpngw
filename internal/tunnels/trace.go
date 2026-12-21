@@ -44,6 +44,11 @@ type Subject struct {
 	DomainRules    []policy.Rule
 	DomainRulesSet bool
 	Note           string // how Key was chosen, for people
+	About          string // where the subject's settings come from, for people
+	// Sources are the addresses its traffic starts from: its live
+	// sessions' addresses at the ingress node, else the pool it would get
+	// an address from; a routed host's own address.
+	Sources []Source
 }
 
 // Subjects are who can be traced at a node.
@@ -51,6 +56,7 @@ type Subjects struct {
 	Node    string   `json:"node"`
 	Logins  []string `json:"logins"`
 	Sources []string `json:"sources"` // TUNNEL_TRANSIT_SOURCES
+	Groups  []string `json:"groups"`  // IdP groups, traced as "@group"
 }
 
 // RouteInfo is a route of a host's main table.
@@ -65,6 +71,7 @@ type RouteInfo struct {
 type Trace struct {
 	Node    string `json:"node"` // the ingress node
 	Subject string `json:"subject"`
+	About   string `json:"about,omitempty"` // where the subject's settings come from
 	Dst     string `json:"dst,omitempty"`  // the address traced
 	Name    string `json:"name,omitempty"` // the name it was resolved from
 	// Domain: the name is one of the client's vpnDomains (domain proxy).
@@ -92,6 +99,10 @@ type Trace struct {
 	Delivery []Delivery `json:"delivery,omitempty"`
 	// Ways is every way of the client (no destination given).
 	Ways *UserPaths `json:"ways,omitempty"`
+	// Sources are the client's addresses the trace is for; SeenAs how each
+	// reaches the destination through each exit in use.
+	Sources []Source `json:"sources,omitempty"`
+	SeenAs  []SeenAs `json:"seen_as,omitempty"`
 }
 
 // TraceExit is a candidate exit with its role for this client.
@@ -113,12 +124,15 @@ type Delivery struct {
 	Accepts bool      `json:"accepts"`
 	Reason  string    `json:"reason,omitempty"` // why not
 	Route   RouteInfo `json:"route"`
+	// Sources: what it does with each source asked about (as they arrive).
+	Sources []SourceDelivery `json:"sources,omitempty"`
 }
 
 // deliverQuery is the body of "deliver".
 type deliverQuery struct {
-	Dst  string `json:"dst"`
-	From string `json:"from"` // the ingress node's name
+	Dst  string   `json:"dst"`
+	From string   `json:"from"`           // the ingress node's name
+	Srcs []string `json:"srcs,omitempty"` // sources as they arrive here, to tell how they are seen
 }
 
 // resolveTimeout bounds the ingress node's lookup of a name, within the
@@ -148,7 +162,8 @@ func (m *Manager) subject(q TraceQuery) (Subject, error) {
 		if !in {
 			return Subject{}, fmt.Errorf("%s is in no network of TUNNEL_TRANSIT_SOURCES here", a)
 		}
-		s := Subject{Label: "routed host " + a.String(), Allow: nil, Domains: m.Cfg.TransitDomains(), RulesFrom: "TUNNEL_TRANSIT_GATEWAY"}
+		s := Subject{Label: "routed host " + a.String(), Allow: nil, Domains: m.Cfg.TransitDomains(), RulesFrom: "TUNNEL_TRANSIT_GATEWAY",
+			Sources: []Source{{Prefix: netip.PrefixFrom(a, 32), Host: true}}}
 		if gw := m.Cfg.Str("TUNNEL_TRANSIT_GATEWAY"); gw != "" {
 			if r, err := policy.GatewayRule(gw); err == nil {
 				s.Rules = []policy.Rule{r}
@@ -171,7 +186,7 @@ func (m *Manager) subject(q TraceQuery) (Subject, error) {
 		}
 		return m.LoginSubject(strings.TrimSpace(q.Login))
 	}
-	return Subject{Label: "any client without group rules"}, nil
+	return Subject{Label: "any client without group rules", Sources: PoolSources(m.Cfg, netip.Prefix{})}, nil
 }
 
 // localSubjects answers "subjects".
@@ -179,6 +194,10 @@ func (m *Manager) localSubjects() Subjects {
 	s := Subjects{Node: m.SiteName(), Logins: []string{}, Sources: prefixStrings(m.Cfg.TransitSources())}
 	if m.Logins != nil {
 		s.Logins = append(s.Logins, m.Logins()...)
+	}
+	s.Groups = []string{}
+	if m.Groups != nil {
+		s.Groups = append(s.Groups, m.Groups()...)
 	}
 	return s
 }
@@ -189,6 +208,22 @@ func (m *Manager) localTrace(ctx context.Context, q TraceQuery) (Trace, error) {
 	if err != nil {
 		return Trace{}, err
 	}
+	t, err := m.traceRoute(ctx, q, sub)
+	if err != nil {
+		return t, err
+	}
+	t.About = sub.About
+	if t.Ways != nil {
+		t.Sources = sub.Sources
+		m.waysSeen(t.Ways, sub.Sources)
+	} else if a, err := netip.ParseAddr(t.Dst); err == nil {
+		m.traceSeen(sub, &t, a)
+	}
+	return t, nil
+}
+
+// traceRoute works out where the subject's traffic goes.
+func (m *Manager) traceRoute(ctx context.Context, q TraceQuery, sub Subject) (Trace, error) {
 	p := m.Planner()
 	t := Trace{Node: p.self, Subject: sub.Label, Exits: []TraceExit{}, Steps: []string{}}
 	if strings.TrimSpace(q.Dst) == "" {
@@ -590,15 +625,27 @@ func resolveDst(ctx context.Context, s string) (netip.Addr, string, error) {
 
 // localDeliver answers "deliver": whether this node takes traffic for dst
 // from the ingress node, and where its host sends it.
-func (m *Manager) localDeliver(q deliverQuery) (Delivery, error) {
+func (m *Manager) localDeliver(q deliverQuery) (d Delivery, err error) {
 	dst, err := netip.ParseAddr(q.Dst)
 	if err != nil || !dst.Is4() {
 		return Delivery{}, fmt.Errorf("bad address %q", q.Dst)
 	}
-	d := Delivery{Node: m.SiteName()}
+	d = Delivery{Node: m.SiteName()}
 	if m.HostRoute != nil {
 		d.Route = m.HostRoute(dst)
 	}
+	defer func() {
+		if !d.Accepts {
+			return
+		}
+		for _, s := range q.Srcs {
+			if p, ok := parseSource(s); ok {
+				sd := m.deliverSource(p, dst, q.From, false)
+				sd.Src = s
+				d.Sources = append(d.Sources, sd)
+			}
+		}
+	}()
 	if strings.EqualFold(q.From, d.Node) {
 		d.Accepts = true // its own clients
 		return d, nil
@@ -675,7 +722,7 @@ func (m *Manager) Trace(ctx context.Context, node string, q TraceQuery) (Trace, 
 		wg.Add(1)
 		go func(i int, key string) {
 			defer wg.Done()
-			b, _ := json.Marshal(deliverQuery{Dst: t.Dst, From: t.Node})
+			b, _ := json.Marshal(deliverQuery{Dst: t.Dst, From: t.Node, Srcs: pendingSources(t.SeenAs, t.Delivery[i].Node)})
 			var d Delivery
 			if err := m.query(ctx, key, "deliver", b, &d); err != nil {
 				t.Delivery[i].Error = err.Error()
@@ -686,5 +733,12 @@ func (m *Manager) Trace(ctx context.Context, node string, q TraceQuery) (Trace, 
 		}(i, key)
 	}
 	wg.Wait()
+	for _, d := range t.Delivery {
+		why := d.Error
+		if why == "" && !d.Accepts {
+			why = d.Node + " does not take it: " + d.Reason
+		}
+		completeSeen(t.SeenAs, d.Node, d.Sources, why)
+	}
 	return t, nil
 }

@@ -1,4 +1,4 @@
-import type { MapExport, MapNode, MeshMap, Trace, UserPaths } from '@/api/mesh'
+import type { MapExport, MapNode, MeshMap, SeenAs, Trace, UserPaths } from '@/api/mesh'
 import { isDefault, usedRole } from '@/api/mesh'
 
 // The geometry of the mesh map: where nodes, networks and users go. Pure, so
@@ -408,4 +408,75 @@ export function coverage(ours: string[], routed: string[]): '' | 'routed' | 'par
     some ||= inside || routed.some((r) => overlaps(r, o))
   }
   return all ? 'routed' : some ? 'partly' : 'nat'
+}
+
+// A label of the way: the client's source address on a stretch.
+export interface WayLabel {
+  at: Pt
+  text: string
+}
+
+// seenLabels labels the way to each exit with the source address on it:
+// in the mesh (after the ingress node's NAT, or kept) and at the
+// destination (what it sees). paths names each exit's path from the
+// ingress node; prefix is the network's box ('' or the internet: below the
+// exit).
+export function seenLabels(
+  map: MeshMap,
+  placed: Record<string, Pt>,
+  boxes: Record<string, Box>,
+  ingress: string,
+  items: { exit?: string; path: string[]; prefix?: string; seen: SeenAs[] }[],
+): WayLabel[] {
+  const at: Record<string, { pt: Pt; texts: string[] }> = {}
+  const put = (k: string, pt: Pt, text: string) => {
+    const l = (at[k] ??= { pt, texts: [] })
+    if (text && !l.texts.includes(text)) l.texts.push(text)
+  }
+  const mid = (a: Pt, b: Pt): Pt => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 + 14 })
+  for (const it of items) {
+    const start = placed[ingress]
+    if (!start) continue
+    for (const s of it.seen) {
+      const first = it.path[0] && keyOf(map, it.path[0])
+      if (first && placed[first] && s.arrives) put(`m|${ingress}|${first}`, mid(start, placed[first]!), s.arrives)
+      const exitKey = it.path.length ? keyOf(map, it.path[it.path.length - 1]!) : ingress
+      const p = exitKey ? placed[exitKey] : undefined
+      if (!p) continue
+      const text = !s.done ? '?' : s.routed ? `${s.addr ?? s.source} kept` : s.addr || `${s.exit}'s address`
+      const b = it.prefix && !isDefault(it.prefix) ? boxes[it.prefix] : undefined
+      if (b) put(`d|${exitKey}|${it.prefix}`, mid(p, centre(b)), text)
+      else put(`d|${exitKey}`, { x: p.x, y: p.y + R + 54 }, text)
+    }
+  }
+  return Object.values(at)
+    .filter((l) => l.texts.length)
+    .map((l) => ({ at: l.pt, text: l.texts.length > 2 ? `${l.texts.slice(0, 2).join(', ')} +${l.texts.length - 2}` : l.texts.join(', ') }))
+}
+
+// traceLabels: the labels of a trace (to a destination) or of a client's
+// ways.
+export function traceLabels(map: MeshMap, placed: Record<string, Pt>, boxes: Record<string, Box>, ingressName: string, t: { trace?: Trace | null; paths?: UserPaths | null }): WayLabel[] {
+  const ingress = keyOf(map, ingressName)
+  if (!ingress) return []
+  const items: { exit?: string; path: string[]; prefix?: string; seen: SeenAs[] }[] = []
+  const pathTo = (exit?: string, self?: boolean, path?: string[]) => (self || !exit || exit.toLowerCase() === ingressName.toLowerCase() ? [] : (path ?? []))
+  const up = t.trace?.ways ?? t.paths
+  if (up) {
+    const pathOf: Record<string, string[]> = {}
+    for (const e of up.exits ?? []) pathOf[e.node.toLowerCase()] = e.self ? [] : (e.path ?? [])
+    for (const r of up.routes ?? []) {
+      if (!r.exit || !r.seen?.length) continue
+      items.push({ exit: r.exit, path: pathTo(r.exit, false, pathOf[r.exit.toLowerCase()]), prefix: r.internet ? '' : r.prefix, seen: r.seen })
+    }
+  } else if (t.trace?.seen_as?.length) {
+    const tr = t.trace
+    for (const e of tr.exits ?? []) {
+      if (e.role !== 'in use' && e.role !== 'shares') continue
+      const seen = tr.seen_as!.filter((s) => (s.exit ?? '').toLowerCase() === (e.self || e.hop ? tr.node : e.node).toLowerCase())
+      items.push({ exit: e.node, path: pathTo(e.node, e.self || e.hop, e.path), prefix: tr.prefix, seen })
+    }
+    if (!tr.exits?.length || tr.kind === 'host') items.push({ exit: tr.node, path: [], prefix: tr.prefix, seen: tr.seen_as!.filter((s) => (s.exit ?? '').toLowerCase() === tr.node.toLowerCase()) })
+  }
+  return seenLabels(map, placed, boxes, ingress, items)
 }

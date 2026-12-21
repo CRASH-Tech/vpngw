@@ -17,6 +17,7 @@ import {
   nodeWays,
   placeNetworks,
   traceWays,
+  traceLabels,
   userPositions,
   type Pt,
   type Ways,
@@ -91,6 +92,14 @@ const ways = computed<Ways | null>(() => {
     return props.paths ? clientWays(props.map, placed.value, boxes.value, ingress, props.paths, out) : out
   }
   return null
+})
+
+// The source address on each stretch of the way shown.
+const labels = computed(() => {
+  if (props.trace) return traceLabels(props.map, placed.value, boxes.value, props.trace.node, { trace: props.trace })
+  const s = props.selected
+  if (s?.kind !== 'user' || !props.paths) return []
+  return traceLabels(props.map, placed.value, boxes.value, props.paths.node, { paths: props.paths })
 })
 
 const isSel = (kind: string, id: string) => props.selected?.kind === kind && props.selected.id === id
@@ -234,6 +243,10 @@ function background(ev: MouseEvent) {
         <text :y="R + 38" class="sub">{{ nodeSub(n) }}</text>
       </g>
     </g>
+
+    <g v-if="labels.length" class="seen">
+      <text v-for="(l, i) in labels" :key="i" :x="l.at.x" :y="l.at.y" class="seen-lbl">{{ l.text }}</text>
+    </g>
   </svg>
 </template>
 
@@ -295,6 +308,17 @@ function background(ev: MouseEvent) {
   paint-order: stroke;
   stroke: var(--bg);
   stroke-width: 4px;
+}
+.seen-lbl {
+  fill: var(--way);
+  font-size: 13px;
+  font-family: ui-monospace, monospace;
+  font-weight: 600;
+  text-anchor: middle;
+  pointer-events: none;
+  paint-order: stroke;
+  stroke: var(--bg);
+  stroke-width: 5px;
 }
 .paths .path {
   stroke: var(--way);

@@ -311,7 +311,11 @@ share (a routed host by its firewall bucket). Every exit in use is then
 asked what it does with the traffic: whether its exports and ACL take it
 from that node, and where its host sends it. Without a destination the
 trace lists every way of the client, like a user's routes. A user's and a
-network's panel open the trace for them.
+network's panel open the trace for them. Every trace also tells with which
+source address the destination sees the client, hop by hop ([Reading "seen
+as"](#reading-seen-as)), and the map labels the address on each stretch. A
+group alone (`@group`, no particular user) is traced with its settings from
+its members' claims: the what-if of the group pages.
 
 ## Configuration
 
@@ -365,6 +369,39 @@ exports (and whether its ACL admits this node), its links with round-trip
 times, traffic. *Tunnels → Exits* shows where each network leaves.
 
 ## Addresses and NAT
+
+### Reading "seen as"
+
+Trace, a session's page, Networks and a group's page tell with which source
+address the destination sees the client, hop by hop:
+
+```
+10.240.0.2 → 10.255.74.37 NAT at vpn-test → 10.201.0.1 masquerade at vpn-test2
+10.240.0.0/20 → kept at vpn-test → kept at vpn-test3
+10.50.0.7 → not translated at vpn-test
+```
+
+- **NAT at** the ingress node: into the mesh, to its overlay address,
+  because the other node does not list the source in `ROUTED_SOURCES`.
+- **masquerade at** the delivering node: to its address on the interface
+  towards the destination (named in brackets). Always for the internet, and
+  an upstream router may translate it again.
+- **kept at**: the source keeps its address there (listed in that node's
+  `ROUTED_SOURCES`, towards its own networks). The line then names the route
+  its LAN routers need for the replies ("10.240.0.0/20 via 10.210.0.1").
+- **not translated at**: a host routed through the node, sent on by that
+  host's own routes; vpngw does not translate it (for the internet the
+  host's gateway or an upstream router must).
+- **domain proxy**: the destination's address changed at the ingress node
+  (from its `VPN_DOMAIN_POOL` address to the real one); the source is not.
+- A range instead of an address: no live session (the pool its address
+  would come from). "not asked": the delivering node did not answer; the
+  lines of a client's ways come from the records and name the delivering
+  node's address only when a destination is traced.
+
+Hover a hop for why it happens. Networks shows the routes each node's LAN
+needs; Problems names a node that keeps this node's sources but cannot
+route them back (another node announces the same addresses).
 
 - Every node has an **overlay address**, `10.255.x.y` derived from its key,
   or `TUNNEL_ADDRESS`. It must be unique in the mesh (a clash is logged). Every

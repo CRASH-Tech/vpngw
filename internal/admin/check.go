@@ -1,16 +1,19 @@
 package admin
 
 import (
+	"context"
 	"net/http"
 	"net/netip"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"vpngw/internal/core"
 	"vpngw/internal/firewall"
 	"vpngw/internal/policy"
 	"vpngw/internal/portal"
+	"vpngw/internal/tunnels"
 )
 
 // counterLabels name the firewall's drop counters for people.
@@ -53,6 +56,8 @@ type destCheck struct {
 	Path    string             `json:"path"`              // where the packet goes, in words
 	Note    string             `json:"note,omitempty"`    // detail under the path
 	Tech    string             `json:"tech"`              // kernel route, as a tooltip
+	// Seen is with which source address it arrives (filled in by the API).
+	Seen []tunnels.SeenAs `json:"seen_as,omitempty"`
 }
 
 // checkResult is how one live session is handled: the kernel's firewall
@@ -234,4 +239,35 @@ func (a *Admin) checkSession(s core.Session, dst string) checkResult {
 		}
 	}
 	return checkResult{S: s, FW: fw, Dests: dests, Gateway: gw, Counters: a.counters()}
+}
+
+// destSeen fills in, for each allowed destination with a route, with which
+// source address it arrives: this node's translations, and the exit's
+// asked through the mesh (all at once, each with a short timeout).
+func (a *Admin) destSeen(ctx context.Context, s core.Session, dests []destCheck) {
+	t := a.Hooks.Tunnels
+	if t == nil {
+		return
+	}
+	src := tunnels.Source{Prefix: netip.PrefixFrom(s.VPNIP, 32), Proto: s.Protocol, Live: true}
+	var wg sync.WaitGroup
+	for i := range dests {
+		d := &dests[i]
+		if !d.Allowed || d.Route.Error != "" || d.Site == "" && strings.HasPrefix(d.Route.Dev, "gp-") {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			d.Seen = t.SeenFrom(ctx, src, d.Addr, d.Site, d.Domain != "")
+			if pool, _, ok := strings.Cut(d.Label, " → "); ok && d.Domain != "" {
+				for j := range d.Seen {
+					if c := d.Seen[j].Chain; len(c) > 0 && c[0].Kind == "dnat" {
+						c[0].From = pool
+					}
+				}
+			}
+		}()
+	}
+	wg.Wait()
 }

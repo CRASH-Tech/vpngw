@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { UserPaths } from '@/api/mesh'
 import StateChip from './StateChip.vue'
+import { chainText, seenState, seenText } from '@/lib/nat'
 
 // The ways of a client through the mesh (a session's paths, a trace without
 // a destination): for each set of networks, the exit and how it is reached.
@@ -35,6 +36,10 @@ function notes(r: UserPaths['routes'][number]): string {
         <StateChip v-else state="ok">{{ r.host ? (r.via ? `via ${r.via}` : "the node's own routes") : r.exit }}</StateChip>
       </div>
       <p v-if="notes(r)" class="text-xs text-slate-500">{{ notes(r) }}</p>
+      <p v-for="(s, j) in r.seen ?? []" :key="j" class="flex flex-wrap items-center gap-1.5 text-xs text-slate-500" :title="s.chain.map((c) => `${c.node}: ${c.why}`).join('\n')">
+        seen <StateChip :state="seenState(s)">{{ seenText(s) }}</StateChip>
+        <span>{{ chainText(s) }}</span>
+      </p>
     </li>
   </ul>
 </template>

@@ -8,6 +8,7 @@ const built: Record<string, () => Promise<unknown>> = {
   problems: () => import('@/views/ProblemsView.vue'),
   sessions: () => import('@/views/SessionsView.vue'),
   users: () => import('@/views/UsersView.vue'),
+  groups: () => import('@/views/GroupsView.vue'),
   journal: () => import('@/views/JournalView.vue'),
   map: () => import('@/views/MapView.vue'),
   nodes: () => import('@/views/NodesView.vue'),
@@ -20,6 +21,7 @@ const built: Record<string, () => Promise<unknown>> = {
 const details: RouteRecordRaw[] = [
   { path: 'access/sessions/:ip', name: 'session', component: () => import('@/views/SessionView.vue'), meta: { title: 'Session' } },
   { path: 'access/users/:name', name: 'user', component: () => import('@/views/UserView.vue'), meta: { title: 'User' } },
+  { path: 'access/groups/:name', name: 'group', component: () => import('@/views/GroupView.vue'), meta: { title: 'Group' } },
   { path: 'mesh/nodes/:name', name: 'node', component: () => import('@/views/NodeView.vue'), meta: { title: 'Node' } },
 ]
 

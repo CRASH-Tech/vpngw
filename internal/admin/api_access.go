@@ -158,6 +158,7 @@ func (a *Admin) apiSessionCheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c := a.checkSession(s, r.URL.Query().Get("dst"))
+	a.destSeen(r.Context(), s, c.Dests)
 	out := apiCheck{Session: liveSession(s), Dests: c.Dests, Gateway: c.Gateway, Counters: []apiCounter{}, DNS: []string{},
 		Firewall: apiFirewall{c.FW.InFirewall, c.FW.Chain, c.FW.Mark, c.FW.Accepted, c.FW.Error}}
 	if out.Dests == nil {

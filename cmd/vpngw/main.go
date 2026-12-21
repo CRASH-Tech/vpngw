@@ -405,10 +405,37 @@ func run() error {
 		}
 		return out
 	}
+	tun.Groups = func() []string {
+		var out []string
+		if gs, err := c.Groups(); err == nil {
+			for _, g := range gs {
+				out = append(out, g.Name)
+			}
+		}
+		return out
+	}
 	tun.LoginSubject = func(login string) (tunnels.Subject, error) {
 		user, group, _ := strings.Cut(login, "@")
 		var p *policy.Profile
 		var err error
+		if user == "" {
+			// A group alone (what-if): its profile from the newest claims
+			// of a member, no particular user.
+			g, ok, gerr := c.GroupByName(group)
+			switch {
+			case gerr != nil:
+				return tunnels.Subject{}, gerr
+			case !ok:
+				return tunnels.Subject{}, fmt.Errorf("no user of %s has the group %s in their claims (as of their last sign-in)", cfg.SiteName(), group)
+			case g.Profile == nil:
+				return tunnels.Subject{}, fmt.Errorf("group %s: %s", g.Name, g.Error)
+			}
+			p = g.Profile
+			s := tunnels.Subject{Label: "group " + g.Name, Rules: p.Exits, Allow: p.Networks(), Domains: p.Domains, RulesFrom: "group " + g.Name,
+				Sources: tunnels.PoolSources(cfg, p.ClientPool)}
+			s.About = fmt.Sprintf("the group's settings from the claims of %s as of %s", g.From, g.FromAt.Format("2006-01-02 15:04"))
+			return s, nil
+		}
 		if c.IsEmergency(user) {
 			p, err = c.ProfileFor(nil, group)
 		} else {
@@ -423,6 +450,16 @@ func run() error {
 			return tunnels.Subject{}, fmt.Errorf("%s: %v", login, err)
 		}
 		s := tunnels.Subject{Label: login, Key: strings.ToLower(user), Rules: p.Exits, Allow: p.Networks(), Domains: p.Domains}
+		// Its addresses: its live sessions', else the pool it would get one
+		// from.
+		for _, sess := range c.Sessions() {
+			if strings.EqualFold(sess.Login, login) || !strings.Contains(login, "@") && strings.EqualFold(sess.Username, user) && sess.Group == p.Group {
+				s.Sources = append(s.Sources, tunnels.Source{Prefix: netip.PrefixFrom(sess.VPNIP, 32), Proto: sess.Protocol, Live: true})
+			}
+		}
+		if len(s.Sources) == 0 {
+			s.Sources = tunnels.PoolSources(cfg, p.ClientPool)
+		}
 		if p.Group != "" {
 			s.RulesFrom = "group " + p.Group
 		} else if c.IsEmergency(user) {
@@ -437,6 +474,7 @@ func run() error {
 		return tunnels.RouteInfo{Prefix: r.Prefix, Dev: r.Dev, Via: r.Via, Error: r.Error}
 	}
 	tun.HostKey = firewall.HostKey
+	tun.HostSource = fw.HostSource
 	var dp *dnsproxy.Server
 	// Indexed vpnDomains: per profile, and TUNNEL_TRANSIT_DOMAINS until it
 	// changes.

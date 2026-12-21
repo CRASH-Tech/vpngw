@@ -91,10 +91,16 @@ type Manager struct {
 	LocalUser func(addr netip.Addr) (LocalUser, bool)
 	// Logins, if set, lists the VPN logins of this gateway (for traces);
 	// LoginSubject finds one.
-	Logins       func() []string
+	Logins func() []string
+	// Groups, if set, lists the IdP groups this gateway knows (a group alone
+	// is traced as the login "@group").
+	Groups       func() []string
 	LoginSubject func(login string) (Subject, error)
 	// HostRoute, if set, looks an address up in the host's main table.
 	HostRoute func(dst netip.Addr) RouteInfo
+	// HostSource, if set, finds the host's interface and own address
+	// towards an address (the address it masquerades to).
+	HostSource func(dst netip.Addr) (string, netip.Addr)
 	// HostKey, if set, gives the planner's key of a routed host (its
 	// bucket in the firewall).
 	HostKey func(addr netip.Addr) string
@@ -105,8 +111,10 @@ type Manager struct {
 	history linkHistory
 	rates   rateMeter // link throughput for the map
 
-	// nodes replaces the running node's view in tests.
-	nodes func() []mesh.NodeStatus
+	// nodes replaces the running node's view in tests; testPeers answer
+	// queries to other nodes' keys.
+	nodes     func() []mesh.NodeStatus
+	testPeers map[string]*Manager
 
 	amu   sync.Mutex
 	avail map[string]*availState // reachability history (failback hold)

@@ -5,6 +5,7 @@ import PageHeader from '@/components/PageHeader.vue'
 import StateChip from '@/components/StateChip.vue'
 import MeshMap from '@/components/MeshMap.vue'
 import WayList from '@/components/WayList.vue'
+import SeenList from '@/components/SeenList.vue'
 import { isDefault, mesh, type MeshMap as Map, type Subjects, type Trace } from '@/api/mesh'
 import { useStream } from '@/lib/live'
 
@@ -47,7 +48,7 @@ const subjHint = computed(() => {
   const s = subj.value
   if (!s) return 'a VPN login of that node, or the address of a host routed through it'
   if ('error' in s) return `its logins are not available: ${s.error}`
-  return `${s.logins.length ? `${s.logins.length} VPN login${s.logins.length > 1 ? 's' : ''}` : 'no VPN logins'}${s.sources.length ? `; routed hosts: ${s.sources.join(', ')}` : ''} · empty: a client without group rules`
+  return `${s.logins.length ? `${s.logins.length} VPN login${s.logins.length > 1 ? 's' : ''}` : 'no VPN logins'}${s.groups?.length ? `; a group alone as @group (what-if)` : ''}${s.sources.length ? `; routed hosts: ${s.sources.join(', ')}` : ''} · empty: a client without group rules`
 })
 
 // The trace runs whenever the address asks for one.
@@ -130,6 +131,7 @@ function deliveryNote(dl: NonNullable<Trace['delivery']>[number]): string {
             <input v-model="form.client" class="input" list="trace-clients" placeholder="any client without group rules" autocomplete="off" spellcheck="false" />
             <datalist id="trace-clients">
               <option v-for="l in subj && 'logins' in subj ? subj.logins : []" :key="l" :value="l" />
+              <option v-for="g in subj && 'groups' in subj ? (subj.groups ?? []) : []" :key="`@${g}`" :value="`@${g}`">group {{ g }}, no particular user</option>
             </datalist>
             <span class="text-xs text-slate-500">{{ subjHint }}</span>
           </label>
@@ -147,6 +149,7 @@ function deliveryNote(dl: NonNullable<Trace['delivery']>[number]): string {
         <p v-else-if="error" class="text-red-700 dark:text-red-300">Not traced: {{ error }}</p>
         <template v-else-if="t && t.ways">
           <h2 class="mb-2 font-semibold">Every way of {{ t.subject }} from {{ t.node }}</h2>
+          <p v-if="t.about" class="mb-2 text-xs text-slate-500">{{ t.about }}</p>
           <WayList :ways="t.ways" />
         </template>
         <template v-else-if="t">
@@ -158,7 +161,10 @@ function deliveryNote(dl: NonNullable<Trace['delivery']>[number]): string {
           </div>
           <dl class="grid grid-cols-[6rem_1fr] gap-x-3 gap-y-1.5">
             <dt class="text-slate-500">Client</dt>
-            <dd>{{ t.subject }}</dd>
+            <dd>
+              {{ t.subject }}
+              <span v-if="t.about" class="block text-xs text-slate-500">{{ t.about }}</span>
+            </dd>
             <template v-if="t.access">
               <dt class="text-slate-500">Access</dt>
               <dd>{{ t.access === 'allowed' ? `allowed by ${t.network}` : 'blocked: in none of its networks' }}</dd>
@@ -198,6 +204,11 @@ function deliveryNote(dl: NonNullable<Trace['delivery']>[number]): string {
               <StateChip :state="roles[e.role]?.state">{{ roles[e.role]?.text ?? e.role }}</StateChip>
               <span class="text-xs text-slate-500">{{ exitWay(e) }}</span>
             </div>
+          </template>
+          <template v-if="t.seen_as?.length">
+            <h3 class="mt-4 mb-1 font-medium">Seen as</h3>
+            <p class="mb-1 text-xs text-slate-500">the source address {{ t.dst }} sees, hop by hop (hover a hop for why)</p>
+            <SeenList :seen="t.seen_as" :exits="(t.shared?.length ?? 0) > 1" />
           </template>
           <h3 class="mt-4 mb-1 font-medium">How {{ t.node }} decides</h3>
           <ol class="list-decimal space-y-1 pl-5 text-xs">

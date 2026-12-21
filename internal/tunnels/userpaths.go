@@ -57,6 +57,8 @@ type UserRoute struct {
 	Backups  []string `json:"backups,omitempty"`
 	Denied   []string `json:"denied,omitempty"`
 	Rule     string   `json:"rule,omitempty"`
+	// Seen is how the client is seen there (from the records).
+	Seen []SeenAs `json:"seen,omitempty"`
 }
 
 // UserExit is one way out (a node, or an interface of the ingress node)
@@ -226,7 +228,9 @@ func (m *Manager) localUserPaths(addr netip.Addr) (UserPaths, error) {
 	if !ok {
 		return UserPaths{}, fmt.Errorf("no session with address %s (disconnected?)", addr)
 	}
-	return m.Planner().Paths(u), nil
+	up := m.Planner().Paths(u)
+	m.waysSeen(&up, []Source{{Prefix: netip.PrefixFrom(addr, 32), Proto: u.Session.Protocol, Live: true}})
+	return up, nil
 }
 
 // UserPaths asks a user's ingress node (by key) for the user's paths; addr

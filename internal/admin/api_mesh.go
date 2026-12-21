@@ -59,7 +59,9 @@ func (a *Admin) registerMeshAPI() {
 	m.HandleFunc("DELETE /api/mesh/invites/{key}", on(a.apiRevokeInvite))
 	m.HandleFunc("POST /api/mesh/join", on(a.apiJoin))
 
-	m.HandleFunc("GET /api/mesh/networks", on(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, a.meshNetworks()) }))
+	m.HandleFunc("GET /api/mesh/networks", on(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, a.meshNetworks(r.Context(), r.URL.Query().Get("nat") == "1"))
+	}))
 	m.HandleFunc("PUT /api/mesh/policy", on(a.apiSetPolicy))
 }
 
@@ -779,6 +781,11 @@ type apiOffer struct {
 	// internet (always translated) and this node's own networks.
 	Ours   string   `json:"ours,omitempty"`
 	Routed []string `json:"routed"` // the sources it keeps untranslated
+	// Seen: how this node's clients and routed hosts are seen there (from
+	// the records; asked from the node with ?nat=1).
+	Seen []tunnels.SeenAs `json:"seen"`
+	// Asked: Seen comes from the node's own answer.
+	Asked bool `json:"asked,omitempty"`
 }
 
 // apiExitPlan is the exit order for a network under this node's rules.
@@ -807,6 +814,11 @@ type apiNetworks struct {
 	GroupRules   []apiGroup   `json:"group_rules"`
 	FailbackHold string       `json:"failback_hold"`
 	Sources      []string     `json:"sources"` // this node's pools in use and routed hosts
+	// NAT is every node's answer with ?nat=1: its LAN routes, routes back,
+	// problems, or why it could not be asked.
+	NAT []tunnels.NATInfo `json:"nat,omitempty"`
+	// SeenProblems: routed offers the exporter routes back nowhere.
+	SeenProblems []string `json:"seen_problems"`
 }
 
 type apiGroup struct {
@@ -843,13 +855,20 @@ func coverage(ours, routed []netip.Prefix) string {
 	return "nat"
 }
 
-func (a *Admin) meshNetworks() apiNetworks {
+func (a *Admin) meshNetworks(ctx context.Context, nat bool) apiNetworks {
 	t := a.Hooks.Tunnels
 	src := t.Sources()
 	ours := append(append([]netip.Prefix{}, src.Pools...), src.Transit...)
 	out := apiNetworks{Node: t.SiteName(), Networks: []apiNetwork{}, Policy: strings.ReplaceAll(a.Cfg.Str("TUNNEL_POLICY"), "; ", "\n"),
 		PolicyFrom: a.origin("TUNNEL_POLICY"), Problems: orEmpty(t.Planner().RuleProblems(t.Rules())), GroupRules: []apiGroup{},
-		FailbackHold: a.Cfg.Dur("TUNNEL_FAILBACK_HOLD").String(), Sources: prefixStrings(ours)}
+		FailbackHold: a.Cfg.Dur("TUNNEL_FAILBACK_HOLD").String(), Sources: prefixStrings(ours), SeenProblems: orEmpty(t.ReturnProblems())}
+	infos := map[string]*tunnels.NATInfo{}
+	if nat {
+		out.NAT = t.NAT(ctx)
+		for i := range out.NAT {
+			infos[strings.ToLower(out.NAT[i].Node)] = &out.NAT[i]
+		}
+	}
 	for _, g := range a.groupRules() {
 		out.GroupRules = append(out.GroupRules, apiGroup{g.Rule, g.Groups, orEmpty(g.Problems)})
 	}
@@ -867,8 +886,10 @@ func (a *Admin) meshNetworks() apiNetworks {
 		return n
 	}
 	routedOf := map[string][]netip.Prefix{}
+	status := map[string]mesh.NodeStatus{}
 	for _, s := range t.Status().Nodes {
 		routedOf[s.Key] = s.Sources.Routed
+		status[s.Key] = s
 	}
 	for _, n := range t.Map().Nodes {
 		for _, e := range n.Exports {
@@ -877,6 +898,13 @@ func (a *Admin) meshNetworks() apiNetworks {
 				Routed: prefixStrings(routedOf[n.Key])}
 			if !n.Self && !nw.Internet {
 				o.Ours = coverage(ours, routedOf[n.Key])
+			}
+			o.Seen = []tunnels.SeenAs{}
+			if st, ok := status[n.Key]; ok {
+				if p, err := netip.ParsePrefix(e.Prefix); err == nil {
+					info := infos[strings.ToLower(n.Name)]
+					o.Seen, o.Asked = t.ExportSeen(st, p, info), info != nil && info.Error == ""
+				}
 			}
 			if n.Self {
 				nw.Here = true
@@ -896,6 +924,24 @@ func (a *Admin) meshNetworks() apiNetworks {
 		}
 		nw.Exit = plan
 		nw.Local = e.Hop.Host
+	}
+	seenProblem := map[string]bool{}
+	for _, p := range out.SeenProblems {
+		seenProblem[p] = true
+	}
+	for _, nw := range by {
+		for _, o := range nw.Offers {
+			for _, x := range o.Seen {
+				if !x.NoReturn {
+					continue
+				}
+				p := fmt.Sprintf("%s keeps %s as it is towards %s but has no route back into this node for it: connections from its LAN to these addresses fail (replies to the clients' own connections still come back).", o.Node, x.Source, nw.Prefix)
+				if !seenProblem[p] {
+					seenProblem[p] = true
+					out.SeenProblems = append(out.SeenProblems, p)
+				}
+			}
+		}
 	}
 	for _, nw := range by {
 		nw.State = networkState(nw)

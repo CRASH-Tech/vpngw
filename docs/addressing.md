@@ -1,7 +1,7 @@
 # Client addresses, NAT and routed sources — design
 
-Status: N1 (pools) and N2 (routed sources) done; N3 planned (stages in
-[rework.md](rework.md)).
+Status: N1 (pools), N2 (routed sources) and N3 (NAT in the UI) done
+(stages in [rework.md](rework.md)).
 
 ## Why
 
@@ -146,10 +146,39 @@ stop).
 
 ### Trace and pages
 
-Trace, the session check and the Networks page show every translation on
-the path: "src 10.250.3.7 → 10.255.1.2 (NAT at vpn-test) → 10.210.0.3
-(masquerade at vpn-test3)" or "arrives as 10.241.0.5 (routed: listed by
-vpn-test3)".
+Done in N3 (`internal/tunnels/nat.go`). Every place that tells where traffic
+goes also tells with which source address it arrives ("seen as"), hop by
+hop: "10.240.0.2 → 10.255.74.37 NAT at vpn-test → 10.201.0.1 masquerade at
+vpn-test2", or "kept at vpn-test → kept at vpn-test3" when routed.
+
+- **The node that translates answers for it.** The ingress node tells its
+  own part: the domain proxy's DNAT, and its NAT into the mesh from the
+  other node's record (`rs`). The delivering node answers the query
+  `deliver` (with the sources as they arrive, `srcs`) from its own routing
+  and settings, the same the firewall's sets hold: kept when the source is
+  covered by its `ROUTED_SOURCES` and the destination is one of its own
+  networks (`local_nets`), else masqueraded to its address towards the
+  destination (`ip route get`: interface and `prefsrc`). A source that
+  reaches it partly listed gives two lines.
+- **Sources.** A login with a live session at the ingress node: the
+  session's address. Without one: the pool it would get (the group's
+  `vpnPool`, else the site's ranges of the enabled protocols, one line per
+  protocol when they differ). A routed host: its own address. A group alone
+  (`@group`, the what-if): its pool.
+- **Pages.** Trace (`seen_as` for a destination; per route of the ways from
+  the records, the exit's address not asked), the session page (each
+  destination, the exit asked through the mesh with a 2 s timeout), Networks
+  (`?nat=1`: the query `nat` asks every node in parallel how it delivers
+  this node's ranges to each of its exports, its `ROUTED_SOURCES`, the LAN
+  routes they need and its routes back), the group pages (each network of
+  the group traced for the group alone, and the what-if), and the map (a
+  trace's or a selected user's way labels the address on each stretch).
+- **Problems.** A node that keeps this node's sources but cannot route them
+  back here (another node announces the same addresses): from the records,
+  on Problems and Networks; with `?nat=1` also a kept source the node has no
+  route back for. Replies to the clients' own connections follow the
+  conntrack mark into the tunnel they came from either way; the route back
+  matters for connections from the LAN to the sources and for `rp_filter`.
 
 ## Kubernetes
 

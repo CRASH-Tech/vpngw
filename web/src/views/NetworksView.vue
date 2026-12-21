@@ -11,13 +11,15 @@ import { plural } from '@/lib/format'
 import { contains, parsePrefix } from '@/lib/meshmap'
 import { usePoll } from '@/lib/live'
 import { useTab } from '@/lib/tabs'
+import { chainText, seenState, seenText } from '@/lib/nat'
 
 // Networks: every network of the mesh, who offers it and what it is for this
 // node, whether this node's clients keep their addresses there; the exit
 // order of each; the rules that decide it.
 const route = useRoute()
 const router = useRouter()
-const nets = usePoll(() => mesh.networks(), 10_000)
+// ?nat=1: every node says how it delivers this node's sources.
+const nets = usePoll(() => mesh.networks(true), 15_000)
 const d = computed(() => nets.state.data)
 const tabs = computed(() => [
   { id: 'networks', title: 'Networks', count: d.value?.networks.length },
@@ -52,6 +54,8 @@ const oursInfo: Record<string, { cls: string; text: string; title: string }> = {
   partly: { cls: '!bg-amber-100 dark:!bg-amber-900/50', text: 'partly routed', title: "Some of this node's ranges keep their addresses there, the rest arrive translated." },
   nat: { cls: '', text: 'NAT', title: "This node's clients and routed hosts arrive there as that node's address." },
 }
+const natErrors = computed(() => (d.value?.nat ?? []).filter((n) => n.error))
+const lanRoutes = computed(() => (d.value?.nat ?? []).filter((n) => !n.error && n.lan.length))
 const reach = (o: Offer) => (o.self ? 'this node' : !o.reachable ? 'unreachable' : o.hops === 1 ? 'direct' : `${o.hops} hops`)
 const ruleText = (n: Network) => (n.exit?.rule ? `${n.exit.mode}` : n.internet ? 'default' : (n.exit?.candidates.length ?? 0) > 1 ? 'balance (default)' : 'default')
 
@@ -120,6 +124,12 @@ const savePolicy = async () => {
                 <StateChip :state="roleInfo[o.role]?.state" :title="o.rule ? `rule: ${o.rule}` : undefined">{{ roleInfo[o.role]?.text ?? o.role }}</StateChip>
                 <span class="text-xs text-slate-500">{{ reach(o) }}</span>
                 <span v-if="o.ours" class="chip" :class="oursInfo[o.ours]?.cls" :title="`${oursInfo[o.ours]?.title}${o.routed.length ? ` It keeps ${o.routed.join(', ')} untranslated.` : ''}`">{{ oursInfo[o.ours]?.text }}</span>
+                <div v-for="(x, i) in o.seen" :key="i" class="flex w-full flex-wrap items-center gap-1.5 pl-3 text-xs text-slate-500" :title="x.chain.map((c) => `${c.node}: ${c.why}`).join('\n')">
+                  <span class="font-mono">{{ x.source }}</span>
+                  <StateChip :state="seenState(x)">{{ seenText(x) }}</StateChip>
+                  <span v-if="!x.done || x.chain.length > 1" class="hidden xl:inline">{{ chainText(x) }}</span>
+                  <span v-if="x.routed && x.lan" class="w-full pl-2">its LAN needs <span class="font-mono">{{ x.lan }}</span></span>
+                </div>
               </div>
               <span v-if="!n.offers.length" class="text-xs text-slate-500">nobody: only this node's rules name it</span>
             </td>
@@ -134,8 +144,34 @@ const savePolicy = async () => {
       </table>
     </div>
     <p class="mt-2 text-xs text-slate-500">
-      Routed or NAT: whether this node's VPN pools and routed hosts reach a node's networks with their own addresses (that node lists them in ROUTED_SOURCES and its LAN routes them back) or as that node's address. The internet is always translated.
+      Routed or NAT: whether this node's VPN pools and routed hosts reach a node's networks with their own addresses (that node lists them in ROUTED_SOURCES and its LAN routes them back) or as that node's address. Under each offer: the address the network sees for each of this node's ranges, as that node tells it; hover for the hops. The internet is always translated, and an upstream router may translate it again.
     </p>
+    <p v-for="p in d.seen_problems" :key="p" class="mt-2 rounded-md bg-amber-50 p-2 text-xs text-amber-800 dark:bg-amber-900/30 dark:text-amber-200">{{ p }}</p>
+    <p v-if="natErrors.length" class="mt-2 text-xs text-amber-700 dark:text-amber-300">
+      Not asked: {{ natErrors.map((n) => `${n.node} (${n.error})`).join(', ') }} — their lines come from the records.
+    </p>
+    <section v-if="lanRoutes.length" class="card mt-4 overflow-x-auto">
+      <h2 class="p-4 pb-1 text-sm font-semibold">Routes the LANs need</h2>
+      <p class="px-4 pb-2 text-sm text-slate-500">For the sources each node keeps as they are (ROUTED_SOURCES): what the routers of its networks must route back to it.</p>
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Node</th>
+            <th>Route</th>
+            <th>For its networks</th>
+          </tr>
+        </thead>
+        <tbody>
+          <template v-for="n in lanRoutes" :key="n.node">
+            <tr v-for="(l, i) in n.lan" :key="`${n.node}-${i}`">
+              <td class="align-top">{{ i === 0 ? n.node : '' }}</td>
+              <td class="align-top font-mono text-xs">{{ l.sources.join(', ') }} via {{ l.via }} <span class="font-sans text-slate-500">({{ l.dev }})</span></td>
+              <td class="align-top font-mono text-xs">{{ l.networks.join(', ') }}</td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </section>
   </template>
 
   <template v-else-if="d && active === 'exits'">

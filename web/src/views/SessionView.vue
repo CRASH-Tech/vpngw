@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import PageHeader from '@/components/PageHeader.vue'
 import StateChip from '@/components/StateChip.vue'
 import Icon from '@/components/Icon.vue'
+import SeenList from '@/components/SeenList.vue'
 import { access, type SessionCheck } from '@/api/access'
 import { act } from '@/lib/actions'
 import { ago, bytes, proto, rate, utc } from '@/lib/format'
@@ -150,6 +151,7 @@ async function disconnect() {
             <th>Destination</th>
             <th>Allowed</th>
             <th>Goes</th>
+            <th>Seen as</th>
             <th>Result</th>
           </tr>
         </thead>
@@ -166,17 +168,21 @@ async function disconnect() {
               <p v-if="d.note" class="text-xs text-slate-500">{{ d.note }}</p>
               <p v-if="d.node_rx" class="text-xs text-slate-500">last packet from it {{ ago(d.node_rx) }}</p>
             </td>
+            <td class="min-w-64">
+              <SeenList v-if="d.seen_as?.length" :seen="d.seen_as" compact />
+              <span v-else class="text-xs text-slate-500">—</span>
+            </td>
             <td>
               <StateChip :state="d.ok ? 'ok' : 'bad'">{{ d.ok ? 'ok' : 'problem' }}</StateChip>
               <p v-if="d.verdict" class="text-xs text-red-700 dark:text-red-300">{{ d.verdict }}</p>
             </td>
           </tr>
           <tr v-if="!check.dests.length">
-            <td colspan="4" class="py-6 text-center text-slate-500">No networks to check: give an address above.</td>
+            <td colspan="5" class="py-6 text-center text-slate-500">No networks to check: give an address above.</td>
           </tr>
         </tbody>
       </table>
-      <p class="p-4 pt-2 text-xs text-slate-500">How this gateway forwards the client's packets; hover a route for the kernel's details. Beyond it, the node offering a network must allow them.</p>
+      <p class="p-4 pt-2 text-xs text-slate-500">How this gateway forwards the client's packets; hover a route for the kernel's details. Beyond it, the node offering a network must allow them. Seen as: the source address the destination sees, asked from the delivering node.</p>
     </section>
   </template>
 </template>

@@ -105,7 +105,7 @@ const levelClass = (l: string) => (l === 'error' ? '!bg-red-100 dark:!bg-red-900
             <dd class="font-mono text-xs wrap-anywhere">{{ u.sub }}</dd>
             <dt class="text-slate-500">VPN groups</dt>
             <dd class="flex flex-wrap gap-1">
-              <span v-for="g in u.groups" :key="g" class="chip">{{ g }}</span>
+              <RouterLink v-for="g in u.groups" :key="g" :to="{ name: 'group', params: { name: g } }" class="chip hover:underline">{{ g }}</RouterLink>
               <span v-if="!u.groups.length" class="text-slate-500">none</span>
             </dd>
             <dt class="text-slate-500">IdP groups</dt>

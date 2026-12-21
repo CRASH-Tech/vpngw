@@ -27,6 +27,7 @@ func (a *Admin) registerAPI() {
 		stream(w, r, 5*time.Second, "summary", func() (any, error) { return a.summary(r.Context()), nil })
 	}))
 	a.registerAccessAPI()
+	a.registerGroupsAPI()
 	a.registerMeshAPI()
 	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusNotFound, "no such API call: "+r.Method+" "+r.URL.Path)
@@ -240,6 +241,9 @@ func (a *Admin) summary(ctx context.Context) Summary {
 		}
 		for _, p := range t.RoutedProblems() {
 			add("networks", "warning", p, "")
+		}
+		for _, p := range t.ReturnProblems() {
+			add("networks", "warning", "A routed source has no way back", p)
 		}
 		st := t.Status()
 		if st.Error != "" {

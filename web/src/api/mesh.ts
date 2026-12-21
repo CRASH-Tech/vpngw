@@ -67,6 +67,41 @@ export interface LinkHistory {
   samples: LinkSample[]
 }
 
+// NAT along the way (internal/tunnels/nat.go): which source address a
+// destination sees, hop by hop.
+export interface Source {
+  prefix: string
+  proto?: string
+  live?: boolean
+  host?: boolean
+}
+
+export type TranslationKind = 'dnat' | 'overlay' | 'masquerade' | 'routed' | 'none'
+
+export interface Translation {
+  node: string
+  kind: TranslationKind
+  from?: string
+  to?: string // '' for a masquerade whose address is not known here
+  dev?: string
+  why: string
+}
+
+export interface SeenAs {
+  source: string
+  proto?: string
+  live?: boolean
+  exit?: string
+  arrives?: string
+  addr?: string // '' not known
+  routed?: boolean
+  done?: boolean
+  chain: Translation[]
+  lan?: string
+  no_return?: boolean
+  note?: string
+}
+
 export interface UserRoute {
   networks?: string[]
   prefix: string
@@ -78,6 +113,7 @@ export interface UserRoute {
   backups?: string[]
   denied?: string[]
   rule?: string
+  seen?: SeenAs[]
 }
 
 export interface UserExit {
@@ -103,6 +139,7 @@ export interface Subjects {
   node: string
   logins: string[]
   sources: string[]
+  groups: string[]
 }
 
 export interface TraceExit {
@@ -128,11 +165,13 @@ export interface Delivery {
   accepts: boolean
   reason?: string
   route: RouteInfo
+  sources?: { src: string; translation: Translation; addr?: string; kept?: boolean; lan?: string; no_return?: boolean; note?: string }[]
 }
 
 export interface Trace {
   node: string
   subject: string
+  about?: string
   dst?: string
   name?: string
   domain?: boolean
@@ -152,6 +191,8 @@ export interface Trace {
   steps: string[]
   delivery?: Delivery[]
   ways?: UserPaths
+  sources?: Source[]
+  seen_as?: SeenAs[]
 }
 
 export interface TraceQuery {
@@ -333,6 +374,8 @@ export interface Offer {
   rule?: string
   ours?: 'routed' | 'partly' | 'nat'
   routed: string[]
+  seen: SeenAs[]
+  asked?: boolean
 }
 
 export interface ExitChoice {
@@ -363,6 +406,18 @@ export interface Networks {
   group_rules: { rule: string; groups: string[]; problems: string[] }[]
   failback_hold: string
   sources: string[]
+  nat?: NATInfo[]
+  seen_problems: string[]
+}
+
+export interface NATInfo {
+  node: string
+  error?: string
+  exports: { prefix: string; dev?: string; addr?: string; accepts: boolean }[]
+  routed: string[]
+  lan: { sources: string[]; via: string; dev: string; networks: string[] }[]
+  returns: { prefix: string; dev: string; node: string }[]
+  problems: string[]
 }
 
 type Message = { message: string }
@@ -392,7 +447,7 @@ export const mesh = {
   revokeInvite: (key: string) => api.del<Message>(`/api/mesh/invites/${q(key)}`),
   join: (join: string) => api.post<Message>('/api/mesh/join', { join }),
 
-  networks: () => api.get<Networks>('/api/mesh/networks'),
+  networks: (nat = false) => api.get<Networks>(`/api/mesh/networks${nat ? '?nat=1' : ''}`),
   setPolicy: (policy: string) => api.put<Message>('/api/mesh/policy', { policy }),
 }
 

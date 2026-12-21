@@ -65,6 +65,12 @@ func (m *Manager) handleQuery(from mesh.NodeRef, method string, body []byte) ([]
 			return nil, err
 		}
 		return json.Marshal(t)
+	case "nat":
+		var q natQuery
+		if err := json.Unmarshal(body, &q); err != nil {
+			return nil, fmt.Errorf("bad nat query: %v", err)
+		}
+		return json.Marshal(m.localNAT(q))
 	case "deliver":
 		var q deliverQuery
 		if err := json.Unmarshal(body, &q); err != nil {
@@ -97,6 +103,13 @@ func (m *Manager) query(ctx context.Context, key, method string, body []byte, ou
 	n := m.node
 	m.mu.Unlock()
 	var raw []byte
+	if o := m.testPeers[key]; o != nil { // tests: another node's manager
+		var err error
+		if raw, err = o.handleQuery(mesh.NodeRef{Name: m.SiteName()}, method, body); err != nil {
+			return err
+		}
+		return json.Unmarshal(raw, out)
+	}
 	if key == "" || key == m.PublicKey() || n == nil { // "": this node
 		var err error
 		if raw, err = m.handleQuery(mesh.NodeRef{Name: m.SiteName()}, method, body); err != nil {

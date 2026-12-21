@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { MeshMap, Trace, UserPaths } from '@/api/mesh'
-import { H, W, boxesMeet, clientWays, contains, coverage, layout, netState, networks, nodeWays, parsePrefix, placeNetworks, traceWays, userPositions } from './meshmap'
+import { H, W, boxesMeet, clientWays, contains, coverage, layout, netState, networks, nodeWays, parsePrefix, placeNetworks, traceLabels, traceWays, userPositions } from './meshmap'
 
 // Four nodes: a (this one) linked to b and c, c linked to d; c and d offer
 // the same network, b the internet.
@@ -117,5 +117,45 @@ describe('prefixes', () => {
     expect(coverage(['10.240.0.0/20'], ['10.240.0.0/16'])).toBe('routed')
     expect(coverage(['10.240.0.0/20', '10.221.0.0/24'], ['10.240.0.0/20'])).toBe('partly')
     expect(coverage(['10.240.0.0/20'], ['10.240.0.0/24'])).toBe('partly')
+  })
+})
+
+describe('labels of the way', () => {
+  it('labels the address in the mesh and at the destination', () => {
+    const placed = layout(map.nodes, {})
+    const boxes = placeNetworks(map, placed, networks(map), new Set())
+    const tr: Trace = {
+      node: 'a',
+      subject: 'alice',
+      dst: '10.210.0.5',
+      kind: 'mesh',
+      prefix: '10.210.0.0/24',
+      exit: 'd',
+      exits: [{ node: 'd', role: 'in use', path: ['c', 'd'], reachable: true }],
+      steps: [],
+      seen_as: [
+        {
+          source: '10.240.0.2',
+          exit: 'd',
+          arrives: '10.255.0.1',
+          addr: '10.210.0.1',
+          done: true,
+          chain: [
+            { node: 'a', kind: 'overlay', to: '10.255.0.1', why: '' },
+            { node: 'd', kind: 'masquerade', to: '10.210.0.1', why: '' },
+          ],
+        },
+      ],
+    }
+    const ls = traceLabels(map, placed, boxes, 'a', { trace: tr })
+    expect(ls.map((l) => l.text).sort()).toEqual(['10.210.0.1', '10.255.0.1'])
+    const m = ls.find((l) => l.text === '10.255.0.1')!
+    expect(m.at.x).toBeCloseTo((placed.ka!.x + placed.kc!.x) / 2)
+    // The internet: below the exit; a routed source says it is kept.
+    const inet: Trace = { ...tr, prefix: '0.0.0.0/0', exits: [{ node: 'b', role: 'in use', path: ['b'], reachable: true }],
+      seen_as: [{ source: '10.240.0.0/20', exit: 'b', arrives: '10.240.0.0/20', addr: '10.240.0.0/20', routed: true, done: true, chain: [] }] }
+    const li = traceLabels(map, placed, boxes, 'a', { trace: inet })
+    expect(li.map((l) => l.text).sort()).toEqual(['10.240.0.0/20', '10.240.0.0/20 kept'])
+    expect(li.find((l) => l.text.endsWith('kept'))!.at.y).toBeGreaterThan(placed.kb!.y)
   })
 })

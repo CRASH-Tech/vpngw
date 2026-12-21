@@ -1,3 +1,4 @@
+import type { SeenAs, Source, Trace } from './mesh'
 import { api } from './client'
 
 // Access in the API (internal/admin/api_access.go): sessions, users, the
@@ -73,6 +74,7 @@ export interface DestCheck {
   path: string
   note?: string
   tech: string
+  seen_as?: SeenAs[]
 }
 
 export interface SessionCheck {
@@ -184,6 +186,42 @@ export interface Message {
   message: string
 }
 
+// Groups (internal/admin/api_groups.go): the IdP groups with VPN settings
+// this node knows from its users' claims.
+export interface GroupBrief {
+  name: string
+  members: number
+  active: number
+  sessions: number
+  networks: number
+  pool?: string
+  gateway?: string
+  problems: number
+  from: string
+  from_at?: string
+  error?: string
+}
+
+// In the detail, members and problems are lists.
+export interface GroupDetail extends Omit<GroupBrief, 'problems' | 'members'> {
+  profile?: Profile
+  rules: string[]
+  pool_sources: Source[]
+  pool_error?: string
+  members: GroupMember[]
+  live: LiveSession[]
+  problems: string[]
+  routes: { network: string; trace?: Trace; error?: string }[]
+  rule_problems: Record<string, string[]>
+}
+
+export interface GroupMember {
+  user: string
+  active: boolean
+  error?: string
+  sessions: number
+}
+
 const u = (name: string) => `/api/users/${encodeURIComponent(name)}`
 
 export const access = {
@@ -198,6 +236,8 @@ export const access = {
   revalidate: () => api.post<Message>('/api/users/revalidate'),
   journal: (query: string) => api.get<JournalPage>(`/api/journal${query ? `?${query}` : ''}`),
   traffic: () => api.get<TrafficSeries>('/api/traffic'),
+  groups: () => api.get<GroupBrief[]>('/api/groups'),
+  group: (name: string) => api.get<GroupDetail>(`/api/groups/${encodeURIComponent(name)}`),
 }
 
 // The journal's filters, as the address and the API take them.
