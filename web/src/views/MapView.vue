@@ -40,6 +40,8 @@ const selected = computed<Selection | null>(() => {
   return ['node', 'link', 'net', 'user'].includes(kind) ? ({ kind, id: s.slice(i + 1) } as Selection) : null
 })
 const select = (s: Selection | null) => void router.replace({ query: { ...route.query, sel: s ? `${s.kind}:${s.id}` : undefined } })
+// A user asked for in the address shows the users.
+if (selected.value?.kind === 'user') showUsers.value = true
 
 // Users of every node, while they are shown.
 const sessions = ref<MeshSession[] | null>(null)
