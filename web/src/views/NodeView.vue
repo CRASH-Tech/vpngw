@@ -198,7 +198,8 @@ const panelLink = (x: MeshNode) => x.panel && !x.self ? `${x.panel.replace(/\/$/
           <dt class="text-slate-500">Listens on</dt>
           <dd class="font-mono text-xs">
             <div v-for="l in self.listen" :key="l">{{ l }}</div>
-            <span v-if="!self.listen.length" class="font-sans text-slate-500">{{ self.listen_setting || 'nothing: neighbours cannot connect to it (TUNNEL_LISTEN)' }}</span>
+            <div v-for="f in self.listen_failed" :key="f" class="font-sans text-amber-600 dark:text-amber-400">{{ f }}</div>
+            <span v-if="!self.listen.length && !self.listen_failed.length" class="font-sans text-slate-500">nothing: neighbours cannot connect to it (TUNNEL_LISTEN is off)</span>
           </dd>
           <dt class="text-slate-500">Link MTU</dt>
           <dd>{{ self.mtu }}</dd>

@@ -43,6 +43,16 @@ type Def struct {
 	Restart bool
 }
 
+// DefaultTunnelListen is where a node accepts other nodes unless told:
+// every node can invite others without any setting.
+const DefaultTunnelListen = "0.0.0.0:444"
+
+// ListenOff reports whether a TUNNEL_LISTEN value turns listening off.
+func ListenOff(v string) bool {
+	v = strings.ToLower(strings.TrimSpace(v))
+	return v == "off" || v == "none" || v == "no"
+}
+
 // Defs lists all settings. The key doubles as the environment variable name.
 var Defs = []Def{
 	{Key: "VPN_HOSTNAME", Group: "General", Restart: true, Help: "Public name of the VPN server. Empty: PORTAL_HOSTNAME."},
@@ -104,7 +114,7 @@ var Defs = []Def{
 	{Key: "TUNNEL_EXPORTS", Group: "Tunnels", Help: "Networks this node offers to the mesh (its LANs); 0.0.0.0/0 makes it an internet exit. Other nodes route them here."},
 	{Key: "TUNNEL_EXPORT_ACL", Group: "Tunnels", Help: "Nodes (names or public keys) that may use TUNNEL_EXPORTS. Empty: every node of the mesh."},
 	{Key: "ROUTED_SOURCES", Group: "Tunnels", Help: "Sources that reach this node's networks with their own addresses (no NAT): other nodes' VPN pools or routed hosts, this node's own pools. The LAN routes them back to this node. Everything else, and the internet always, is translated."},
-	{Key: "TUNNEL_LISTEN", Group: "Tunnels", Restart: true, Help: "Accept sites on host:port, several allowed: 0.0.0.0:444, tls://0.0.0.0:8444. Empty: connect out only."},
+	{Key: "TUNNEL_LISTEN", Default: DefaultTunnelListen, Group: "Tunnels", Restart: true, Help: "Accept other nodes on host:port, several allowed: 0.0.0.0:444, tls://0.0.0.0:8444. off: connect out only (this node cannot invite)."},
 	{Key: "TUNNEL_PUBLIC_ENDPOINTS", Group: "Tunnels", Help: "How other sites reach this node, for their settings: host:port, tls://host2:port. Empty: VPN_HOSTNAME with the TUNNEL_LISTEN ports."},
 	{Key: "TUNNEL_TRANSPORT", Default: "udp", Group: "Tunnels", Restart: true, Help: "udp, aead or tls: for addresses written without one."},
 	{Key: "TUNNEL_JOIN", Kind: Secret, Group: "Tunnels", Restart: true, Help: "Join string from another node (its Tunnels page → Invite, or vpngw invite there): on start this node links with that node, once. Harmless to keep after."},
@@ -316,9 +326,17 @@ func Validate(d *Def, v string) error {
 			return err
 		}
 	case "TUNNEL_LISTEN":
-		_, port, err := net.SplitHostPort(v)
-		if n, perr := strconv.Atoi(port); err != nil || perr != nil || n < 1 || n > 65535 {
-			return errors.New("host:port, e.g. 0.0.0.0:444")
+		if ListenOff(v) {
+			return nil
+		}
+		for _, f := range SplitList(v) {
+			if _, addr, ok := strings.Cut(f, "://"); ok {
+				f = addr
+			}
+			_, port, err := net.SplitHostPort(f)
+			if n, perr := strconv.Atoi(port); err != nil || perr != nil || n < 1 || n > 65535 {
+				return errors.New("host:port, e.g. 0.0.0.0:444, or off")
+			}
 		}
 	case "EMERGENCY_GATEWAY", "TUNNEL_TRANSIT_GATEWAY", "TUNNEL_TRANSIT_DOMAINS_GATEWAY":
 		return policy.ValidGatewayList(v)

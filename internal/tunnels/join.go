@@ -47,7 +47,10 @@ func (m *Manager) CanInvite() string {
 		return "this node's name " + m.SiteName() + " is not valid: set NODE_NAME"
 	}
 	if l, _ := m.Listen(); len(l) == 0 {
-		return "this node does not accept links: set TUNNEL_LISTEN (e.g. 0.0.0.0:444)"
+		return "this node does not accept links: TUNNEL_LISTEN is off (set it, e.g. 0.0.0.0:444)"
+	}
+	if st := m.Status(); st.Running && len(st.Info.Listen) == 0 && len(st.Info.ListenFailed) > 0 {
+		return "this node does not accept links: " + st.Info.ListenFailed[0]
 	}
 	eps := m.PublicEndpoints()
 	if len(eps) == 0 {

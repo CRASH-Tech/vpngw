@@ -13,8 +13,11 @@ import (
 )
 
 func TestCanInvite(t *testing.T) {
-	if why := newManager(t).CanInvite(); !strings.Contains(why, "TUNNEL_LISTEN") {
-		t.Errorf("without TUNNEL_LISTEN: %q", why)
+	if why := newManager(t).CanInvite(); why != "" {
+		t.Errorf("with the default TUNNEL_LISTEN: %q", why)
+	}
+	if why := newManager(t, "TUNNEL_LISTEN", "off").CanInvite(); !strings.Contains(why, "TUNNEL_LISTEN is off") {
+		t.Errorf("with TUNNEL_LISTEN=off: %q", why)
 	}
 	if why := newManager(t, "TUNNEL_LISTEN", "0.0.0.0:444", "VPN_HOSTNAME", "", "PORTAL_HOSTNAME", "").CanInvite(); !strings.Contains(why, "TUNNEL_PUBLIC_ENDPOINTS") {
 		t.Errorf("without a public name: %q", why)
@@ -153,5 +156,22 @@ func TestJoinChecks(t *testing.T) {
 	}
 	if _, err := other.Join(context.Background(), "vpngw-join:xyz"); err == nil || !strings.Contains(err.Error(), "damaged") {
 		t.Errorf("damaged string: %v", err)
+	}
+}
+
+func TestListenDefault(t *testing.T) {
+	m := newManager(t)
+	if l, err := m.Listen(); err != nil || len(l) != 1 || l[0].String() != "udp://0.0.0.0:444" {
+		t.Fatalf("default listen %v %v", l, err)
+	}
+	if !m.Enabled() || !m.listenDefault() {
+		t.Fatal("a node without neighbours does not run by default, or the listen is not soft")
+	}
+	off := newManager(t, "TUNNEL_LISTEN", "off")
+	if l, _ := off.Listen(); len(l) != 0 || off.Enabled() {
+		t.Fatalf("TUNNEL_LISTEN=off listens on %v", l)
+	}
+	if set := newManager(t, "TUNNEL_LISTEN", "0.0.0.0:444"); set.listenDefault() {
+		t.Fatal("a listen address set by hand is soft")
 	}
 }

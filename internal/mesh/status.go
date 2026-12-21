@@ -107,19 +107,31 @@ type Info struct {
 	Address   netip.Prefix
 	MTU       int
 	Listen    []Endpoint
-	Exports   []netip.Prefix
-	ACL       []string
-	Transit   uint64 // bytes passed on for other nodes
-	Dropped   uint64 // frames without a way on
+	// ListenFailed: listeners that could not be opened (Config.ListenSoft),
+	// with the error; Listen holds the others.
+	ListenFailed []string
+	Exports      []netip.Prefix
+	ACL          []string
+	Transit      uint64 // bytes passed on for other nodes
+	Dropped      uint64 // frames without a way on
 }
 
 // Info returns this node's description.
 func (n *Node) Info() Info {
 	n.expMu.Lock()
 	exports, acl := slices.Clone(n.exports), slices.Clone(n.acl)
+	var listen []Endpoint
+	var failed []string
+	for _, ep := range n.cfg.Listen {
+		if why, bad := n.listenFailed[ep]; bad {
+			failed = append(failed, why)
+		} else {
+			listen = append(listen, ep)
+		}
+	}
 	n.expMu.Unlock()
 	return Info{Name: n.cfg.Name, PublicKey: n.PublicKey().String(), Address: n.cfg.Address, MTU: n.cfg.MTU,
-		Listen: slices.Clone(n.cfg.Listen), Exports: exports, ACL: acl, Transit: n.transit.Load(), Dropped: n.dropped.Load()}
+		Listen: listen, ListenFailed: failed, Exports: exports, ACL: acl, Transit: n.transit.Load(), Dropped: n.dropped.Load()}
 }
 
 // Peers returns the live state of every neighbour.

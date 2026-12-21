@@ -253,6 +253,9 @@ func (a *Admin) summary(ctx context.Context) Summary {
 		if st.JoinError != "" {
 			add("links", "error", "Joining the mesh failed", st.JoinError)
 		}
+		for _, f := range st.Info.ListenFailed {
+			add("nodes", "warning", "This node does not accept other nodes there", f+". Free the port, or set TUNNEL_LISTEN to another port (or off).")
+		}
 		for _, p := range st.Peers {
 			for _, l := range p.Live.Links {
 				if l.Active && p.Connected && l.PathMTU > 0 && l.PathMTU < l.MTU {

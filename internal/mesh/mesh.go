@@ -144,7 +144,11 @@ type Config struct {
 	MTU     int
 	FwMark  int        // SO_MARK of the tunnels' own sockets
 	Listen  []Endpoint // where sites may connect; empty = we only connect out
-	TLSHost string     // name in the self-signed certificate of tls listeners
+	// ListenSoft: a listener that cannot be opened (the port is taken) is
+	// logged and left out (Info.ListenFailed) instead of stopping the node;
+	// for the default listen address, which nobody chose.
+	ListenSoft bool
+	TLSHost    string // name in the self-signed certificate of tls listeners
 
 	MaxPad   int           // random padding per record (0 = noise default)
 	Cover    bool          // random cover traffic instead of fixed keepalives

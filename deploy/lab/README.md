@@ -39,8 +39,8 @@ same compose file (`COMPOSE_PROFILES` in `.env`):
 client (the same Authentik application for all of them), the emergency
 administrator, the `LAB_*` values and `COMPOSE_PROFILES`. The certificate (`*.rhost.io`) is the
 uploaded one in `data/tls/`. Everything about the mesh is set in each
-panel: *Settings → Mesh* (`TUNNEL_LISTEN=0.0.0.0:444`, `TUNNEL_EXPORTS`,
-`TUNNEL_MTU=1260`), links with join strings (*Mesh → Links*); every node
+panel: *Settings → Mesh* (`TUNNEL_EXPORTS`, `TUNNEL_MTU=1260`; every node
+listens on the default `0.0.0.0:444`), links with join strings (*Mesh → Links*); every node
 links with all the others.
 
 Roll out the current commit (rebuilds and restarts; the previous image stays

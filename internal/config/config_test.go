@@ -142,3 +142,20 @@ func TestSiteName(t *testing.T) {
 		t.Fatalf("NODE_NAME wins: %q", c.SiteName())
 	}
 }
+
+func TestTunnelListenValues(t *testing.T) {
+	d, _ := Lookup("TUNNEL_LISTEN")
+	if d.Default != "0.0.0.0:444" {
+		t.Fatalf("default %q", d.Default)
+	}
+	for _, v := range []string{"off", "OFF", "none", "0.0.0.0:444", ":444", "0.0.0.0:444, tls://0.0.0.0:8444", "aead://10.0.0.1:9000"} {
+		if err := Validate(d, v); err != nil {
+			t.Errorf("%q: %v", v, err)
+		}
+	}
+	for _, v := range []string{"444", "0.0.0.0:444, tls://x", "0.0.0.0:70000"} {
+		if err := Validate(d, v); err == nil {
+			t.Errorf("%q accepted", v)
+		}
+	}
+}

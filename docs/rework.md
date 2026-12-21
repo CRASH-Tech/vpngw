@@ -533,7 +533,7 @@ today, and what A does with it.
 | portal / IKEv2 certificate | file, ACME or self-signed | out of scope (the deployment's job) |
 | `PORTAL_HOSTNAME`, `EMERGENCY_USER`, `EMERGENCY_PASS`, OIDC client | required, set by the operator | as now: names and credentials the operator must know |
 
-- [ ] A1 Listen by default: `TUNNEL_LISTEN` defaults to `0.0.0.0:444`,
+- [x] A1 Listen by default: `TUNNEL_LISTEN` defaults to `0.0.0.0:444`,
       `off` (or `none`) turns it off; the node runs without neighbours so
       it can be invited at once. Docs and the compose examples drop the
       setting.

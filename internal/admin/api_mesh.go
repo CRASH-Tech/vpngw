@@ -265,6 +265,7 @@ type apiSelf struct {
 	AddressAuto    bool             `json:"address_auto"`
 	Listen         []string         `json:"listen"`
 	ListenSetting  string           `json:"listen_setting"`
+	ListenFailed   []string         `json:"listen_failed"`
 	Public         []string         `json:"public"`
 	MTU            int              `json:"mtu"`
 	Transport      string           `json:"transport"`
@@ -320,7 +321,8 @@ func (a *Admin) meshSelf() apiSelf {
 	addr, auto := t.NodeAddress()
 	s := apiSelf{Name: t.SiteName(), Key: st.PublicKey, KeyFrom: "generated", Running: st.Running, Since: st.Since, Error: st.Error,
 		JoinError: st.JoinError, Address: addr.String(), AddressAuto: auto, Listen: []string{}, ListenSetting: a.Cfg.Str("TUNNEL_LISTEN"),
-		Public: []string{}, MTU: a.Cfg.Int("TUNNEL_MTU"), Transport: a.Cfg.Str("TUNNEL_TRANSPORT"), Transit: st.Info.Transit,
+		ListenFailed: orEmpty(st.Info.ListenFailed),
+		Public:       []string{}, MTU: a.Cfg.Int("TUNNEL_MTU"), Transport: a.Cfg.Str("TUNNEL_TRANSPORT"), Transit: st.Info.Transit,
 		Dropped: st.Info.Dropped, Exports: prefixStrings(t.Exports()), ExportsFrom: a.origin("TUNNEL_EXPORTS"), ACL: orEmpty(t.ACL()),
 		ACLFrom: a.origin("TUNNEL_EXPORT_ACL"), Routed: prefixStrings(a.Cfg.RoutedSources()), RoutedFrom: a.origin("ROUTED_SOURCES"),
 		LANRoutes: []apiLANRoute{}, SourceRoutes: []apiSourceRoute{}, RoutedProblems: orEmpty(t.RoutedProblems()),
@@ -558,11 +560,17 @@ func reason(r *mesh.Reason) *apiReason {
 	return &apiReason{r.Text, r.Err}
 }
 
+// listens reports whether this node accepts other nodes.
+func (a *Admin) listens() bool {
+	l, _ := a.Hooks.Tunnels.Listen()
+	return len(l) > 0
+}
+
 func (a *Admin) linksState() apiLinks {
 	t := a.Hooks.Tunnels
 	st := t.Status()
 	out := apiLinks{Node: t.SiteName(), Links: []apiLink{}, Rejects: []apiReject{}, Refused: st.Refused, Invites: []apiInvite{},
-		JoinError: st.JoinError, Listens: a.Cfg.Str("TUNNEL_LISTEN") != "", Transports: []string{"udp", "aead", "tls"},
+		JoinError: st.JoinError, Listens: a.listens(), Transports: []string{"udp", "aead", "tls"},
 		DefaultTransport: a.Cfg.Str("TUNNEL_TRANSPORT")}
 	if out.Refused == nil {
 		out.Refused = map[string]uint64{}

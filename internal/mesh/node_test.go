@@ -515,3 +515,36 @@ func TestClassify(t *testing.T) {
 		}
 	}
 }
+
+// A listen port that is taken stops a node, unless the listen address is
+// the default one (ListenSoft): then the node runs without that listener,
+// says why, and keeps the others.
+func TestListenSoft(t *testing.T) {
+	busy, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	taken := Endpoint{UDP, busy.LocalAddr().String()}
+	free := Endpoint{UDP, freePort(t, "udp")}
+
+	ds, logs := &devices{}, &logBuf{}
+	cfg := fastConfig("H", genKey(t), "10.255.7.1/32", ds, logs)
+	cfg.Listen = []Endpoint{taken}
+	n, err := New(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := n.Run(make(chan struct{})); err == nil || !strings.Contains(err.Error(), "listen") {
+		t.Fatalf("a taken port did not stop the node: %v", err)
+	}
+
+	tn := runNode(t, "S", "10.255.7.2/32", genKey(t), []Endpoint{taken, free}, nil, func(c *Config) { c.ListenSoft = true })
+	info := tn.Info()
+	if len(info.Listen) != 1 || info.Listen[0] != free {
+		t.Fatalf("listening on %v, want only %v", info.Listen, free)
+	}
+	if len(info.ListenFailed) != 1 || !strings.Contains(info.ListenFailed[0], taken.String()) {
+		t.Fatalf("failed listeners %v", info.ListenFailed)
+	}
+}

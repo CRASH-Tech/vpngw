@@ -14,8 +14,8 @@ Where this is heading is in [mesh.md](mesh.md).
 - A **link** is a tunnel between two neighbours. Only links are configured,
   usually with a join string (see *Joining*); by hand: the neighbour's
   public key and either its addresses (we connect to it; several are tried
-  in order, see *Link health*) or nothing (it connects to us; needs
-  `TUNNEL_LISTEN`).
+  in order, see *Link health*) or nothing (it connects to us; every node
+  accepts links on `0.0.0.0:444` unless `TUNNEL_LISTEN` says otherwise).
 - Every node **exports** what it offers to the mesh: `TUNNEL_EXPORTS`, its
   networks, and `0.0.0.0/0` if it is an internet exit;
   `TUNNEL_EXPORT_ACL` names the nodes that may use them (empty: all).
@@ -240,8 +240,9 @@ networks: balance, pin, deny, failover and failback).
 
 ## Joining
 
-A node that accepts links (`TUNNEL_LISTEN`, reachable at
-`TUNNEL_PUBLIC_ENDPOINTS` or `VPN_HOSTNAME`) invites another one with a
+A node that accepts links (every node does, on `0.0.0.0:444` by default:
+`TUNNEL_LISTEN`; reachable at `TUNNEL_PUBLIC_ENDPOINTS` or `VPN_HOSTNAME`)
+invites another one with a
 **join string**; nothing else is copied between the two:
 
 1. On the inviting node: *Mesh → Links → Invite a node* (valid for an
@@ -331,7 +332,7 @@ TUNNEL_PRIVATE_KEY=...            # optional; generated and kept encrypted when 
 TUNNEL_PSK=...                    # default PSK
 TUNNEL_TRANSPORT=udp              # udp | aead | tls, for addresses written without one
 TUNNEL_MTU=1320                   # see "MTU" below
-TUNNEL_LISTEN=0.0.0.0:444         # optional: let neighbours connect to us; several: 0.0.0.0:444, tls://0.0.0.0:8444
+TUNNEL_LISTEN=0.0.0.0:444         # default; where neighbours connect to us; several: 0.0.0.0:444, tls://0.0.0.0:8444; off: connect out only
 TUNNEL_PUBLIC_ENDPOINTS=...       # optional: how others reach us (default: VPN_HOSTNAME with the TUNNEL_LISTEN ports); in join strings
 TUNNEL_JOIN=vpngw-join:...        # optional: join the mesh through another node on start (see "Joining")
 TUNNEL_ADDRESS=                   # optional: overlay address (default 10.255.x.y from the key)

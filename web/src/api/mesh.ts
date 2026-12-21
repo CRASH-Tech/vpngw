@@ -262,6 +262,7 @@ export interface SelfNode {
   address_auto: boolean
   listen: string[]
   listen_setting: string
+  listen_failed: string[]
   public: string[]
   mtu: number
   transport: string

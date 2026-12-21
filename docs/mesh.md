@@ -69,7 +69,9 @@ means upgrading every node.
   ISPs) and an ordered list of transports, e.g. `udp` then `tls` when UDP is
   blocked. The dialer tries them in order and stays on the first that works;
   it moves back to a preferred one when it recovers.
-- Either side may dial; a node with `TUNNEL_LISTEN` accepts. Two nodes that
+- Either side may dial; every node accepts on `TUNNEL_LISTEN` (default
+  `0.0.0.0:444`; a port taken by something else is a problem, not a stop;
+  `off` turns it off). Two nodes that
   both listen keep one session (the one from the lower key wins).
 - **Probes** on the control channel about every second (with jitter): RTT,
   loss over the last 30 s. A link is *down* after `TUNNEL_DEAD_AFTER` (5 s)
@@ -315,7 +317,7 @@ other. A query to an unreachable node fails at once.
 Panel and environment stay equivalent, the environment fixed:
 
 ```sh
-TUNNEL_LISTEN=0.0.0.0:444
+TUNNEL_LISTEN=0.0.0.0:444                      # the default
 TUNNEL_PUBLIC_ENDPOINTS=gw1.example.com:444,gw1-isp2.example.com:444   # how others reach us
 TUNNEL_EXPORTS=10.6.0.0/16 0.0.0.0/0          # what we offer to the mesh
 TUNNEL_EXPORT_ACL=*                            # or node names

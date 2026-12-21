@@ -285,7 +285,7 @@ const since = (t?: string) => (t ? duration(Date.now() - Date.parse(t)) : '')
         <label class="field">
           <span class="font-medium">Its address</span>
           <input v-model="form.endpoint" class="input font-mono" placeholder="dc1.example.com:444, tls://dc1-backup.example.com:8444" />
-          <span class="text-xs text-slate-500">host:port if this node connects to it; several are tried in order. Empty if it connects here{{ d.listens ? '' : ' (needs TUNNEL_LISTEN)' }}.</span>
+          <span class="text-xs text-slate-500">host:port if this node connects to it; several are tried in order. Empty if it connects here{{ d.listens ? '' : ' (needs TUNNEL_LISTEN, now off)' }}.</span>
         </label>
         <label class="field md:col-span-2">
           <span class="font-medium">Its public key</span>
@@ -314,6 +314,6 @@ const since = (t?: string) => (t ? duration(Date.now() - Date.parse(t)) : '')
         </div>
       </form>
     </details>
-    <p class="mt-2 text-xs text-slate-500">Updated every 5 seconds. {{ session.info?.node }} listens {{ d.listens ? 'for neighbours' : 'for nobody (TUNNEL_LISTEN is empty)' }}.</p>
+    <p class="mt-2 text-xs text-slate-500">Updated every 5 seconds. {{ session.info?.node }} listens {{ d.listens ? 'for neighbours' : 'for nobody (TUNNEL_LISTEN is off)' }}.</p>
   </template>
 </template>

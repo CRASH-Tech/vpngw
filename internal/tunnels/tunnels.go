@@ -240,6 +240,9 @@ func envPeers() ([]Peer, []string) {
 func CheckEnv(cfg *config.Config, pools []netip.Prefix) []string {
 	peers, problems := envPeers()
 	for _, key := range []string{"TUNNEL_LISTEN", "TUNNEL_PUBLIC_ENDPOINTS"} {
+		if v := cfg.Str(key); key == "TUNNEL_LISTEN" && config.ListenOff(v) {
+			continue
+		}
 		if _, err := mesh.ParseEndpoints(cfg.Str(key), mesh.UDP); err != nil {
 			problems = append(problems, key+": "+err.Error())
 		}
@@ -605,9 +608,21 @@ func (m *Manager) PublicKey() string {
 	return k.Public().String()
 }
 
-// Listen returns where this node accepts neighbours (TUNNEL_LISTEN).
+// Listen returns where this node accepts neighbours: TUNNEL_LISTEN, by
+// default 0.0.0.0:444; nothing when it is off.
 func (m *Manager) Listen() ([]mesh.Endpoint, error) {
-	return mesh.ParseEndpoints(m.Cfg.Str("TUNNEL_LISTEN"), m.Cfg.Str("TUNNEL_TRANSPORT"))
+	v := m.Cfg.Str("TUNNEL_LISTEN")
+	if config.ListenOff(v) {
+		return nil, nil
+	}
+	return mesh.ParseEndpoints(v, m.Cfg.Str("TUNNEL_TRANSPORT"))
+}
+
+// listenDefault reports whether TUNNEL_LISTEN is not set (its default is
+// in use): then a port that cannot be opened does not stop the node.
+func (m *Manager) listenDefault() bool {
+	_, src := m.Cfg.Resolve("TUNNEL_LISTEN")
+	return src == config.SourceDefault
 }
 
 // PublicEndpoints is how other nodes reach this one: TUNNEL_PUBLIC_ENDPOINTS,
@@ -663,6 +678,7 @@ func (m *Manager) nodeConfig() (mesh.Config, error) {
 		MTU:        m.Cfg.Int("TUNNEL_MTU"),
 		FwMark:     fwMark,
 		Listen:     listen,
+		ListenSoft: m.listenDefault(),
 		TLSHost:    "www.microsoft.com",
 		MaxPad:     255,
 		Cover:      true,
@@ -705,7 +721,8 @@ func (m *Manager) meshPeers(peers []Peer) []mesh.PeerConfig {
 
 // Enabled reports whether a node is needed.
 func (m *Manager) Enabled() bool {
-	return len(m.Peers()) > 0 || m.Cfg.Str("TUNNEL_LISTEN") != ""
+	l, _ := m.Listen()
+	return len(m.Peers()) > 0 || len(l) > 0
 }
 
 func warnRPFilter() {

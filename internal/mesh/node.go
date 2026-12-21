@@ -35,6 +35,8 @@ type Node struct {
 	public  []string
 	sources Sources
 
+	listenFailed map[Endpoint]string // listeners that could not be opened (ListenSoft), why
+
 	transit atomic.Uint64 // bytes passed on for other nodes
 	dropped atomic.Uint64 // frames without a way on
 
@@ -184,6 +186,16 @@ func (n *Node) Run(stop <-chan struct{}) error {
 			c, err = n.listenStream(ep, errc)
 		}
 		if err != nil {
+			if n.cfg.ListenSoft {
+				n.cfg.Logf("listen %s: %v: this node does not accept links there", ep, err)
+				n.expMu.Lock()
+				if n.listenFailed == nil {
+					n.listenFailed = map[Endpoint]string{}
+				}
+				n.listenFailed[ep] = fmt.Sprintf("listen %s: %v", ep, err)
+				n.expMu.Unlock()
+				continue
+			}
 			return fmt.Errorf("listen %s: %w", ep, err)
 		}
 		closers = append(closers, c)
