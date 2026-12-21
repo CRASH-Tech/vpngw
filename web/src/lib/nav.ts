@@ -30,8 +30,8 @@ export const navGroups: NavGroup[] = [
     title: 'Access',
     icon: 'users',
     items: [
-      { route: 'sessions', title: 'Sessions', icon: 'broadcast', path: '/access/sessions', classic: '/admin', about: 'Live VPN sessions of this node and the whole mesh.' },
-      { route: 'users', title: 'Users', icon: 'users', path: '/access/users', classic: '/admin/users', about: 'Users with their networks, traffic, sessions and activity.' },
+      { route: 'sessions', title: 'Sessions', icon: 'broadcast', path: '/access/sessions', about: 'Live VPN sessions of this node and the whole mesh.' },
+      { route: 'users', title: 'Users', icon: 'users', path: '/access/users', about: 'Users with their networks, traffic, sessions and activity.' },
       { route: 'groups', title: 'Groups', icon: 'shield', path: '/access/groups', about: "Each IdP group's networks, pool, DNS, gateway, domains, policy and members; what-if for user@group." },
     ],
   },
@@ -54,7 +54,7 @@ export const navGroups: NavGroup[] = [
     items: [
       { route: 'services', title: 'Services', icon: 'machines', path: '/gateway/services', classic: '/admin/status', about: 'VPN daemons, the certificate, the identity provider, the database.' },
       { route: 'firewall', title: 'Firewall', icon: 'firewall', path: '/gateway/firewall', classic: '/admin/status', about: 'Counters, the ruleset and blocked addresses.' },
-      { route: 'journal', title: 'Journal', icon: 'audit', path: '/gateway/journal', classic: '/admin/audit', about: 'Sign-ins, sessions and admin actions.' },
+      { route: 'journal', title: 'Journal', icon: 'audit', path: '/gateway/journal', about: 'Sign-ins, sessions, refusals and admin actions.' },
     ],
   },
   {

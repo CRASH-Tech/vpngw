@@ -39,9 +39,11 @@ application generates it, starts the servers and reloads them.
   `TUNNEL_TRANSIT_DOMAINS`) sends only those sites through its `vpnGateway`. The gateway's DNS answers them with addresses of a routed pool
   and forwards their connections; other traffic stays outside the tunnel.
 - Emergency administrator that works for portal and all protocols without the IdP.
-- Admin panel: live sessions with traffic and rates (SSE), users and traffic
-  history with each login's networks and tunnels, journal with CSV export,
-  status, settings, manual config overrides, certificate upload.
+- Admin panel: live sessions with traffic and rates (SSE) and a check of
+  where a session's traffic goes, the sessions of every node of the mesh,
+  users and traffic history with each login's networks and tunnels, journal
+  with CSV export, search by user or address (Ctrl+K), status, settings,
+  manual config overrides, certificate upload.
 - Certificates: operator file (reloaded on change), upload in the panel,
   Let's Encrypt (HTTP-01) or a temporary self-signed certificate.
 
@@ -248,7 +250,7 @@ background; ECDHE is used until they are ready.
 - `templates/` — backend config templates, HTML pages and static assets.
 - `web/` — the new web UI (Vue 3, TypeScript, Vite, Tailwind 4, omni's theme),
   served at `/ui/` from `internal/ui` and talking to the JSON API under
-  `/api/` (`internal/admin/api.go`). It replaces the HTML pages stage by
+  `/api/` (`internal/admin/api.go`, `api_access.go`). It replaces the HTML pages stage by
   stage ([docs/rework.md](docs/rework.md)); a page not moved yet links to
   the classic one.
 

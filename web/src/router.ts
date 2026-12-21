@@ -6,7 +6,16 @@ import { navItems } from '@/lib/nav'
 const built: Record<string, () => Promise<unknown>> = {
   home: () => import('@/views/HomeView.vue'),
   problems: () => import('@/views/ProblemsView.vue'),
+  sessions: () => import('@/views/SessionsView.vue'),
+  users: () => import('@/views/UsersView.vue'),
+  journal: () => import('@/views/JournalView.vue'),
 }
+
+// Pages of one thing, under a page of the sidebar (which stays lit).
+const details: RouteRecordRaw[] = [
+  { path: 'access/sessions/:ip', name: 'session', component: () => import('@/views/SessionView.vue'), meta: { title: 'Session' } },
+  { path: 'access/users/:name', name: 'user', component: () => import('@/views/UserView.vue'), meta: { title: 'User' } },
+]
 
 // Every page of the sidebar; those not built yet say where they are for now.
 const pages: RouteRecordRaw[] = navItems.map((i) => ({
@@ -24,7 +33,7 @@ export const router = createRouter({
     {
       path: '/',
       component: () => import('@/views/ShellView.vue'),
-      children: [...pages, { path: ':rest(.*)*', name: 'not-found', component: () => import('@/views/NotFoundView.vue') }],
+      children: [...pages, ...details, { path: ':rest(.*)*', name: 'not-found', component: () => import('@/views/NotFoundView.vue') }],
     },
   ],
 })
@@ -49,5 +58,6 @@ router.beforeEach(async (to) => {
 
 router.afterEach((to) => {
   const node = session.info?.node ?? 'vpngw'
-  document.title = to.meta.title ? `${to.meta.title} · ${node}` : node
+  const what = to.params.name ?? to.params.ip ?? to.meta.title
+  document.title = what ? `${what} · ${node}` : node
 })

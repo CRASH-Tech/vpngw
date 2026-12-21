@@ -67,6 +67,7 @@ there.
 ## Tasks
 
 Done so far (2026-12-21): the plan, [addressing.md](addressing.md); N1; N2; U0;
+U1 (code; the lab check below is open);
 OpenVPN
 with an address outside its `server` subnet checked on Linux (works, see
 *Daemons*); the test cluster and the image registry checked (below).
@@ -189,9 +190,50 @@ with an address outside its `server` subnet checked on Linux (works, see
       203.0.113.77` is journaled from 203.0.113.77, one from vpn-test (not
       trusted) from 10.171.161.200; both settings reset afterwards.
 
-### U1, U2, N3, U3
+### U1 — Access
 
-As in the table above; break them into tasks when U0 is done.
+Home, Problems, Sessions, Users and Journal move to `/ui/`; the classic pages
+stay until U3. Users are addressed by name (`/ui/access/users/alice`).
+
+- [x] API, sessions: `GET /api/sessions` (this node's live sessions with
+      totals) and its stream; `GET /api/mesh/sessions` (every node's, and
+      why a node could not answer); `GET /api/sessions/{ip}` (the check:
+      the session, its firewall entry, where its traffic goes, `?dst=` for
+      another address); `POST /api/sessions/{ip}/disconnect`.
+- [x] API, users: `GET /api/users` (status, VPN groups, IdP check, live
+      sessions, traffic 24 h and 30 days); `GET /api/users/{name}` (identity,
+      logins with their networks and routing, live sessions);
+      `/traffic` (48 hours by hour, 30 days by day, empty buckets filled);
+      `/sessions` (history); `POST /api/users/{name}/revoke`,
+      `POST /api/users/revalidate`.
+- [x] API, journal: `GET /api/journal` (filters user, event, protocol,
+      text, from, to; pages by `before`; the event prefixes and protocols
+      for the filters) and `GET /api/journal.csv`.
+- [x] Home: this node's traffic (rate now, 48 hours by hour, from the
+      traffic table of all users), the nodes of the mesh up or down with
+      their sessions, pools; `GET /api/traffic`.
+- [x] Problems: users whose IdP checks fail (Users), profile warnings
+      (Users).
+- [x] UI parts: a sortable table, a confirmation dialog, notices after an
+      action, a traffic chart, a sign-in again when an action needs a recent
+      one.
+- [x] Sessions page: tab *This node* (live, filters user and protocol kept
+      in the address, totals, Check / Disconnect / Disconnect user), tab
+      *Mesh* (every node's sessions, nodes that did not answer); a session
+      page with the check.
+- [x] Users page (search, revalidate all) and a user page with tabs
+      overview, networks, traffic, sessions, activity.
+- [x] Journal page: filters in the address, older/newest, CSV, a user links
+      to their page.
+- [x] Search (Ctrl+K): users by name or e-mail, sessions by address or user.
+- [x] Tests: API (auth, CSRF, sessions, users, journal, traffic buckets),
+      UI helpers (vitest).
+- [ ] Lab: every page in both themes with real sessions (uishot.py),
+      disconnect and revoke from the new UI.
+
+### U2, N3, U3
+
+As in the table above; break them into tasks when U1 is done.
 
 ### A — Automatic by default
 

@@ -4,9 +4,11 @@ import { useRoute } from 'vue-router'
 import Icon from '@/components/Icon.vue'
 import NavBadge from '@/components/NavBadge.vue'
 import SearchDialog from '@/components/SearchDialog.vue'
+import ConfirmHost from '@/components/ConfirmHost.vue'
+import NotifyHost from '@/components/NotifyHost.vue'
 import { session, signOut } from '@/api/session'
 import { counts, followSummary, summary } from '@/api/summary'
-import { navGroups, sumCounts, type NavGroup } from '@/lib/nav'
+import { navGroups, sumCounts, type NavGroup, type NavItem } from '@/lib/nav'
 import { theme } from '@/lib/theme'
 
 const route = useRoute()
@@ -21,7 +23,10 @@ watch(folded, (f) => localStorage.setItem(FOLD_KEY, JSON.stringify(f)), { deep: 
 const toggle = (g: NavGroup) => {
   folded.value = folded.value.includes(g.id) ? folded.value.filter((x) => x !== g.id) : [...folded.value, g.id]
 }
-const isFolded = (g: NavGroup) => folded.value.includes(g.id) && !g.items.some((i) => i.route === route.name)
+// A page is lit on itself and on the pages of one of its things
+// (/access/users/alice under Users).
+const isActive = (i: NavItem) => (i.path === '/' ? route.path === '/' : route.path === i.path || route.path.startsWith(i.path + '/'))
+const isFolded = (g: NavGroup) => folded.value.includes(g.id) && !g.items.some(isActive)
 const sectionCounts = (g: NavGroup) => sumCounts(counts.value, g.items.map((i) => i.route))
 
 const initials = computed(() => {
@@ -99,9 +104,9 @@ const activeClass = '!bg-slate-200/70 !text-slate-900 dark:!bg-slate-800 dark:!t
             v-for="item in g.items"
             :key="item.route"
             :to="{ name: item.route }"
-            :class="linkClass"
-            :active-class="item.route === 'home' ? '' : activeClass"
-            :exact-active-class="activeClass"
+            :class="[linkClass, isActive(item) ? activeClass : '']"
+            active-class=""
+            exact-active-class=""
           >
             <Icon :name="item.icon" />
             <span class="truncate">{{ item.title }}</span>
@@ -129,5 +134,7 @@ const activeClass = '!bg-slate-200/70 !text-slate-900 dark:!bg-slate-800 dark:!t
       <RouterView />
     </main>
     <SearchDialog v-if="searching" @close="searching = false" />
+    <ConfirmHost />
+    <NotifyHost />
   </div>
 </template>

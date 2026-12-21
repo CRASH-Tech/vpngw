@@ -16,12 +16,24 @@ export interface Pool {
   size: number
 }
 
+export interface NodeBrief {
+  name: string
+  self?: boolean
+  reachable: boolean
+  sessions: number
+  version?: string
+  hops?: number
+}
+
 export interface Summary {
   node: string
   version: string
   time: string
   sessions: number
+  rate_in: number
+  rate_out: number
   nodes: { total: number; up: number }
+  node_list: NodeBrief[]
   links: { up: number; degraded: number; down: number }
   pools: Pool[]
   problems: Problem[]

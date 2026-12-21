@@ -1,28 +1,28 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRouter, type RouteLocationRaw } from 'vue-router'
 import Icon from './Icon.vue'
 import { navGroups } from '@/lib/nav'
+import { api } from '@/api/client'
+import { access, type LiveSessions, type User } from '@/api/access'
+import { searchResults, type SearchResult } from '@/lib/search'
 
-// Search (Ctrl K): pages for now; addresses, sessions, users, nodes and
-// networks join as their pages move here.
+// Search (Ctrl K): pages, users by name or e-mail, this node's sessions by
+// address or user. Nodes and networks join with their pages.
 const emit = defineEmits<{ close: [] }>()
 const router = useRouter()
 const q = ref('')
 const input = ref<HTMLInputElement>()
 const selected = ref(0)
+const users = ref<User[]>([])
+const sessions = ref<LiveSessions['sessions']>([])
 
-const results = computed(() => {
-  const s = q.value.trim().toLowerCase()
-  return navGroups
-    .flatMap((g) => g.items.map((i) => ({ ...i, section: g.title ?? '' })))
-    .filter((i) => !s || `${i.section} ${i.title} ${i.about ?? ''}`.toLowerCase().includes(s))
-})
+const results = computed<SearchResult[]>(() => searchResults(q.value, navGroups, users.value, sessions.value))
 
 function go(i: number) {
   const r = results.value[i]
   if (!r) return
-  void router.push({ name: r.route })
+  void router.push(r.to as RouteLocationRaw)
   emit('close')
 }
 
@@ -40,7 +40,11 @@ function onKey(e: KeyboardEvent) {
   }
 }
 
-onMounted(() => nextTick(() => input.value?.focus()))
+onMounted(() => {
+  void nextTick(() => input.value?.focus())
+  access.users().then((r) => (users.value = r.users), () => {})
+  api.get<LiveSessions>('/api/sessions').then((r) => (sessions.value = r.sessions), () => {})
+})
 </script>
 
 <template>
@@ -52,25 +56,25 @@ onMounted(() => nextTick(() => input.value?.focus()))
           ref="input"
           v-model="q"
           class="w-full bg-transparent py-3 text-sm outline-none"
-          placeholder="Find a page…"
-          aria-label="Find a page"
+          placeholder="A page, user or address…"
+          aria-label="Search"
           @input="selected = 0"
           @keydown="onKey"
         />
         <kbd class="text-xs text-slate-400">Esc</kbd>
       </div>
-      <ul class="max-h-80 overflow-y-auto py-1">
+      <ul class="max-h-96 overflow-y-auto py-1">
         <li
           v-for="(r, i) in results"
-          :key="r.route"
+          :key="r.key"
           class="flex cursor-pointer items-center gap-3 px-3 py-2 text-sm"
           :class="i === selected ? '!bg-slate-200/70 dark:!bg-slate-800' : ''"
           @mousemove="selected = i"
           @click="go(i)"
         >
-          <Icon :name="r.icon" class="text-slate-400" />
-          <span class="font-medium">{{ r.title }}</span>
-          <span class="text-xs text-slate-500">{{ r.section }}</span>
+          <Icon :name="r.icon" class="shrink-0 text-slate-400" />
+          <span class="truncate font-medium" :class="r.mono ? 'font-mono' : ''">{{ r.title }}</span>
+          <span class="truncate text-xs text-slate-500">{{ r.hint }}</span>
         </li>
         <li v-if="!results.length" class="px-3 py-6 text-center text-sm text-slate-500">Nothing found</li>
       </ul>

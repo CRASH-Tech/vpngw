@@ -24,3 +24,36 @@ export function duration(ms: number): string {
   if (s < 48 * 3600) return `${Math.floor(s / 3600)}h ${Math.floor(s / 60) % 60}m`
   return `${Math.floor(s / 86400)}d ${Math.floor(s / 3600) % 24}h`
 }
+
+// rate: bytes per second, "0 B/s", "1.2 MiB/s".
+export function rate(bps: number): string {
+  return `${bytes(Math.round(bps))}/s`
+}
+
+// ago: how long ago a time was, "45s ago"; "" for none.
+export function ago(iso: string | undefined, now = Date.now()): string {
+  if (!iso) return ''
+  const ms = now - Date.parse(iso)
+  return ms < 0 ? `in ${duration(-ms)}` : `${duration(ms)} ago`
+}
+
+const pad = (n: number) => String(n).padStart(2, '0')
+
+// when: a time in the browser's zone, "2026-12-21 15:04"; "" for none.
+export function when(iso: string | undefined): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+// utc: the full time in UTC, for a tooltip.
+export function utc(iso: string | undefined): string {
+  return iso ? new Date(iso).toISOString().replace('T', ' ').replace(/\.\d+Z$/, ' UTC') : ''
+}
+
+const protocols: Record<string, string> = { anyconnect: 'AnyConnect', openvpn: 'OpenVPN', ikev2: 'IKEv2' }
+
+// proto: the name of a VPN protocol.
+export function proto(id: string): string {
+  return protocols[id] ?? id
+}

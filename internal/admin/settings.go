@@ -264,13 +264,13 @@ type chartData struct {
 	Max   int64
 }
 
-// chart lays out an SVG bar chart (viewBox 0 0 600 150).
-func chart(points []store.TrafficPoint, n int, step time.Duration) chartData {
+// series fills the last n buckets of step (an hour, or a UTC day), the
+// current one last; buckets without traffic are zero.
+func series(points []store.TrafficPoint, n int, step time.Duration, now time.Time) []store.TrafficPoint {
 	byTS := map[int64]store.TrafficPoint{}
 	for _, p := range points {
 		byTS[p.TS.Unix()] = p
 	}
-	now := time.Now()
 	var start time.Time
 	if step == time.Hour {
 		start = now.Truncate(time.Hour).Add(-time.Duration(n-1) * time.Hour)
@@ -278,18 +278,26 @@ func chart(points []store.TrafficPoint, n int, step time.Duration) chartData {
 		y, mo, d := now.UTC().Date()
 		start = time.Date(y, mo, d, 0, 0, 0, 0, time.UTC).AddDate(0, 0, -(n - 1))
 	}
-	var cd chartData
 	vals := make([]store.TrafficPoint, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		ts := start.Add(time.Duration(i) * step)
 		if step != time.Hour {
 			ts = start.AddDate(0, 0, i)
 		}
 		vals[i] = byTS[ts.Unix()]
 		vals[i].TS = ts
-		cd.Max = max(cd.Max, vals[i].RX, vals[i].TX)
-		cd.Total[0] += vals[i].RX
-		cd.Total[1] += vals[i].TX
+	}
+	return vals
+}
+
+// chart lays out an SVG bar chart (viewBox 0 0 600 150).
+func chart(points []store.TrafficPoint, n int, step time.Duration) chartData {
+	var cd chartData
+	vals := series(points, n, step, time.Now())
+	for _, v := range vals {
+		cd.Max = max(cd.Max, v.RX, v.TX)
+		cd.Total[0] += v.RX
+		cd.Total[1] += v.TX
 	}
 	w := 600.0 / float64(n)
 	for i, v := range vals {

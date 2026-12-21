@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"vpngw/internal/config"
@@ -49,6 +50,10 @@ type Hooks struct {
 type Admin struct {
 	*portal.Server
 	Hooks Hooks
+
+	upMu   sync.Mutex // userProblems, cached
+	upAt   time.Time
+	upList []Problem
 }
 
 // Register adds admin routes to the portal mux.

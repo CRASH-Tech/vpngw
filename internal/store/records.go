@@ -232,6 +232,27 @@ func (s *Store) Traffic(userID int64, bucket string, since time.Time) ([]Traffic
 	return out, rows.Err()
 }
 
+// TrafficAll returns buckets ("hour" or "day") since a time, summed over
+// every user: the traffic of this node's VPN clients.
+func (s *Store) TrafficAll(bucket string, since time.Time) ([]TrafficPoint, error) {
+	rows, err := s.db.Query(`SELECT ts, SUM(rx), SUM(tx) FROM traffic WHERE bucket=? AND ts >= ? GROUP BY ts ORDER BY ts`, bucket, since.Unix())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []TrafficPoint
+	for rows.Next() {
+		var p TrafficPoint
+		var ts int64
+		if err := rows.Scan(&ts, &p.RX, &p.TX); err != nil {
+			return nil, err
+		}
+		p.TS = tm(ts)
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
 // TrafficTotals returns rx/tx sums per user since a time (hour buckets).
 func (s *Store) TrafficTotals(since time.Time) (map[int64][2]int64, error) {
 	rows, err := s.db.Query(`SELECT user_id, SUM(rx), SUM(tx) FROM traffic WHERE bucket='hour' AND ts >= ? GROUP BY user_id`, since.Truncate(time.Hour).Unix())

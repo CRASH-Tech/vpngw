@@ -1,0 +1,216 @@
+import { api } from './client'
+
+// Access in the API (internal/admin/api_access.go): sessions, users, the
+// journal, traffic.
+
+export interface LiveSession {
+  user: string
+  email?: string
+  login: string
+  group?: string
+  emergency?: boolean
+  proto: string
+  addr: string
+  from: string
+  state: string // active, or pending while the client connects
+  since?: string
+  created: string
+  in: number // from the client
+  out: number
+  rate_in: number
+  rate_out: number
+  profile?: string
+  gateway?: string
+  networks: string[]
+  full_tunnel?: boolean
+  widened?: boolean
+}
+
+export interface Totals {
+  count: number
+  in: number
+  out: number
+  rate_in: number
+  rate_out: number
+}
+
+export interface LiveSessions {
+  sessions: LiveSession[]
+  totals: Totals
+}
+
+export interface MeshSession {
+  node: string
+  user: string
+  login?: string
+  group?: string
+  proto: string
+  addr: string
+  from?: string
+  since: string
+  in: number
+  out: number
+  rate_in: number
+  rate_out: number
+}
+
+export interface MeshSessions {
+  sessions: MeshSession[]
+  errors: Record<string, string>
+}
+
+export interface DestCheck {
+  addr: string
+  net?: string
+  label: string
+  domain?: string
+  allowed: boolean
+  node?: string
+  node_up?: boolean
+  node_rx?: string
+  ok: boolean
+  verdict?: string
+  path: string
+  note?: string
+  tech: string
+}
+
+export interface SessionCheck {
+  session: LiveSession
+  firewall: { present: boolean; chain?: string; mark?: string; accepted?: string; error?: string }
+  dests: DestCheck[]
+  gateway: string
+  counters: { name: string; packets: number }[]
+  dns: string[]
+  domains?: { include: string[]; except?: string[]; upstream?: string[] }
+}
+
+export interface User {
+  name: string
+  email?: string
+  full_name?: string
+  admin?: boolean
+  status: 'active' | 'revoked' | 'none'
+  groups: string[]
+  last_check?: string
+  last_check_ok?: string
+  last_check_error?: string
+  idp_fail_since?: string
+  last_login?: string
+  sessions: number
+  day: [number, number]
+  month: [number, number]
+}
+
+export interface Profile {
+  id: string
+  networks: string[]
+  full_tunnel?: boolean
+  gateway?: string
+  dns: string[]
+  domain?: string
+  domains?: string[]
+  except?: string[]
+  upstream?: string[]
+  domain_pool?: string
+  client_pool?: string
+  warnings?: string[]
+}
+
+export interface Login {
+  login: string
+  group?: string
+  plain?: boolean
+  error?: string
+  profile?: Profile
+  via: string[]
+  default: string
+  widened?: Record<string, number>
+}
+
+export interface UserDetail extends User {
+  sub: string
+  password_issued?: string
+  session_ends?: string
+  idp_groups: string[]
+  logins: Login[]
+  live: LiveSession[]
+  claim?: string
+}
+
+export interface TrafficBucket {
+  ts: string
+  in: number
+  out: number
+}
+
+export interface TrafficSeries {
+  hours: TrafficBucket[]
+  days: TrafficBucket[]
+}
+
+export interface PastSession {
+  proto: string
+  login: string
+  addr: string
+  from: string
+  start: string
+  end?: string
+  in: number
+  out: number
+  reason?: string
+}
+
+export interface JournalEntry {
+  id: number
+  time: string
+  level: string
+  event: string
+  actor?: string
+  user?: string
+  proto?: string
+  ip?: string
+  message: string
+}
+
+export interface JournalPage {
+  entries: JournalEntry[]
+  before?: number
+  events: string[]
+  protocols: string[]
+}
+
+export interface Message {
+  message: string
+}
+
+const u = (name: string) => `/api/users/${encodeURIComponent(name)}`
+
+export const access = {
+  meshSessions: () => api.get<MeshSessions>('/api/mesh/sessions'),
+  check: (ip: string, dst = '') => api.get<SessionCheck>(`/api/sessions/${encodeURIComponent(ip)}${dst ? `?dst=${encodeURIComponent(dst)}` : ''}`),
+  disconnect: (ip: string) => api.post<Message>(`/api/sessions/${encodeURIComponent(ip)}/disconnect`),
+  users: () => api.get<{ users: User[] }>('/api/users'),
+  user: (name: string) => api.get<UserDetail>(u(name)),
+  userTraffic: (name: string) => api.get<TrafficSeries>(`${u(name)}/traffic`),
+  userSessions: (name: string) => api.get<{ sessions: PastSession[] }>(`${u(name)}/sessions`),
+  revoke: (name: string) => api.post<Message>(`${u(name)}/revoke`),
+  revalidate: () => api.post<Message>('/api/users/revalidate'),
+  journal: (query: string) => api.get<JournalPage>(`/api/journal${query ? `?${query}` : ''}`),
+  traffic: () => api.get<TrafficSeries>('/api/traffic'),
+}
+
+// The journal's filters, as the address and the API take them.
+export const journalFilters = ['user', 'event', 'protocol', 'q', 'since', 'until'] as const
+export type JournalFilter = (typeof journalFilters)[number]
+
+// journalQuery builds the API query of the filters set (and a page).
+export function journalQuery(f: Partial<Record<JournalFilter, string>>, before?: number): string {
+  const q = new URLSearchParams()
+  for (const k of journalFilters) {
+    const v = f[k]?.trim()
+    if (v) q.set(k, v)
+  }
+  if (before) q.set('before', String(before))
+  return q.toString()
+}

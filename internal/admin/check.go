@@ -39,24 +39,34 @@ func (a *Admin) counters() map[string][2]uint64 {
 
 // destCheck is how one destination of a session is handled.
 type destCheck struct {
-	Addr    netip.Addr   // address the route is looked up for
-	Net     netip.Prefix // network shown (zero: the address itself)
-	Label   string
-	Domain  string // a vpnDomains name; Addr is its real address
-	Allowed bool
-	Route   firewall.RouteDiag
-	Site    string // tunnel site the route uses
-	SiteUp  bool
-	SiteRx  time.Time // last packet from the site
-	OK      bool
-	Verdict string // the problem, if any
-	Path    string // where the packet goes, in words
-	Note    string // detail under the path
-	Tech    string // kernel route, as a tooltip
+	Addr    netip.Addr         `json:"addr"`         // address the route is looked up for
+	Net     netip.Prefix       `json:"net,omitzero"` // network shown (zero: the address itself)
+	Label   string             `json:"label"`
+	Domain  string             `json:"domain,omitempty"` // a vpnDomains name; Addr is its real address
+	Allowed bool               `json:"allowed"`
+	Route   firewall.RouteDiag `json:"-"`
+	Site    string             `json:"node,omitempty"` // mesh node the route uses
+	SiteUp  bool               `json:"node_up,omitempty"`
+	SiteRx  time.Time          `json:"node_rx,omitzero"` // last packet from the node
+	OK      bool               `json:"ok"`
+	Verdict string             `json:"verdict,omitempty"` // the problem, if any
+	Path    string             `json:"path"`              // where the packet goes, in words
+	Note    string             `json:"note,omitempty"`    // detail under the path
+	Tech    string             `json:"tech"`              // kernel route, as a tooltip
 }
 
-// sessionCheck shows, for one live session, the kernel's firewall entry
-// and where its traffic to a few destinations goes, with a verdict each.
+// checkResult is how one live session is handled: the kernel's firewall
+// entry and where its traffic to a few destinations goes, with a verdict
+// each.
+type checkResult struct {
+	S        core.Session
+	FW       firewall.SessionDiag
+	Dests    []destCheck
+	Gateway  string // where the internet goes
+	Counters map[string][2]uint64
+}
+
+// sessionCheck is the classic page of checkSession.
 func (a *Admin) sessionCheck(w http.ResponseWriter, r *http.Request) {
 	ip := core.AddrFromString(r.URL.Query().Get("ip"))
 	s, ok := a.Core.SessionByIP(ip)
@@ -64,9 +74,18 @@ func (a *Admin) sessionCheck(w http.ResponseWriter, r *http.Request) {
 		a.Error(w, r, http.StatusNotFound, "No active session with this address.")
 		return
 	}
+	c := a.checkSession(s, r.URL.Query().Get("dst"))
+	a.Render(w, r, http.StatusOK, "admin_session_check", &portal.Page{Title: "Check " + ip.String(), Nav: "sessions", Data: map[string]any{
+		"S": s, "FW": c.FW, "Dests": c.Dests, "Gateway": c.Gateway, "Counters": c.Counters, "Dst": r.URL.Query().Get("dst"),
+	}})
+}
+
+// checkSession checks a live session; dst is one more address to check.
+func (a *Admin) checkSession(s core.Session, dst string) checkResult {
+	ip := s.VPNIP
 	fw := a.Core.FW.DiagnoseSession(ip)
 	var dests []destCheck
-	if d := core.AddrFromString(r.URL.Query().Get("dst")); d.IsValid() && d.Is4() {
+	if d := core.AddrFromString(dst); d.IsValid() && d.Is4() {
 		dests = append(dests, destCheck{Addr: d, Label: "requested"})
 	}
 	if s.Profile.FullTunnel {
@@ -214,7 +233,5 @@ func (a *Admin) sessionCheck(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	a.Render(w, r, http.StatusOK, "admin_session_check", &portal.Page{Title: "Check " + ip.String(), Nav: "sessions", Data: map[string]any{
-		"S": s, "FW": fw, "Dests": dests, "Gateway": gw, "Counters": a.counters(), "Dst": r.URL.Query().Get("dst"),
-	}})
+	return checkResult{S: s, FW: fw, Dests: dests, Gateway: gw, Counters: a.counters()}
 }

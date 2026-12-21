@@ -1,0 +1,598 @@
+package admin
+
+import (
+	"fmt"
+	"net/http"
+	"net/netip"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"vpngw/internal/config"
+	"vpngw/internal/core"
+	"vpngw/internal/policy"
+	"vpngw/internal/portal"
+	"vpngw/internal/store"
+	"vpngw/internal/tunnels"
+)
+
+// Access in the JSON API: sessions, users, the journal, this node's traffic.
+
+func (a *Admin) registerAccessAPI() {
+	m := a.Mux
+	m.HandleFunc("GET /api/sessions", a.api(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, a.liveSessions()) }))
+	m.HandleFunc("GET /api/sessions/stream", a.api(func(w http.ResponseWriter, r *http.Request) {
+		stream(w, r, 5*time.Second, "sessions", func() (any, error) { return a.liveSessions(), nil })
+	}))
+	m.HandleFunc("GET /api/sessions/{ip}", a.api(a.apiSessionCheck))
+	m.HandleFunc("POST /api/sessions/{ip}/disconnect", a.api(a.apiDisconnect))
+	m.HandleFunc("GET /api/mesh/sessions", a.api(a.apiMeshSessions))
+	m.HandleFunc("GET /api/users", a.api(a.apiUsers))
+	m.HandleFunc("POST /api/users/revalidate", a.api(a.apiRevalidate))
+	m.HandleFunc("GET /api/users/{name}", a.api(a.apiUser))
+	m.HandleFunc("GET /api/users/{name}/traffic", a.api(a.apiUserTraffic))
+	m.HandleFunc("GET /api/users/{name}/sessions", a.api(a.apiUserSessions))
+	m.HandleFunc("POST /api/users/{name}/revoke", a.api(a.apiRevoke))
+	m.HandleFunc("GET /api/journal", a.api(a.apiJournal))
+	m.HandleFunc("GET /api/journal.csv", a.api(a.auditCSV))
+	m.HandleFunc("GET /api/traffic", a.api(a.apiTraffic))
+}
+
+// --- sessions ---
+
+// LiveSession is a VPN session of this node.
+type LiveSession struct {
+	User       string    `json:"user"`
+	Email      string    `json:"email,omitempty"`
+	Login      string    `json:"login"`
+	Group      string    `json:"group,omitempty"`
+	Emergency  bool      `json:"emergency,omitempty"`
+	Protocol   string    `json:"proto"`
+	Addr       string    `json:"addr"`
+	From       string    `json:"from"`
+	State      string    `json:"state"` // active, or pending while the client connects
+	Since      time.Time `json:"since,omitzero"`
+	Created    time.Time `json:"created"`
+	In         uint64    `json:"in"` // from the client
+	Out        uint64    `json:"out"`
+	RateIn     float64   `json:"rate_in"`
+	RateOut    float64   `json:"rate_out"`
+	Profile    string    `json:"profile,omitempty"`
+	Gateway    string    `json:"gateway,omitempty"`
+	Networks   []string  `json:"networks"`
+	FullTunnel bool      `json:"full_tunnel,omitempty"`
+	Widened    bool      `json:"widened,omitempty"` // the profile grew: new routes after a reconnect
+}
+
+func liveSession(s core.Session) LiveSession {
+	out := LiveSession{User: s.Username, Email: s.Email, Login: s.Login, Group: s.Group, Emergency: s.Emergency, Protocol: s.Protocol,
+		Addr: s.VPNIP.String(), From: s.ClientIP, State: s.State, Created: s.CreatedAt, In: s.BytesIn, Out: s.BytesOut,
+		RateIn: s.RateIn, RateOut: s.RateOut, Networks: []string{}, Widened: s.RoutesWidened}
+	if s.State == "active" {
+		out.Since = s.StartedAt
+	}
+	if p := s.Profile; p != nil {
+		out.Profile, out.Gateway, out.FullTunnel = p.ID, p.Gateway, p.FullTunnel
+		out.Networks = prefixStrings(p.Networks())
+	}
+	return out
+}
+
+func prefixStrings(ps []netip.Prefix) []string {
+	out := make([]string, len(ps))
+	for i, p := range ps {
+		out[i] = p.String()
+	}
+	return out
+}
+
+// Totals of a list of sessions.
+type Totals struct {
+	Count   int     `json:"count"`
+	In      uint64  `json:"in"`
+	Out     uint64  `json:"out"`
+	RateIn  float64 `json:"rate_in"`
+	RateOut float64 `json:"rate_out"`
+}
+
+type liveSessions struct {
+	Sessions []LiveSession `json:"sessions"`
+	Totals   Totals        `json:"totals"`
+}
+
+func (a *Admin) liveSessions() liveSessions {
+	out := liveSessions{Sessions: []LiveSession{}}
+	if a.Core == nil {
+		return out
+	}
+	for _, s := range a.Core.Sessions() {
+		out.Sessions = append(out.Sessions, liveSession(s))
+		out.Totals.Count++
+		out.Totals.In += s.BytesIn
+		out.Totals.Out += s.BytesOut
+		out.Totals.RateIn += s.RateIn
+		out.Totals.RateOut += s.RateOut
+	}
+	return out
+}
+
+type apiCheck struct {
+	Session  LiveSession     `json:"session"`
+	Firewall apiFirewall     `json:"firewall"`
+	Dests    []destCheck     `json:"dests"`
+	Gateway  string          `json:"gateway"` // where the internet goes
+	Counters []apiCounter    `json:"counters"`
+	DNS      []string        `json:"dns"`
+	Domains  *apiDomainNames `json:"domains,omitempty"`
+}
+
+type apiFirewall struct {
+	Present  bool   `json:"present"`
+	Chain    string `json:"chain,omitempty"`
+	Mark     string `json:"mark,omitempty"`
+	Accepted string `json:"accepted,omitempty"` // all sessions of the profile
+	Error    string `json:"error,omitempty"`
+}
+
+type apiCounter struct {
+	Name    string `json:"name"`
+	Packets uint64 `json:"packets"`
+}
+
+type apiDomainNames struct {
+	Include  []string `json:"include"`
+	Except   []string `json:"except,omitempty"`
+	Upstream []string `json:"upstream,omitempty"` // empty: this gateway's resolvers
+}
+
+func (a *Admin) apiSessionCheck(w http.ResponseWriter, r *http.Request) {
+	ip, err := netip.ParseAddr(r.PathValue("ip"))
+	if err != nil {
+		apiError(w, http.StatusBadRequest, "not an address: "+r.PathValue("ip"))
+		return
+	}
+	s, ok := a.Core.SessionByIP(ip)
+	if !ok {
+		apiError(w, http.StatusNotFound, "no session with the address "+ip.String()+" on this node")
+		return
+	}
+	c := a.checkSession(s, r.URL.Query().Get("dst"))
+	out := apiCheck{Session: liveSession(s), Dests: c.Dests, Gateway: c.Gateway, Counters: []apiCounter{}, DNS: []string{},
+		Firewall: apiFirewall{c.FW.InFirewall, c.FW.Chain, c.FW.Mark, c.FW.Accepted, c.FW.Error}}
+	if out.Dests == nil {
+		out.Dests = []destCheck{}
+	}
+	for k, v := range c.Counters {
+		out.Counters = append(out.Counters, apiCounter{k, v[0]})
+	}
+	sort.Slice(out.Counters, func(i, j int) bool { return out.Counters[i].Name < out.Counters[j].Name })
+	if p := s.Profile; p != nil {
+		for _, d := range p.DNS {
+			out.DNS = append(out.DNS, d.String())
+		}
+		if len(p.Domains) > 0 {
+			out.Domains = &apiDomainNames{Include: p.DomainLabels(), Except: p.ExceptLabels()}
+			for _, u := range p.Upstream {
+				out.Domains.Upstream = append(out.Domains.Upstream, u.String())
+			}
+		}
+	}
+	writeJSON(w, out)
+}
+
+func (a *Admin) apiDisconnect(w http.ResponseWriter, r *http.Request) {
+	ip, err := netip.ParseAddr(r.PathValue("ip"))
+	if err != nil {
+		apiError(w, http.StatusBadRequest, "not an address: "+r.PathValue("ip"))
+		return
+	}
+	if err := a.Core.Disconnect(ip, "disconnected by administrator", a.actor(r)); err != nil {
+		apiError(w, http.StatusNotFound, "disconnect "+ip.String()+": "+err.Error())
+		return
+	}
+	writeJSON(w, map[string]string{"message": "Session " + ip.String() + " disconnected."})
+}
+
+type meshSessions struct {
+	Sessions []tunnels.MeshSession `json:"sessions"`
+	Errors   map[string]string     `json:"errors"` // node: why it did not answer
+}
+
+func (a *Admin) apiMeshSessions(w http.ResponseWriter, r *http.Request) {
+	out := meshSessions{Sessions: []tunnels.MeshSession{}, Errors: map[string]string{}}
+	if a.Hooks.Tunnels != nil {
+		list, errs := a.Hooks.Tunnels.MeshSessions(r.Context())
+		if list != nil {
+			out.Sessions = list
+		}
+		if errs != nil {
+			out.Errors = errs
+		}
+	}
+	writeJSON(w, out)
+}
+
+// --- users ---
+
+// APIUser is a user as the list shows it.
+type APIUser struct {
+	Name           string    `json:"name"`
+	Email          string    `json:"email,omitempty"`
+	FullName       string    `json:"full_name,omitempty"`
+	Admin          bool      `json:"admin,omitempty"`
+	Status         string    `json:"status"` // active, revoked, or none (no password yet)
+	Groups         []string  `json:"groups"` // VPN groups
+	LastCheck      time.Time `json:"last_check,omitzero"`
+	LastCheckOK    time.Time `json:"last_check_ok,omitzero"`
+	LastCheckError string    `json:"last_check_error,omitempty"`
+	IdPFailSince   time.Time `json:"idp_fail_since,omitzero"`
+	LastLogin      time.Time `json:"last_login,omitzero"`
+	Sessions       int       `json:"sessions"`
+	Day            [2]int64  `json:"day"`   // received, sent in 24 hours
+	Month          [2]int64  `json:"month"` // in 30 days
+}
+
+func (a *Admin) apiUserOf(u *store.User) APIUser {
+	status := u.Status
+	if status != store.StatusActive && status != store.StatusRevoked {
+		status = "none"
+	}
+	groups := a.Core.VPNGroups(u)
+	if groups == nil {
+		groups = []string{}
+	}
+	return APIUser{Name: u.Username, Email: u.Email, FullName: u.Name, Admin: u.IsAdmin, Status: status, Groups: groups,
+		LastCheck: u.LastCheckAt, LastCheckOK: u.LastCheckOKAt, LastCheckError: u.LastCheckError, IdPFailSince: u.IdPFailSince,
+		LastLogin: u.LastLoginAt}
+}
+
+func (a *Admin) apiUsers(w http.ResponseWriter, r *http.Request) {
+	users, err := a.Store.Users()
+	if err != nil {
+		apiError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	now := time.Now()
+	day, _ := a.Store.TrafficTotals(now.Add(-24 * time.Hour))
+	month, _ := a.Store.TrafficTotals(now.Add(-30 * 24 * time.Hour))
+	active := map[int64]int{}
+	for _, s := range a.Core.Sessions() {
+		active[s.UserID]++
+	}
+	out := []APIUser{}
+	for _, u := range users {
+		au := a.apiUserOf(u)
+		au.Sessions, au.Day, au.Month = active[u.ID], day[u.ID], month[u.ID]
+		out = append(out, au)
+	}
+	writeJSON(w, map[string]any{"users": out})
+}
+
+// userByName finds the user of the path, or answers 404.
+func (a *Admin) userByName(w http.ResponseWriter, r *http.Request) *store.User {
+	u, err := a.Store.UserByUsername(r.PathValue("name"))
+	if err != nil {
+		if store.IsNotFound(err) {
+			apiError(w, http.StatusNotFound, "no user "+r.PathValue("name"))
+		} else {
+			apiError(w, http.StatusInternalServerError, err.Error())
+		}
+		return nil
+	}
+	return u
+}
+
+// APIUserDetail is one user: identity, logins, live sessions.
+type APIUserDetail struct {
+	APIUser
+	Sub         string        `json:"sub"`
+	PwIssued    time.Time     `json:"password_issued,omitzero"`
+	SessionEnds time.Time     `json:"session_ends,omitzero"` // the IdP session (refresh token)
+	IdPGroups   []string      `json:"idp_groups"`
+	Logins      []APILogin    `json:"logins"`
+	Live        []LiveSession `json:"live"`
+	Claim       string        `json:"claim,omitempty"` // the routes claim, indented
+}
+
+// APILogin is a VPN login of a user and where its traffic goes.
+type APILogin struct {
+	Login   string      `json:"login"`
+	Group   string      `json:"group,omitempty"`
+	Plain   bool        `json:"plain,omitempty"` // without @group
+	Error   string      `json:"error,omitempty"`
+	Profile *apiProfile `json:"profile,omitempty"`
+	Via     []string    `json:"via"`     // its networks behind mesh nodes
+	Default string      `json:"default"` // where everything else goes
+	// Widened: routes (or IKEv2 selectors) per protocol after widening, when
+	// the protocol's limit is exceeded.
+	Widened map[string]int `json:"widened,omitempty"`
+}
+
+type apiProfile struct {
+	ID         string   `json:"id"`
+	Networks   []string `json:"networks"`
+	FullTunnel bool     `json:"full_tunnel,omitempty"`
+	Gateway    string   `json:"gateway,omitempty"`
+	DNS        []string `json:"dns"`
+	Domain     string   `json:"domain,omitempty"` // DNS search domain
+	Domains    []string `json:"domains,omitempty"`
+	Except     []string `json:"except,omitempty"`
+	Upstream   []string `json:"upstream,omitempty"`
+	DomainPool string   `json:"domain_pool,omitempty"`
+	ClientPool string   `json:"client_pool,omitempty"` // vpnPool; empty: the site's pools
+	Warnings   []string `json:"warnings,omitempty"`
+}
+
+func profileView(p *policy.Profile) *apiProfile {
+	out := &apiProfile{ID: p.ID, Networks: prefixStrings(p.Networks()), FullTunnel: p.FullTunnel, Gateway: p.Gateway, DNS: []string{},
+		Domain: p.Domain, Domains: p.DomainLabels(), Except: p.ExceptLabels(), Warnings: p.Warnings}
+	for _, d := range p.DNS {
+		out.DNS = append(out.DNS, d.String())
+	}
+	for _, d := range p.Upstream {
+		out.Upstream = append(out.Upstream, d.String())
+	}
+	if p.Pool.IsValid() {
+		out.DomainPool = p.Pool.String()
+	}
+	if p.ClientPool.IsValid() {
+		out.ClientPool = p.ClientPool.String()
+	}
+	return out
+}
+
+func (a *Admin) apiUser(w http.ResponseWriter, r *http.Request) {
+	u := a.userByName(w, r)
+	if u == nil {
+		return
+	}
+	now := time.Now()
+	out := APIUserDetail{APIUser: a.apiUserOf(u), Sub: u.Sub, PwIssued: u.PwIssuedAt, SessionEnds: u.SessionExpiresAt,
+		IdPGroups: u.Groups, Logins: []APILogin{}, Live: []LiveSession{}, Claim: core.ClaimJSON(u.VPNClaim)}
+	if out.IdPGroups == nil {
+		out.IdPGroups = []string{}
+	}
+	if day, err := a.Store.TrafficTotals(now.Add(-24 * time.Hour)); err == nil {
+		out.Day = day[u.ID]
+	}
+	if month, err := a.Store.TrafficTotals(now.Add(-30 * 24 * time.Hour)); err == nil {
+		out.Month = month[u.ID]
+	}
+	for _, s := range a.Core.UserSessions(u.ID, false) {
+		out.Live = append(out.Live, liveSession(s))
+	}
+	out.Sessions = len(out.Live)
+	for _, o := range a.Core.AvailableLogins(u) {
+		l := APILogin{Login: o.Login, Group: o.Group, Plain: o.Plain, Error: o.Error, Via: []string{}}
+		if p := o.Profile; p != nil {
+			l.Profile = profileView(p)
+			via, def := a.profileTunnels(u.Username, p)
+			if via != nil {
+				l.Via = via
+			}
+			l.Default = def
+			widened := map[string]int{}
+			if routes, ok := policy.WidenTo(p.Routes(), a.Cfg.Int("ANYCONNECT_ROUTE_LIMIT"), 3000); ok {
+				widened[config.AnyConnect] = len(routes)
+			}
+			if routes, ok := policy.Widen(p.Routes(), a.Cfg.Int("OPENVPN_ROUTE_LIMIT")); ok {
+				widened[config.OpenVPN] = len(routes)
+			}
+			if ts, ok := policy.Widen(p.Allow, a.Cfg.Int("IKEV2_ROUTE_LIMIT")); ok {
+				widened[config.IKEv2] = len(ts)
+			}
+			if len(widened) > 0 {
+				l.Widened = widened
+			}
+		}
+		out.Logins = append(out.Logins, l)
+	}
+	writeJSON(w, out)
+}
+
+// TrafficSeries is traffic by hour for 48 hours and by day for 30 days.
+type TrafficSeries struct {
+	Hours []TrafficBucket `json:"hours"`
+	Days  []TrafficBucket `json:"days"`
+}
+
+// TrafficBucket is the traffic of an hour or a day (UTC).
+type TrafficBucket struct {
+	TS  time.Time `json:"ts"`
+	In  int64     `json:"in"` // from the clients
+	Out int64     `json:"out"`
+}
+
+func trafficSeries(fetch func(bucket string, since time.Time) ([]store.TrafficPoint, error), now time.Time) (TrafficSeries, error) {
+	hours, err := fetch("hour", now.Add(-48*time.Hour))
+	if err != nil {
+		return TrafficSeries{}, err
+	}
+	days, err := fetch("day", now.AddDate(0, 0, -30))
+	if err != nil {
+		return TrafficSeries{}, err
+	}
+	conv := func(ps []store.TrafficPoint) []TrafficBucket {
+		out := make([]TrafficBucket, len(ps))
+		for i, p := range ps {
+			out[i] = TrafficBucket{p.TS.UTC(), p.RX, p.TX}
+		}
+		return out
+	}
+	return TrafficSeries{Hours: conv(series(hours, 48, time.Hour, now)), Days: conv(series(days, 30, 24*time.Hour, now))}, nil
+}
+
+func (a *Admin) apiUserTraffic(w http.ResponseWriter, r *http.Request) {
+	u := a.userByName(w, r)
+	if u == nil {
+		return
+	}
+	ts, err := trafficSeries(func(bucket string, since time.Time) ([]store.TrafficPoint, error) {
+		return a.Store.Traffic(u.ID, bucket, since)
+	}, time.Now())
+	if err != nil {
+		apiError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, ts)
+}
+
+// apiTraffic is the traffic of every VPN client of this node.
+func (a *Admin) apiTraffic(w http.ResponseWriter, r *http.Request) {
+	ts, err := trafficSeries(a.Store.TrafficAll, time.Now())
+	if err != nil {
+		apiError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, ts)
+}
+
+// PastSession is a session of a user's history.
+type PastSession struct {
+	Protocol string    `json:"proto"`
+	Login    string    `json:"login"`
+	Addr     string    `json:"addr"`
+	From     string    `json:"from"`
+	Start    time.Time `json:"start"`
+	End      time.Time `json:"end,omitzero"` // zero: still on
+	In       int64     `json:"in"`
+	Out      int64     `json:"out"`
+	Reason   string    `json:"reason,omitempty"`
+}
+
+func (a *Admin) apiUserSessions(w http.ResponseWriter, r *http.Request) {
+	u := a.userByName(w, r)
+	if u == nil {
+		return
+	}
+	hist, err := a.Store.RecentSessions(u.ID, 100)
+	if err != nil {
+		apiError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	out := []PastSession{}
+	for _, h := range hist {
+		out = append(out, PastSession{h.Protocol, h.Login, h.VPNIP, h.ClientIP, h.StartedAt, h.EndedAt, h.BytesIn, h.BytesOut, h.EndReason})
+	}
+	writeJSON(w, map[string]any{"sessions": out})
+}
+
+func (a *Admin) apiRevoke(w http.ResponseWriter, r *http.Request) {
+	u := a.userByName(w, r)
+	if u == nil {
+		return
+	}
+	if err := a.Core.RevokeUser(u.ID, "disconnected by administrator "+a.actor(r), a.actor(r)); err != nil {
+		apiError(w, http.StatusInternalServerError, "revoke "+u.Username+": "+err.Error())
+		return
+	}
+	writeJSON(w, map[string]string{"message": u.Username + " is disconnected and the VPN password revoked; a new one comes with the next portal sign-in."})
+}
+
+func (a *Admin) apiRevalidate(w http.ResponseWriter, r *http.Request) {
+	a.Core.RevalidateNow()
+	a.Core.Audit("info", "admin.revalidate", a.actor(r), "", "", portal.ClientIP(r), "checking every session with the identity provider")
+	writeJSON(w, map[string]string{"message": "Every session is being checked with the identity provider."})
+}
+
+// --- journal ---
+
+// journalEvents are the event prefixes the journal filters by.
+var journalEvents = []string{"portal.", "password.", "vpn.connect", "vpn.disconnect", "vpn.denied", "vpn.kill", "user.revoked", "oidc.", "auth.blocked", "policy.", "admin."}
+
+// JournalEntry is a record of the journal.
+type JournalEntry struct {
+	ID       int64     `json:"id"`
+	Time     time.Time `json:"time"`
+	Level    string    `json:"level"`
+	Event    string    `json:"event"`
+	Actor    string    `json:"actor,omitempty"`
+	User     string    `json:"user,omitempty"`
+	Protocol string    `json:"proto,omitempty"`
+	IP       string    `json:"ip,omitempty"`
+	Message  string    `json:"message"`
+}
+
+type journalPage struct {
+	Entries   []JournalEntry `json:"entries"`
+	Before    int64          `json:"before,omitempty"` // the next (older) page; 0: none
+	Events    []string       `json:"events"`
+	Protocols []string       `json:"protocols"`
+}
+
+const journalPageSize = 50
+
+func (a *Admin) apiJournal(w http.ResponseWriter, r *http.Request) {
+	f := a.auditFilter(r)
+	f.Limit = journalPageSize
+	if n, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && n > 0 && n <= 500 {
+		f.Limit = n
+	}
+	entries, err := a.Store.Audit(f)
+	if err != nil {
+		apiError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	out := journalPage{Entries: []JournalEntry{}, Events: journalEvents, Protocols: config.Protocols}
+	for _, e := range entries {
+		out.Entries = append(out.Entries, JournalEntry{e.ID, e.TS, e.Level, e.Event, e.Actor, e.Username, e.Protocol, e.IP, e.Message})
+	}
+	if len(entries) == f.Limit {
+		out.Before = entries[len(entries)-1].ID
+	}
+	writeJSON(w, out)
+}
+
+// --- problems of users ---
+
+// userProblems are users whose identity provider checks fail and logins
+// with warnings; they are looked up at most every 30 seconds.
+func (a *Admin) userProblems() []Problem {
+	a.upMu.Lock()
+	defer a.upMu.Unlock()
+	if time.Since(a.upAt) < 30*time.Second {
+		return a.upList
+	}
+	a.upAt = time.Now()
+	a.upList = nil
+	if a.Store == nil || a.Core == nil {
+		return nil
+	}
+	users, err := a.Store.UsersWithPassword()
+	if err != nil {
+		return nil
+	}
+	for _, u := range users {
+		if !u.IdPFailSince.IsZero() {
+			detail := "since " + u.IdPFailSince.UTC().Format("2006-01-02 15:04 UTC")
+			if u.LastCheckError != "" {
+				detail += ": " + u.LastCheckError
+			}
+			a.upList = append(a.upList, Problem{Page: "users", Severity: "warning", Title: "Identity provider checks of " + u.Username + " fail", Detail: detail})
+		}
+		var warns []string
+		for _, o := range a.Core.AvailableLogins(u) {
+			switch {
+			case o.Error != "":
+				warns = append(warns, o.Login+": "+o.Error)
+			case o.Profile != nil:
+				for _, w := range o.Profile.Warnings {
+					warns = append(warns, o.Login+": "+w)
+				}
+			}
+		}
+		if len(warns) > 0 {
+			a.upList = append(a.upList, Problem{Page: "users", Severity: "warning",
+				Title: fmt.Sprintf("Logins of %s have %s", u.Username, plural(len(warns), "problem")), Detail: strings.Join(warns, "; ")})
+		}
+	}
+	return a.upList
+}
+
+func plural(n int, one string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return strconv.Itoa(n) + " " + one + "s"
+}

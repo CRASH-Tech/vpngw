@@ -26,6 +26,7 @@ func (a *Admin) registerAPI() {
 	m.HandleFunc("GET /api/summary/stream", a.api(func(w http.ResponseWriter, r *http.Request) {
 		stream(w, r, 5*time.Second, "summary", func() (any, error) { return a.summary(r.Context()), nil })
 	}))
+	a.registerAccessAPI()
 	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusNotFound, "no such API call: "+r.Method+" "+r.URL.Path)
 	})
@@ -115,10 +116,23 @@ type Summary struct {
 	Version  string       `json:"version"`
 	Time     time.Time    `json:"time"`
 	Sessions int          `json:"sessions"`
-	Nodes    countUp      `json:"nodes"` // the mesh, this node included
-	Links    linkCounts   `json:"links"` // this node's links
+	RateIn   float64      `json:"rate_in"` // bytes/s from this node's VPN clients
+	RateOut  float64      `json:"rate_out"`
+	Nodes    countUp      `json:"nodes"`     // the mesh, this node included
+	NodeList []nodeBrief  `json:"node_list"` // the same, one by one
+	Links    linkCounts   `json:"links"`     // this node's links
 	Pools    []poolStatus `json:"pools"`
 	Problems []Problem    `json:"problems"`
+}
+
+// nodeBrief is a node of the mesh as Home lists it.
+type nodeBrief struct {
+	Name      string `json:"name"`
+	Self      bool   `json:"self,omitempty"`
+	Reachable bool   `json:"reachable"`
+	Sessions  int    `json:"sessions"`
+	Version   string `json:"version,omitempty"`
+	Hops      int    `json:"hops,omitempty"`
 }
 
 type countUp struct {
@@ -137,12 +151,16 @@ func (a *Admin) apiSummary(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *Admin) summary(ctx context.Context) Summary {
-	s := Summary{Node: a.Cfg.NodeName(), Version: a.Version, Time: time.Now(), Pools: []poolStatus{}, Problems: []Problem{}}
+	s := Summary{Node: a.Cfg.NodeName(), Version: a.Version, Time: time.Now(), Pools: []poolStatus{}, Problems: []Problem{}, NodeList: []nodeBrief{}}
 	add := func(page, sev, title, detail string) {
 		s.Problems = append(s.Problems, Problem{Page: page, Severity: sev, Title: title, Detail: detail})
 	}
 	if a.Core != nil {
-		s.Sessions = len(a.Core.Sessions())
+		for _, x := range a.Core.Sessions() {
+			s.Sessions++
+			s.RateIn += x.RateIn
+			s.RateOut += x.RateOut
+		}
 		for _, u := range a.Core.IPAM.Usage() {
 			label := "Group pool"
 			if len(u.Protocols) > 0 {
@@ -192,6 +210,7 @@ func (a *Admin) summary(ctx context.Context) Summary {
 		names := map[string]string{}
 		for _, n := range mm.Nodes {
 			names[n.Key] = n.Name
+			s.NodeList = append(s.NodeList, nodeBrief{n.Name, n.Self, n.Reachable, n.Sessions, n.Version, n.Hops})
 			s.Nodes.Total++
 			if n.Reachable {
 				s.Nodes.Up++
@@ -222,6 +241,7 @@ func (a *Admin) summary(ctx context.Context) Summary {
 			add("networks", "warning", p, "")
 		}
 	}
+	s.Problems = append(s.Problems, a.userProblems()...)
 	return s
 }
 
