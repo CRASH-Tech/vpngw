@@ -87,7 +87,7 @@ ROUTED_SOURCES="10.241.0.0/16 10.221.0.0/24"   # on the node whose LAN routes th
   its LAN reach it there; replies to the sources' connections go back into
   the tunnel they came from anyway (conntrack mark). New connections from
   the LAN to VPN clients stay closed (the clients' own node drops them).
-- The Tunnels page shows the route the LAN routers need ("10.241.0.0/16 via
+- *Mesh → Networks* (Routes the LANs need) shows the route the LAN routers need ("10.241.0.0/16 via
   <this host's address on that LAN>") and two problems: a listed range two
   nodes announce (the LAN can route it to one place only: give the nodes
   different pools; the default `10.250.0.0/18` is the same everywhere) and
@@ -106,7 +106,7 @@ public addresses only). Which one a client uses is decided per client:
   (each routed host) gets one of them and keeps it while it is up. Nodes
   exporting a more specific network come first, the others are backups.
   The internet without a rule leaves through this host.
-- **Rules of this gateway** (*Tunnels → Exits*, or `TUNNEL_POLICY`, rules
+- **Rules of this gateway** (*Mesh → Networks*, or `TUNNEL_POLICY`, rules
   separated by `;` or new lines):
 
   | Rule | Effect |
@@ -151,7 +151,7 @@ default route. Several gateways can therefore share one IdP: a group with
 `vpnGateway: LV-EXIT` leaves through node LV-EXIT from every other gateway,
 and directly on LV-EXIT itself.
 
-*Tunnels → Exits* shows every network with its rule, its exits in order
+*Mesh → Networks* shows every network with its rule, its exits in order
 (up, down, or holding after a failure) and how many clients use each;
 rules naming unknown nodes or networks nobody offers are flagged. A user's
 page shows where each of their logins leaves. Metrics:
@@ -185,7 +185,7 @@ routes.
 
 Their remaining traffic (the internet) leaves through the host's default
 gateway, or through a node that is an internet exit: choose it under
-*Tunnels → Internet for routed hosts*, or set
+*Mesh → Nodes → this node → Settings → Internet for routed hosts*, or set
 `TUNNEL_TRANSIT_GATEWAY=<node>` (several, `lat,nl`, are balanced; empty:
 the rules for `0.0.0.0/0`). Destinations the host has specific routes
 for (its LANs) stay local; if the chosen node is unreachable, that traffic
@@ -231,7 +231,7 @@ The same image serves every node; `OIDC_ISSUER` empty means tunnels only.
 
 Keys: every node generates its own key pair on first start and keeps it
 (encrypted) in its database; give each neighbour the other's public key from
-*Tunnels → This node*. *Regenerate* there replaces it (every neighbour then
+*Mesh → Nodes → this node → Settings → Key*. *Regenerate* there replaces it (every neighbour then
 needs the new public key). To manage keys yourself, set `TUNNEL_PRIVATE_KEY`
 (`docker run --rm vpngw:latest keypair` prints a pair).
 `make e2e-sites` runs three nodes in containers (a site with a network and
@@ -244,10 +244,10 @@ A node that accepts links (`TUNNEL_LISTEN`, reachable at
 `TUNNEL_PUBLIC_ENDPOINTS` or `VPN_HOSTNAME`) invites another one with a
 **join string**; nothing else is copied between the two:
 
-1. On the inviting node: *Tunnels → Join → Create join string* (valid for an
+1. On the inviting node: *Mesh → Links → Invite a node* (valid for an
    hour, a day or a week), or on its host `docker exec vpngw vpngw invite
    [24h]`. The string is shown once.
-2. On the new node: paste it into *Tunnels → Join a mesh*, or run
+2. On the new node: paste it into *Mesh → Links → Join a mesh*, or run
    `vpngw join '<string>'`, or start it with `TUNNEL_JOIN=<string>`
    (a node without any other tunnel settings joins this way; the variable
    is harmless to keep: a node linked with the string's node already
@@ -261,7 +261,7 @@ addresses; then they link like any neighbours, and what each offers is
 announced in the mesh.
 
 - The string is a secret until used: whoever has it can join the mesh. It
-  works **once**; *Tunnels → Join* lists the invitations (pending, used by
+  works **once**; *Mesh → Links* lists the invitations (pending, used by
   which node, expired, revoked) and revokes pending ones. Ended ones are
   forgotten after a week.
 - A join is refused, with the reason shown on the new node, when the
@@ -319,9 +319,9 @@ its members' claims: the what-if of the group pages.
 
 ## Configuration
 
-Links can be added in the admin panel (*Tunnels*) or with environment
+Links can be added in the admin panel (*Mesh → Links*) or with environment
 variables; links from the environment are read-only in the panel. Exports
-can be changed in *Tunnels → Offered to the mesh* and apply at once.
+can be changed in *Mesh → Nodes → this node → Settings → Offered to the mesh* and apply at once.
 
 ```sh
 NODE_NAME=dc1                     # this node's name in the mesh (default: first label of VPN_HOSTNAME)
@@ -363,10 +363,10 @@ leaves through (with its backups and the rule) and where the internet goes.
 The emergency admin uses `EMERGENCY_ROUTES` and `EMERGENCY_GATEWAY`. A
 group whose internet should leave through node dc1 gets `vpnGateway: dc1`.
 
-*Tunnels → Mesh* lists every node this one knows: path (direct, or hops and
+*Mesh → Nodes* lists every node this one knows: path (direct, or hops and
 the neighbour it goes through), cost, overlay address and interface,
 exports (and whether its ACL admits this node), its links with round-trip
-times, traffic. *Tunnels → Exits* shows where each network leaves.
+times, traffic. *Mesh → Networks* shows where each network leaves.
 
 ## Addresses and NAT
 

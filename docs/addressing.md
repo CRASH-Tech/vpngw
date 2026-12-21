@@ -60,7 +60,7 @@ interface went with it.
 - The firewall's `@pools` set (and the `DOCKER-USER` rules) holds the site
   pools and the group pools that have sessions; a group pool comes with its
   first session and goes with its last.
-- The status page and the metrics (`vpngw_pool_used`, `vpngw_pool_size`
+- The panel's Home (*Address pools*) and the metrics (`vpngw_pool_used`, `vpngw_pool_size`
   with labels `pool` and `protocols`, empty for a group pool) show each
   range.
 

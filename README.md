@@ -247,12 +247,14 @@ background; ECDHE is used until they are ready.
   `internal/ipam`, `internal/firewall`, `internal/backend/{ocserv,openvpn,strongswan}`,
   `internal/portal`, `internal/admin`, `internal/store`, `internal/tlsmgr`, `internal/supervisor`.
 - `internal/tunnels` + `internal/mesh` — links to remote sites: the node (Noise sessions over UDP, TCP or TLS, probes, failover between a site's addresses) and its configuration.
-- `templates/` — backend config templates, HTML pages and static assets.
-- `web/` — the new web UI (Vue 3, TypeScript, Vite, Tailwind 4, omni's theme),
-  served at `/ui/` from `internal/ui` and talking to the JSON API under
-  `/api/` (`internal/admin/api.go`, `api_access.go`). It replaces the HTML pages stage by
-  stage ([docs/rework.md](docs/rework.md)); a page not moved yet links to
-  the classic one.
+- `templates/` — backend config templates (ocserv, OpenVPN, strongSwan, RADIUS).
+- `web/` — the web UI (Vue 3, TypeScript, Vite, Tailwind 4, omni's theme),
+  embedded from `internal/ui`: the user portal at `/`, the sign-in page at
+  `/login`, the admin panel at `/admin/`. It talks to the JSON API under
+  `/api/` (`internal/portal/api.go` for the sign-in and the portal,
+  `internal/admin/api*.go` for the panel). Downloads (`/download/{kind}`,
+  `/clients/…`, `/dl/{token}`) and the OIDC endpoints (`/oidc/login`,
+  `/oidc/callback`, `/oidc/backchannel-logout`) are plain Go handlers.
 
 ## Development
 
@@ -267,11 +269,12 @@ make e2e      # end-to-end scenarios against deploy/dev and the test IdP
 ```
 
 Go builds and tests need no Node: without the `embedui` build tag the binary
-carries no UI and `/ui/` says so. For work on the UI, `cd web &&
+carries no UI and `/` says so. For work on the UI, `cd web &&
 VPNGW_BACKEND=https://<portal>:8443 npm run dev` serves it with hot reload
 and passes the API and the sign-in pages to that gateway: sign in at
-`http://localhost:5173/login/local?return=/ui/` (the local administrator),
-then the UI is at `http://localhost:5173/ui/`.
+`http://localhost:5173/login/local` (the local administrator), then the
+panel is at `http://localhost:5173/admin/` and the portal at
+`http://localhost:5173/`.
 
 The image is built with or without VPN client installers (build argument
 `CLIENTS`). `make image` includes them when installers lie next to

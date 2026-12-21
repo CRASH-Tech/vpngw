@@ -193,7 +193,7 @@ with an address outside its `server` subnet checked on Linux (works, see
 ### U1 — Access
 
 Home, Problems, Sessions, Users and Journal move to `/ui/`; the classic pages
-stay until U3. Users are addressed by name (`/ui/access/users/alice`).
+stay until U3. Users are addressed by name (`/admin/access/users/alice`).
 
 - [x] API, sessions: `GET /api/sessions` (this node's live sessions with
       totals) and its stream; `GET /api/mesh/sessions` (every node's, and
@@ -424,79 +424,92 @@ portal and the sign-in pages; the Go templates, htmx and every classic
 `/admin` handler go. Nothing is deployed outside the lab: no redirects or
 old URLs are kept.
 
-- [ ] URL layout, decided first: the panel's base moves from `/ui/` to
-      `/admin/` (the SPA), the user portal is the SPA's own layout at `/`
-      (`/`, `/login`), downloads stay Go handlers (`/download/{kind}`,
-      `/clients/…`, `/dl/{token}`), the OIDC callback and back-channel
-      logout stay as they are. Router, `createWebHistory`, embedding,
-      `PORTAL_URL` links in node records (`w`), docs.
-- [ ] API, services: `GET /api/services` (every daemon: running, pid,
-      uptime, restarts, last exit, recent output; the IdP: issuer, last good
-      check, error; the database; the certificate: subject, names, issuer,
-      expiry, the endpoints it does not cover; `VPN_ENDPOINTS`), `POST
-      /api/services/{name}/restart`, `POST /api/certificate` (upload a
-      certificate and key, multipart, re-auth like other changes).
-- [ ] API, firewall: `GET /api/firewall` (counters with their labels,
-      addresses blocked after failed logins with when they are free again,
-      sessions in the firewall vs the core, the exits' gateways), `GET
-      /api/firewall/ruleset` (the nft ruleset as text), `POST
-      /api/firewall/unblock`.
-- [ ] API, settings: `GET /api/settings` (every setting by meaning:
-      identity, protocols, addresses, mesh, identity provider, security,
-      certificates, admin; per key: value — secrets only as set or not —,
-      default, origin env / panel / default, the environment's value when
-      the panel's differs, kind, help, needs a restart, problems), `PUT
-      /api/settings` (changes and resets in one request, validated as a
-      whole, refused for keys set in the environment; says which need a
-      restart), `POST /api/restart` (restart the gateway when a setting
-      needs it).
-- [ ] API, configs: `GET /api/configs` (each daemon config: backend, path,
-      overridden, by whom and when, secret), `GET /api/configs/{name}`
-      (generated, override, diff), `PUT /api/configs/{name}` (save the
-      override and restart its daemon), `DELETE /api/configs/{name}` (back
-      to the generated one).
-- [ ] Services page: daemons with state and restart, recent output (per
-      daemon, collapsed), IdP, database, certificate with upload and the
-      uncovered names; problems of the page linked from Problems.
-- [ ] Firewall page: tabs counters, blocks (unblock), ruleset (loaded on
-      demand, searchable).
-- [ ] Settings page: forms by meaning (tabs or sections), the variable
-      name in small print with its origin chip, env-set keys read-only with
-      the environment's value, secrets write-only, a "needs a restart" bar
-      with a restart button; Configs under Advanced (list, editor with the
-      diff from the generated config, back to generated). Search (Ctrl+K)
-      finds settings by key and title.
-- [ ] User portal (no sidebar): credentials (login, password, reissue),
-      connect (per protocol and OS: profile downloads, client installers,
-      instructions now in `instructions.html`, as components per platform),
-      active connections with disconnect, my networks per login (networks,
-      exit, domains). API `GET /api/me`, `POST /api/me/password`, `POST
-      /api/me/sessions/{ip}/disconnect`; download links as today.
-- [ ] Sign-in: the login page (identity provider first, the local admin
-      under it), errors (`?error=` from the callback: refused, IdP down,
-      not in a group), denied, signed out; the callback and local login
-      redirect into the SPA with the right page (`return`).
-- [ ] Removal: `templates/web` (pages, partials, `static/` with htmx and
-      `app.js`), `portal.Render` and the page types, the classic handlers
-      in `internal/admin` (`admin.go` pages, `tunnels.go`, `mesh.go`,
-      `settings.go` forms, the classic session check), `MovingView` and the
-      `classic` links in `nav.ts`; their tests replaced by API tests
-      (`mesh_page_test.go`, `tunnels_page_test.go`). `templates/config`
-      stays (daemon configs).
-- [ ] e2e: `test/e2e/e2e.py`, `portal.py`, `portal_login.py` and
-      `sites.sh` on the JSON API (settings, unblock, disconnect, the
-      portal's password from `/api/me`); `uishot.py` covers the new pages;
-      the lab helpers (settings and links by API) written down.
-- [ ] Tests: API (auth, CSRF, re-auth, env-set keys refused, secrets never
-      returned, config override and reset, certificate upload rejected
-      when key and certificate do not match), UI helpers (vitest).
-- [ ] Docs: README and the docs that name classic pages (`/admin/…`,
-      Tunnels page, Mesh page) point to the new pages.
-- [ ] Lab: every page in both themes on all four gateways; settings
-      changed and reset, a daemon restarted, a config overridden and reset,
-      an address unblocked; a user signs in through Authentik, gets a
-      password, downloads profiles and connects with all three protocols;
-      no `/admin` template left in the binary.
+- [x] URL layout: the SPA is served at `/` from `internal/ui`: the user
+      portal at `/`, sign-in at `/login` (and `/login/local`), the panel
+      under `/admin/` (`ui.Panel`); unknown paths get the SPA, which shows
+      its own "not found"; `/assets/…` is immutable and a missing asset is a
+      404. Plain Go handlers stay for downloads (`/download/{kind}`,
+      `/clients/…`, `/dl/{token}`), `/oidc/login`, `/oidc/callback`,
+      `/oidc/backchannel-logout`, `POST /logout`, `/mesh/invite|join`. The
+      node records carry `PortalURL()/admin/` as the panel's address.
+- [x] API, services: `GET /api/services` (daemons with pid, uptime,
+      restarts, last exit, recent output; IdP, database, certificate with
+      the endpoints it does not cover), `POST /api/services/{name}/restart`,
+      `POST /api/certificate` (multipart, fields or files; refused when key
+      and certificate do not match).
+- [x] API, firewall: `GET /api/firewall` (counters with labels, blocks
+      with their end, exits' gateways, sessions missing in the firewall),
+      `GET /api/firewall/ruleset`, `POST /api/firewall/unblock` (404 when
+      not blocked).
+- [x] API, settings: `GET /api/settings` (sections, per key title, kind,
+      choices, value — blank for secrets —, default, origin env / panel /
+      default, the panel's value under an env one, restart gateway / part,
+      problem; `pending` keys and `can_restart`), `PUT /api/settings`
+      (`{set, reset}` validated as a whole, 400 with per-key `fields`, env
+      keys refused), `POST /api/restart` (the process exits with 75 and the
+      restart policy brings it back; 501 without the hook).
+- [x] API, configs: list, detail (generated, effective, diff as lines),
+      `PUT` (1 MiB, CRLF normalised, equal to the generated one = no
+      override; restarts its daemon), `DELETE` (back to generated).
+- [x] Services, Firewall (counters, blocks, ruleset on demand with search),
+      Settings (a tab per section and Advanced with the configs; the
+      variable name and its origin chip under each title; env keys
+      read-only; secrets write-only; a sticky save bar; a restart bar;
+      `?key=` highlights, `?q=` filters; a guard against leaving unsaved
+      changes) and the config page (editor, diff, generated). Ctrl+K finds
+      settings by key and title.
+- [x] User portal (no sidebar): credentials (login, password shown on
+      demand from `GET /api/me/password`, reissue), connect (per protocol
+      and platform: downloads, client installers, the old
+      `instructions.html` as `ConnectGuide`), active connections with
+      disconnect, my networks per login. API `GET /api/me`, `POST
+      /api/me/password`, `POST /api/me/sessions/{ip}/disconnect` (own
+      sessions only); the password is never in `/api/me`.
+- [x] Sign-in: `/login` (SSO first, the local administrator under it at
+      `/login/local`, `POST /api/login` with JSON), `GET /api/login` (VPN
+      or tunnel-only, IdP reachable, node, signed in, the last error).
+      A callback error is not put in the URL: it goes into a short-lived
+      HttpOnly cookie, the callback redirects to `/login?error=1` and the
+      page reads the reason once from `GET /api/login`. Sign-out goes to
+      `/login?signed_out=1` (also the IdP's post-logout URL with
+      `OIDC_LOGOUT=idp`). `return` brings the user back to the page asked
+      for; a non-admin on `/admin/…` sees "denied".
+- [x] Removal: `templates/web`, `portal.Render` and the page types, the
+      classic handlers of `internal/admin` (what is left of `settings.go`,
+      `tunnels.go`, `mesh.go` is now `traffic.go`, `routing.go`,
+      `json.go`), `MovingView`, the `classic` links; the page tests
+      replaced by API tests. `templates/` holds only the daemon configs.
+- [x] e2e: `e2e.py`, `portal.py`, `portal_login.py`, `authentik_login.py`
+      and `uishot.py` on the JSON API and the new paths; `tunnel_ip` takes
+      the whole address. The lab helper
+      [deploy/lab/api.sh](../deploy/lab/api.sh) (`labapi METHOD PATH
+      [JSON]`) is in [deploy/lab/README.md](../deploy/lab/README.md).
+- [x] Tests: admin API (settings incl. env keys, secrets and a recent
+      sign-in, configs, certificate mismatch, unblock, services), portal
+      (local sign-in and its block, the error shown once, without SSO,
+      `/api/me` and the password with and without CSRF), `ui` (the SPA and
+      its assets), setting titles; vitest for settings, portal and search
+      helpers (35 tests).
+- [x] Docs: README (layout, development), mesh, tunnels, addressing,
+      authentik (post-logout URL `/login?signed_out=1`), the lab README.
+- [x] Lab, 2026-12-21 (ac71afc): `/`, `/login`, `/admin/…` 200 on all four
+      gateways, `/assets/x` 404; every panel page and the portal
+      screenshotted in both themes (vpn-test, vpn-test2 dark; vpn-test3,
+      vpn-test4 light) without page errors. A settings change refused per
+      key, `PORTAL_HTTP_LISTEN` set → pending → `POST /api/restart` →
+      the container back (RestartCount 1) with the listener up → reset and
+      restarted again. charon restarted from Services on vpn-test2 (only
+      it). `openvpn.conf` overridden on vpn-test (OpenVPN restarted, diff
+      shown) and reset. vpn-test4: ten wrong local sign-ins → 429, the
+      block in `/api/firewall`, unblocked (a second unblock is a 404),
+      sign-in answers 401 again. testuser through Authentik without a
+      browser: `/api/me` (three logins), the password from
+      `/api/me/password` and not in `/api/me`, ovpn, swanctl,
+      mobileconfig, sswan and ps1 downloaded; OpenVPN, AnyConnect and IKEv2
+      connect as `testuser@vpn-lat` (10.240.0.4–6), reach 10.6.20.254
+      through the mesh, show in `/api/me` and are disconnected from the
+      portal. The binary holds no template (`hx-post`, `htmx.org`,
+      `{{template`, `base.html`: none).
 
 ### A — Automatic by default
 

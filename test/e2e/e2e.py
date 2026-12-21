@@ -85,7 +85,7 @@ class Client:
 
     def tunnel_ip(self, prefix):
         out = self.ex("ip", "-o", "-4", "addr").stdout
-        m = re.search(r"inet (%s\d+)" % re.escape(prefix), out)
+        m = re.search(r"inet (%s[\d.]+)" % re.escape(prefix), out)
         return m.group(1) if m else None
 
     def stop(self):

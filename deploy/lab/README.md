@@ -24,7 +24,7 @@ same compose file (`COMPOSE_PROFILES` in `.env`):
 - **dc** (vpn-test3 and vpn-test4): `10.210.0.0/24`, the same network at two
   sites, each with a whoami host at `10.210.0.10` answering `<site>-dc`, so
   the answer tells which site a client was sent to (balance, failover,
-  pin, deny). Both offer it to the mesh (*Tunnels → Offered to the mesh*).
+  pin, deny). Both offer it to the mesh (*Mesh → Nodes → this node → Settings → Offered to the mesh*).
 - **branch** (vpn-test2): `10.221.0.0/24`, hosts that use the gateway as
   their router (`TUNNEL_TRANSIT_SOURCES=10.221.0.0/24`,
   `TUNNEL_TRANSIT_GATEWAY=vpn-test3,vpn-test4` in *Settings*): `branch-host`
@@ -39,8 +39,8 @@ same compose file (`COMPOSE_PROFILES` in `.env`):
 client (the same Authentik application for all of them), the emergency
 administrator, the `LAB_*` values and `COMPOSE_PROFILES`. The certificate (`*.rhost.io`) is the
 uploaded one in `data/tls/`. Everything about the mesh is set in each
-panel: *Settings → Tunnels* (`TUNNEL_LISTEN=0.0.0.0:444`, `TUNNEL_EXPORTS`,
-`TUNNEL_MTU=1260`), links with join strings (*Tunnels → Join*); every node
+panel: *Settings → Mesh* (`TUNNEL_LISTEN=0.0.0.0:444`, `TUNNEL_EXPORTS`,
+`TUNNEL_MTU=1260`), links with join strings (*Mesh → Links*); every node
 links with all the others.
 
 Roll out the current commit (rebuilds and restarts; the previous image stays
@@ -52,3 +52,36 @@ deploy/lab/deploy.sh 10.171.161.201     # one
 ```
 
 Roll back on a host: `sudo docker tag vpngw:prev vpngw:latest && sudo docker compose up -d`.
+
+## The panel from a shell
+
+[api.sh](api.sh) signs in to one gateway as its local administrator and
+gives `labapi METHOD PATH [JSON]` for the panel's JSON API (the credentials
+stay on the host):
+
+```sh
+. deploy/lab/api.sh 10.171.161.202                 # vpn-test3
+labapi GET /api/settings                           # every setting, its origin and problems
+labapi PUT /api/settings '{"set":{"TUNNEL_MTU":"1260"}}'
+labapi PUT /api/settings '{"reset":["TUNNEL_MTU"]}'
+labapi POST /api/restart                           # when a change waits for a gateway restart
+labapi GET /api/mesh/links
+labapi POST /api/mesh/invites '{"ttl":"1h"}'       # {"join": "vpngw-join:…"}: paste on the other node
+labapi POST /api/mesh/join '{"join":"vpngw-join:…"}'
+labapi GET /api/firewall                           # counters, blocked addresses
+labapi POST /api/firewall/unblock '{"key":"portal:10.171.121.200"}'
+labapi PUT /api/configs/openvpn.conf "$(jq -Rs '{content: .}' my.conf)"
+labapi DELETE /api/configs/openvpn.conf            # back to the generated one
+```
+
+Changes need a recent sign-in (`ADMIN_MAX_AUTH_AGE`): source it again when
+an answer says `reauth`. Screenshots of pages for a check:
+`EMERGENCY_USER=… EMERGENCY_PASS=… test/e2e/uishot.py https://vpn-test3.rhost.io:8443 OUT "" admin/ admin/settings`
+(`UISHOT_THEME=light` for the light theme).
+
+A user's way through the portal without a browser:
+[authentik_login.py](../../test/e2e/authentik_login.py) signs in through
+Authentik; `/api/me` and `/api/me/password` then give the logins and the
+VPN password ([portal.py](../../test/e2e/portal.py)). For client containers
+against the lab, `E2E_VPN_IP` is the gateway's address (10.171.161.200),
+not the dev deployment's.

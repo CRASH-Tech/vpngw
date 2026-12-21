@@ -84,7 +84,7 @@ means upgrading every node.
 
 ## Joining
 
-On node A (*Tunnels → Join → Create join string*, or `vpngw invite [ttl]`):
+On node A (*Mesh → Links → Invite a node*, or `vpngw invite [ttl]`):
 A creates a one-time join key pair, valid for one hour by default (at most
 a week), keeps its public half as a pending invitation and prints:
 
@@ -92,7 +92,7 @@ a week), keeps its public half as a pending invitation and prints:
 vpngw-join:<base64url of {v, name, endpoints, A's public key, join private key, expires}>
 ```
 
-On node B: paste it into *Tunnels → Join a mesh*, run `vpngw join <string>`
+On node B: paste it into *Mesh → Links → Join a mesh*, run `vpngw join <string>`
 or start B with `TUNNEL_JOIN=<string>` (nodes without OIDC have no portal
 users but still have the panel).
 
@@ -132,7 +132,7 @@ signed: the mesh is one trust domain, and only configured keys form links
 - its exports (networks; `0.0.0.0/0` = internet exit) and one ACL for all of
   them (all nodes, or listed nodes);
 - summary: number of sessions, pools (for conflict warnings);
-- its admin panel (`w`, `https://PORTAL_HOSTNAME:port/ui/`), so the panels
+- its admin panel (`w`, `https://PORTAL_HOSTNAME:port/admin/`), so the panels
   of the other nodes link to it.
 
 Every node thus has the whole topology and computes shortest paths to every
@@ -168,7 +168,7 @@ Candidates for a destination are the nodes exporting a network that contains
 it (longest prefix first), reachable now, whose ACL admits us. Policy then
 filters and orders them.
 
-### Gateway rules (*Tunnels → Exits*, or `TUNNEL_POLICY`)
+### Gateway rules (*Mesh → Networks*, or `TUNNEL_POLICY`)
 
 | Network | Mode | Sites | Effect |
 |---|---|---|---|
