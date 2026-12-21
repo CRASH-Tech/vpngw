@@ -13,6 +13,7 @@ import (
 
 	"vpngw/internal/config"
 	"vpngw/internal/portal"
+	"vpngw/internal/store"
 )
 
 // The Gateway pages of the panel: Services (daemons, the identity provider,
@@ -37,6 +38,7 @@ func (a *Admin) registerGatewayAPI() {
 	m.HandleFunc("GET /api/configs/{name}", a.api(a.apiConfig))
 	m.HandleFunc("PUT /api/configs/{name}", a.api(a.apiConfigSave))
 	m.HandleFunc("DELETE /api/configs/{name}", a.api(a.apiConfigReset))
+	m.HandleFunc("POST /api/configs/{name}/rebase", a.api(a.apiConfigRebase))
 }
 
 // --- services ---
@@ -535,6 +537,9 @@ type ConfigView struct {
 	Overridden bool      `json:"overridden"`
 	UpdatedAt  time.Time `json:"updated_at,omitzero"`
 	UpdatedBy  string    `json:"updated_by,omitempty"`
+	// Stale: the generated config changed since the override was made
+	// (a setting, a new version): the override may miss that change.
+	Stale bool `json:"stale,omitempty"`
 }
 
 // ConfigDetail is a config with its contents.
@@ -544,6 +549,9 @@ type ConfigDetail struct {
 	Effective string     `json:"effective"` // what the daemon runs with
 	Error     string     `json:"error,omitempty"`
 	Diff      []diffLine `json:"diff"` // generated → effective, empty when they are equal
+	// BaseDiff: how the generated config changed since the override was
+	// made (old generated → generated); empty unless Stale.
+	BaseDiff []diffLine `json:"base_diff"`
 }
 
 type diffLine struct {
@@ -557,12 +565,37 @@ func (a *Admin) configView(name string) (ConfigView, bool) {
 		return ConfigView{}, false
 	}
 	v := ConfigView{Name: f.Name, Backend: f.Backend, Path: f.Path, Secret: f.Secret}
-	if ov, err := a.Store.ConfigOverrides(); err == nil {
-		if o, ok := ov[name]; ok {
-			v.Overridden, v.UpdatedAt, v.UpdatedBy = true, o.UpdatedAt, o.UpdatedBy
+	if o, ok := a.override(name); ok {
+		v.Overridden, v.UpdatedAt, v.UpdatedBy = true, o.UpdatedAt, o.UpdatedBy
+		if o.Base != "" {
+			gen, err := f.Generate()
+			v.Stale = err == nil && gen != o.Base
 		}
 	}
 	return v, true
+}
+
+func (a *Admin) override(name string) (store.ConfigOverride, bool) {
+	ov, err := a.Store.ConfigOverrides()
+	if err != nil {
+		return store.ConfigOverride{}, false
+	}
+	o, ok := ov[name]
+	return o, ok
+}
+
+// staleConfigs lists the overrides made against an older generated config.
+func (a *Admin) staleConfigs() []ConfigView {
+	var out []ConfigView
+	if a.Configs == nil {
+		return nil
+	}
+	for _, f := range a.Configs.Files() {
+		if v, _ := a.configView(f.Name); v.Stale {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 func (a *Admin) apiConfigs(w http.ResponseWriter, r *http.Request) {
@@ -584,7 +617,7 @@ func (a *Admin) apiConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f, _ := a.Configs.Get(name)
-	d := ConfigDetail{ConfigView: v, Diff: []diffLine{}}
+	d := ConfigDetail{ConfigView: v, Diff: []diffLine{}, BaseDiff: []diffLine{}}
 	gen, err := f.Generate()
 	if err != nil {
 		d.Error = "cannot generate it: " + err.Error()
@@ -595,6 +628,9 @@ func (a *Admin) apiConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	if d.Effective != d.Generated {
 		d.Diff = diffLines(d.Generated, d.Effective)
+	}
+	if o, ok := a.override(name); ok && v.Stale {
+		d.BaseDiff = diffLines(o.Base, d.Generated)
 	}
 	writeJSON(w, d)
 }
@@ -619,7 +655,7 @@ func (a *Admin) apiConfigSave(w http.ResponseWriter, r *http.Request) {
 	if content == gen {
 		over = nil // the same as generated: no override
 	}
-	if err := a.Store.SetConfigOverride(name, over, a.actor(r)); err != nil {
+	if err := a.Store.SetConfigOverride(name, over, gen, a.actor(r)); err != nil {
 		apiError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -639,13 +675,36 @@ func (a *Admin) apiConfigReset(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusNotFound, "no config "+name)
 		return
 	}
-	if err := a.Store.SetConfigOverride(name, nil, a.actor(r)); err != nil {
+	if err := a.Store.SetConfigOverride(name, nil, "", a.actor(r)); err != nil {
 		apiError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	a.Core.Audit("info", "admin.config", a.actor(r), "", f.Backend, portal.ClientIP(r), "config "+name+" reset to generated")
 	a.restartFor(f.Backend)
 	msg(w, name+" is generated again; "+config.ProtocolTitle(f.Backend)+" is restarting.")
+}
+
+// apiConfigRebase keeps an override as it is against the current generated
+// config: its changes were checked (no restart, nothing changes on disk).
+func (a *Admin) apiConfigRebase(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	f, ok := a.Configs.Get(name)
+	o, over := a.override(name)
+	if !ok || !over {
+		apiError(w, http.StatusNotFound, "no override of "+name)
+		return
+	}
+	gen, err := f.Generate()
+	if err != nil {
+		apiError(w, http.StatusUnprocessableEntity, "cannot generate "+name+": "+err.Error())
+		return
+	}
+	if err := a.Store.SetConfigOverride(name, &o.Content, gen, a.actor(r)); err != nil {
+		apiError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	a.Core.Audit("info", "admin.config", a.actor(r), "", f.Backend, portal.ClientIP(r), "override of "+name+" kept against the current generated config")
+	msg(w, "The override of "+name+" is kept; it now counts as made against the current generated config.")
 }
 
 func (a *Admin) restartFor(backend string) {

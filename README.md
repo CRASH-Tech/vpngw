@@ -43,7 +43,9 @@ application generates it, starts the servers and reloads them.
   where a session's traffic goes, the sessions of every node of the mesh,
   users and traffic history with each login's networks and tunnels, journal
   with CSV export, search by user or address (Ctrl+K), status, settings,
-  manual config overrides, certificate upload.
+  manual config overrides (an override saved against a generated config
+  that has changed since is a problem, with the difference), certificate
+  upload.
 - Certificates: operator file (reloaded on change), upload in the panel,
   Let's Encrypt (HTTP-01) or a temporary self-signed certificate.
 

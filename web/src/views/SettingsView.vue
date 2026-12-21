@@ -199,6 +199,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
               <td class="font-mono text-xs text-slate-500">{{ c.path }}</td>
               <td>
                 <StateChip v-if="c.overridden" state="warn"><span :title="utc(c.updated_at)">edited by {{ c.updated_by }} {{ ago(c.updated_at) }}</span></StateChip>
+                <StateChip v-if="c.stale" state="bad">older than generated</StateChip>
                 <StateChip v-else state="ok">generated</StateChip>
               </td>
             </tr>

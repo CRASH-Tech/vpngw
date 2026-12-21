@@ -87,13 +87,22 @@ export interface ConfigFile {
   overridden: boolean
   updated_at?: string
   updated_by?: string
+  // The generated config changed since the override was saved.
+  stale?: boolean
+}
+
+export interface DiffLine {
+  op: ' ' | '+' | '-'
+  text: string
 }
 
 export interface ConfigDetail extends ConfigFile {
   generated: string
   effective: string
   error?: string
-  diff: { op: ' ' | '+' | '-'; text: string }[]
+  diff: DiffLine[]
+  // How the generated config changed since the override (when stale).
+  base_diff: DiffLine[]
 }
 
 const enc = encodeURIComponent
@@ -117,4 +126,5 @@ export const gateway = {
   config: (name: string) => api.get<ConfigDetail>(`/api/configs/${enc(name)}`),
   saveConfig: (name: string, content: string) => api.put<Message>(`/api/configs/${enc(name)}`, { content }),
   resetConfig: (name: string) => api.del<Message>(`/api/configs/${enc(name)}`),
+  rebaseConfig: (name: string) => api.post<Message>(`/api/configs/${enc(name)}/rebase`),
 }

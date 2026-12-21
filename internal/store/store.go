@@ -168,6 +168,8 @@ var migrations = []string{
 		used_by_key TEXT NOT NULL DEFAULT '',
 		used_by_name TEXT NOT NULL DEFAULT ''
 	);`,
+	// Config overrides: the generated config each was made against.
+	`ALTER TABLE config_overrides ADD COLUMN base TEXT NOT NULL DEFAULT '';`,
 }
 
 // Open opens (and migrates) the database at path.
@@ -298,15 +300,18 @@ func (s *Store) PutKV(key string, v []byte) error {
 
 // ConfigOverride is a manually edited backend config.
 type ConfigOverride struct {
-	Name      string
-	Content   string
+	Name    string
+	Content string
+	// Base is the generated config the override was made against ("" for
+	// overrides from before it was kept).
+	Base      string
 	UpdatedAt time.Time
 	UpdatedBy string
 }
 
 // ConfigOverrides returns all overrides keyed by name.
 func (s *Store) ConfigOverrides() (map[string]ConfigOverride, error) {
-	rows, err := s.db.Query(`SELECT name, content, updated_at, updated_by FROM config_overrides`)
+	rows, err := s.db.Query(`SELECT name, content, base, updated_at, updated_by FROM config_overrides`)
 	if err != nil {
 		return nil, err
 	}
@@ -315,7 +320,7 @@ func (s *Store) ConfigOverrides() (map[string]ConfigOverride, error) {
 	for rows.Next() {
 		var o ConfigOverride
 		var ts int64
-		if err := rows.Scan(&o.Name, &o.Content, &ts, &o.UpdatedBy); err != nil {
+		if err := rows.Scan(&o.Name, &o.Content, &o.Base, &ts, &o.UpdatedBy); err != nil {
 			return nil, err
 		}
 		o.UpdatedAt = tm(ts)
@@ -324,14 +329,15 @@ func (s *Store) ConfigOverrides() (map[string]ConfigOverride, error) {
 	return m, rows.Err()
 }
 
-// SetConfigOverride stores or (content == nil) removes an override.
-func (s *Store) SetConfigOverride(name string, content *string, by string) error {
+// SetConfigOverride stores or (content == nil) removes an override; base
+// is the generated config it is made against.
+func (s *Store) SetConfigOverride(name string, content *string, base, by string) error {
 	if content == nil {
 		_, err := s.db.Exec(`DELETE FROM config_overrides WHERE name = ?`, name)
 		return err
 	}
-	_, err := s.db.Exec(`INSERT INTO config_overrides(name, content, updated_at, updated_by) VALUES (?,?,?,?)
-		ON CONFLICT(name) DO UPDATE SET content=excluded.content, updated_at=excluded.updated_at, updated_by=excluded.updated_by`,
-		name, *content, now(), by)
+	_, err := s.db.Exec(`INSERT INTO config_overrides(name, content, base, updated_at, updated_by) VALUES (?,?,?,?,?)
+		ON CONFLICT(name) DO UPDATE SET content=excluded.content, base=excluded.base, updated_at=excluded.updated_at, updated_by=excluded.updated_by`,
+		name, *content, base, now(), by)
 	return err
 }

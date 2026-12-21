@@ -41,4 +41,5 @@ Run before a release with real clients. Use a test user with two groups
 - [ ] Sessions table updates every 5 s; filters and sorting; totals.
 - [ ] Settings change (e.g. `SESSION_LIMIT`) applies without restart.
 - [ ] Config override for openvpn.conf: diff shown, OpenVPN restarts, reset restores the generated file.
+- [ ] Change a setting that openvpn.conf uses (e.g. `OPENVPN_MTU`) after the override: *older than generated* on the config, a problem, *Generated since the edit* shows the change; *Keep the edit as it is* clears it.
 - [ ] Certificate upload / file replacement: new certificate served without dropping sessions.

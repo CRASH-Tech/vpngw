@@ -182,6 +182,10 @@ func (a *Admin) summary(ctx context.Context) Summary {
 	for _, k := range a.Cfg.CheckRequired() {
 		add("settings", "error", "Setting "+k+" is missing", "")
 	}
+	for _, c := range a.staleConfigs() {
+		add("settings", "warning", "The override of "+c.Name+" is older than the generated config",
+			"A setting or a new version changed the generated "+c.Name+" since the override was saved; the daemon still runs the override. See the difference under Settings → Advanced → Configs, then edit, keep or drop the override.")
+	}
 	for _, p := range a.Processes {
 		if st := p.Status(); !st.Running {
 			add("services", "error", st.Name+" is not running", st.LastExit)

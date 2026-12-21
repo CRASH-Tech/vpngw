@@ -558,7 +558,7 @@ today, and what A does with it.
 - [x] A5 OpenVPN server certificate renewed while running: a daily check
       reissues it 30 days before expiry (or when the CA or `VPN_HOSTNAME`
       changed) and restarts OpenVPN.
-- [ ] A6 Stale overrides: an override stores the generated config it was
+- [x] A6 Stale overrides: an override stores the generated config it was
       made against; when the generated config changes later (a setting,
       a new version), *Problems* and the config's page say so, with the
       difference between the old and the new generated config.

@@ -2,6 +2,7 @@ package admin
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -252,5 +253,53 @@ func TestAPIServices(t *testing.T) {
 	}
 	if code := s.do("POST", "/api/restart", s.csrf, nil); code != http.StatusNotImplemented {
 		t.Fatalf("restart without a supervisor hook: %d", code)
+	}
+}
+
+// An override made against an older generated config is stale: a problem,
+// the difference between the generated configs, and a way to keep it.
+func TestAPIConfigStale(t *testing.T) {
+	s := testSignedIn(t, 0)
+	s.Configs = backend.NewConfigs(s.Store)
+	gen := "a\nb\nc\n"
+	s.Configs.Register(&backend.ConfigFile{Name: "test.conf", Backend: config.OpenVPN, Path: t.TempDir() + "/test.conf",
+		Generate: func() (string, error) { return gen, nil }})
+	s.Hooks.RestartBackend = func(string) {}
+	s.sendJSON("PUT", "/api/configs/test.conf", map[string]string{"content": "a\nB\nc\n"}, nil)
+	var d ConfigDetail
+	if s.do("GET", "/api/configs/test.conf", "", &d); d.Stale || len(d.BaseDiff) != 0 {
+		t.Fatalf("fresh override: %+v", d)
+	}
+	gen = "a\nb\nc\nd\n" // a setting changed
+	s.do("GET", "/api/configs/test.conf", "", &d)
+	var ops []string
+	for _, l := range d.BaseDiff {
+		if l.Op != " " {
+			ops = append(ops, l.Op+l.Text)
+		}
+	}
+	if !d.Stale || !slices.Equal(ops, []string{"+d"}) || d.Effective != "a\nB\nc\n" {
+		t.Fatalf("stale override: %+v (changes %q)", d, ops)
+	}
+	stale := func() bool {
+		for _, p := range s.Admin.summary(context.Background()).Problems {
+			if strings.Contains(p.Title, "test.conf is older than the generated config") {
+				return true
+			}
+		}
+		return false
+	}
+	if !stale() {
+		t.Fatal("no problem for the stale override")
+	}
+	if code := s.do("POST", "/api/configs/test.conf/rebase", s.csrf, nil); code != http.StatusOK {
+		t.Fatalf("rebase: %d", code)
+	}
+	d = ConfigDetail{}
+	if s.do("GET", "/api/configs/test.conf", "", &d); d.Stale || d.Effective != "a\nB\nc\n" || stale() {
+		t.Fatalf("kept override: %+v", d)
+	}
+	if code := s.do("POST", "/api/configs/nope.conf/rebase", s.csrf, nil); code != http.StatusNotFound {
+		t.Fatalf("rebase of nothing: %d", code)
 	}
 }
