@@ -70,7 +70,7 @@ func TestUserPaths(t *testing.T) {
 	// Private networks nobody offers: this node's own routes.
 	rest := rs[""]
 	if !rest.Host || rest.Exit != "vpn" || !strings.Contains(strings.Join(rest.Networks, " "), "192.168.0.0/16") ||
-		strings.Contains(strings.Join(rest.Networks, " "), "10.201.0.0/24") {
+		!strings.Contains(strings.Join(rest.Networks, " "), "10.0.0.0/8") || len(rest.Networks) > 6 {
 		t.Errorf("the rest: %+v", rest)
 	}
 	// Ways out: busiest first; SITE2 is two hops away; one entry for this node.
@@ -97,7 +97,7 @@ func TestUserPathsNarrow(t *testing.T) {
 	m := userPathsManager(t)
 	pl := m.Planner()
 	up := pl.Paths(LocalUser{Key: "bob", Allow: []netip.Prefix{pfx("10.90.0.0/25")}})
-	if len(up.Routes) != 1 {
+	if len(up.Routes) != 1 { // all it may reach is offered: no rest
 		t.Fatalf("routes %+v", up.Routes)
 	}
 	r := up.Routes[0]

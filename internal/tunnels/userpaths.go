@@ -71,6 +71,12 @@ type UserExit struct {
 	In        uint64   `json:"in"`
 }
 
+// siteRanges are the private ranges networks of sites come from (not
+// loopback, link-local or multicast, which privateNets also keeps from
+// "the internet").
+var siteRanges = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("172.16.0.0/12"), netip.MustParsePrefix("192.168.0.0/16")}
+
 // intersect returns the parts of p that allow covers.
 func intersect(allow []netip.Prefix, p netip.Prefix) []netip.Prefix {
 	return policy.Subtract([]netip.Prefix{p}, policy.Subtract([]netip.Prefix{p}, allow))
@@ -129,10 +135,17 @@ func (p *Planner) Paths(u LocalUser) UserPaths {
 		up.Routes = append(up.Routes, r)
 	}
 	// The private networks the user may reach that no node offers: the
-	// ingress node's own routes (its sites, the hosts it routes).
-	private := policy.Subtract(u.Allow, policy.Subtract(u.Allow, privateNets))
-	if rest := policy.Subtract(private, meshNets); len(rest) > 0 {
-		up.Routes = append(up.Routes, UserRoute{Networks: prefixStrings(rest), Prefix: "", Exit: p.self, Host: true})
+	// ingress node's own routes (its sites, the hosts it routes). Told as
+	// the allowed ranges the mesh does not cover whole, not as the pieces
+	// left between the mesh's networks.
+	var rest []netip.Prefix
+	for _, q := range policy.Subtract(u.Allow, policy.Subtract(u.Allow, siteRanges)) {
+		if len(policy.Subtract([]netip.Prefix{q}, meshNets)) > 0 {
+			rest = append(rest, q)
+		}
+	}
+	if len(rest) > 0 {
+		up.Routes = append(up.Routes, UserRoute{Networks: prefixStrings(rest), Exit: p.self, Host: true})
 	}
 
 	// The ways out: every node a route names, and every interface the
@@ -203,7 +216,6 @@ func (p *Planner) Paths(u LocalUser) UserPaths {
 	})
 	return up
 }
-
 
 // localUserPaths answers "user" for a session of this node.
 func (m *Manager) localUserPaths(addr netip.Addr) (UserPaths, error) {
