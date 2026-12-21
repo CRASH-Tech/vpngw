@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Screenshots of the web UI (/ui/) signed in as the local administrator, for
+"""Screenshots of the web UI signed in as the local administrator, for
 checks on the lab. Standard library only; the browser is headless Chromium
 from the playwright image (no playwright module needed).
 
-    EMERGENCY_USER=... EMERGENCY_PASS=... test/e2e/uishot.py https://vpn.example.com:8443 OUTDIR "" problems "mesh/nodes?tab=x"
+    EMERGENCY_USER=... EMERGENCY_PASS=... test/e2e/uishot.py https://vpn.example.com:8443 OUTDIR admin/ admin/problems "admin/mesh/nodes?tab=x" ""
 
-Pages are paths under /ui/ ("" is Home). Each is opened, given 3 s to load
+Pages are paths under the site's root: admin/... the panel ("admin/" is its
+Home), "" the portal, "login" the sign-in page. Each is opened, given 3 s to load
 (the SSE streams keep the network busy, so a plain --screenshot would fire
 too early or never), then captured as OUTDIR/<page>.png; exceptions and
 console errors of the page are printed. Options: UISHOT_SIZE=1400x860,
@@ -24,8 +25,8 @@ def login(base):
     ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
     op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar), urllib.request.HTTPSHandler(context=ctx))
     op.addheaders = [("User-Agent", "Mozilla/5.0 Chrome/130")]
-    data = urllib.parse.urlencode({"username": os.environ["EMERGENCY_USER"], "password": os.environ["EMERGENCY_PASS"]}).encode()
-    op.open(base + "/login/local", data)
+    data = json.dumps({"username": os.environ["EMERGENCY_USER"], "password": os.environ["EMERGENCY_PASS"]}).encode()
+    op.open(urllib.request.Request(base + "/api/login", data, {"Content-Type": "application/json"}))
     for c in jar:
         if c.name == "vpngw_session":
             return c.value
@@ -100,9 +101,9 @@ def main():
         if os.environ.get("UISHOT_THEME") == "light":
             ws.call("Page.addScriptToEvaluateOnNewDocument", source="localStorage.setItem('vpngw.theme','light')")
         for p in pages:
-            name = (p.replace("/", "_").replace("?", "_").replace("=", "_") or "home") + ".png"
+            name = (p.strip("/").replace("/", "_").replace("?", "_").replace("=", "_") or "portal") + ".png"
             ws.events = []
-            ws.call("Page.navigate", url=f"{base}/ui/{p}")
+            ws.call("Page.navigate", url=f"{base}/{p}")
             end = time.time() + 3
             ws.s.settimeout(0.2)
             while time.time() < end:

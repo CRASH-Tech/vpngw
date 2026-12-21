@@ -50,7 +50,7 @@ func TestMeshSelfAndNodes(t *testing.T) {
 	if code := s.do("GET", "/api/mesh/self", "", &self); code != http.StatusOK {
 		t.Fatalf("self: %d", code)
 	}
-	if self.Key == "" || self.KeyFrom != "generated" || self.Exports == nil || self.ExportsFrom != "default" || self.Panel != "https://vpn.test:8443/ui/" {
+	if self.Key == "" || self.KeyFrom != "generated" || self.Exports == nil || self.ExportsFrom != "default" || self.Panel != "https://vpn.test:8443/admin/" {
 		t.Fatalf("self: %+v", self)
 	}
 	var nodes []apiNode

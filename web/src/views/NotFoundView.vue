@@ -4,5 +4,5 @@ import PageHeader from '@/components/PageHeader.vue'
 
 <template>
   <PageHeader title="Page not found" />
-  <RouterLink to="/" class="btn-secondary">Home</RouterLink>
+  <RouterLink :to="{ name: 'home' }" class="btn-secondary">Home</RouterLink>
 </template>

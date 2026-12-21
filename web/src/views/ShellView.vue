@@ -24,8 +24,11 @@ const toggle = (g: NavGroup) => {
   folded.value = folded.value.includes(g.id) ? folded.value.filter((x) => x !== g.id) : [...folded.value, g.id]
 }
 // A page is lit on itself and on the pages of one of its things
-// (/access/users/alice under Users).
-const isActive = (i: NavItem) => (i.path === '/' ? route.path === '/' : route.path === i.path || route.path.startsWith(i.path + '/'))
+// (/admin/access/users/alice under Users).
+const isActive = (i: NavItem) => {
+  const p = route.path.replace(/^\/admin/, '').replace(/\/$/, '') || '/'
+  return i.path === '/' ? p === '/' : p === i.path || p.startsWith(i.path + '/')
+}
 const isFolded = (g: NavGroup) => folded.value.includes(g.id) && !g.items.some(isActive)
 const sectionCounts = (g: NavGroup) => sumCounts(counts.value, g.items.map((i) => i.route))
 
@@ -58,7 +61,7 @@ const activeClass = '!bg-slate-200/70 !text-slate-900 dark:!bg-slate-800 dark:!t
 <template>
   <div class="min-h-screen md:flex">
     <header class="sticky top-0 z-20 flex items-center justify-between border-b border-slate-200 bg-slate-50/95 px-4 py-3 backdrop-blur md:hidden dark:border-slate-800 dark:bg-slate-950/95">
-      <RouterLink to="/" class="font-semibold">vpngw · {{ session.info?.node }}</RouterLink>
+      <RouterLink :to="{ name: 'home' }" class="font-semibold">vpngw · {{ session.info?.node }}</RouterLink>
       <span class="flex gap-2">
         <button class="btn-secondary" aria-label="Search" @click="searching = true"><Icon name="search" class="!h-4 !w-4" /></button>
         <button class="btn-secondary" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen">Menu</button>
@@ -70,7 +73,7 @@ const activeClass = '!bg-slate-200/70 !text-slate-900 dark:!bg-slate-800 dark:!t
       class="fixed inset-x-0 top-[57px] bottom-0 z-10 w-full shrink-0 flex-col overflow-y-auto overscroll-contain border-r border-slate-200 bg-white p-3 md:sticky md:top-0 md:flex md:h-dvh md:w-64 md:self-start dark:border-slate-800/80 dark:bg-[#121317]"
       :class="menuOpen ? 'flex' : 'hidden'"
     >
-      <RouterLink to="/" class="mb-4 hidden items-center gap-2 px-3 pt-1 md:flex">
+      <RouterLink :to="{ name: 'home' }" class="mb-4 hidden items-center gap-2 px-3 pt-1 md:flex">
         <img src="/favicon.svg" alt="" class="h-6 w-6" />
         <span class="min-w-0">
           <span class="block text-lg leading-5 font-semibold">vpngw</span>
@@ -122,6 +125,7 @@ const activeClass = '!bg-slate-200/70 !text-slate-900 dark:!bg-slate-800 dark:!t
           <span class="block truncate text-sm font-medium" :title="session.info?.username">{{ session.info?.username }}</span>
           <span class="flex gap-3 text-xs text-slate-500">
             <button type="button" class="hover:underline" @click="theme = theme === 'dark' ? 'light' : 'dark'">{{ theme === 'dark' ? 'Light' : 'Dark' }} theme</button>
+            <RouterLink v-if="session.info?.vpn" :to="{ name: 'portal' }" class="hover:underline">My VPN</RouterLink>
             <button type="button" class="hover:underline" @click="signOut">Sign out</button>
           </span>
         </span>

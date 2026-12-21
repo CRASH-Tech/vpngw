@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -30,33 +31,12 @@ func safeReturn(r string) string {
 	return r
 }
 
-func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
-	sess := s.CurrentSession(r)
-	if !s.Cfg.VPNEnabled() {
-		// Tunnels only: the site is the admin panel.
-		if sess == nil {
-			s.Render(w, r, http.StatusOK, "local_login", &Page{Title: "Sign in"})
-		} else {
-			http.Redirect(w, r, "/admin/tunnels", http.StatusSeeOther)
-		}
-		return
-	}
-	if sess == nil {
-		_, idpErr := s.OIDC.Health()
-		s.Render(w, r, http.StatusOK, "login", &Page{Title: "Sign in", Data: map[string]any{"IdPError": idpErr != nil}})
-		return
-	}
-	s.handlePortal(w, r.WithContext(withSession(r.Context(), sess)))
-}
-
+// handleLogin starts a sign-in at the identity provider (the sign-in page's
+// "Continue with SSO"); the callback comes back to return.
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if !s.Cfg.VPNEnabled() {
 		// No single sign-on: the local administrator signs in.
-		u := "/login/local"
-		if ret := r.URL.Query().Get("return"); ret != "" {
-			u += "?return=" + url.QueryEscape(safeReturn(ret))
-		}
-		http.Redirect(w, r, u, http.StatusSeeOther)
+		loginError(w, r, "This gateway has no single sign-on: sign in as the local administrator.")
 		return
 	}
 	req := oidc.AuthRequest{
@@ -77,7 +57,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	u, err := s.OIDC.AuthURL(r.Context(), req)
 	if err != nil {
 		slog.Error("oidc auth url", "err", err)
-		s.Error(w, r, http.StatusServiceUnavailable, "The identity provider is unavailable. Please try again later.")
+		loginError(w, r, "The identity provider is unavailable. Try again later.")
 		return
 	}
 	raw, _ := json.Marshal(req)
@@ -92,7 +72,7 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	c, err := r.Cookie(authCookie)
 	http.SetCookie(w, &http.Cookie{Name: authCookie, Path: "/oidc/", MaxAge: -1, Secure: true, HttpOnly: true})
 	if err != nil {
-		s.Error(w, r, http.StatusBadRequest, "The sign-in request expired. Please start again.")
+		loginError(w, r, "The sign-in request expired. Start again.")
 		return
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(c.Value)
@@ -104,18 +84,18 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 		err = json.Unmarshal(raw, &req)
 	}
 	if err != nil || !secret.Equal(req.State, q.Get("state")) {
-		s.Error(w, r, http.StatusBadRequest, "Invalid sign-in state. Please start again.")
+		loginError(w, r, "The sign-in state does not match. Start again.")
 		return
 	}
 	if e := q.Get("error"); e != "" {
 		s.Core.Audit("warn", "portal.login_failed", "", "", "", ClientIP(r), "IdP returned error: "+e)
-		s.Error(w, r, http.StatusForbidden, "The identity provider refused the sign-in: "+e)
+		loginError(w, r, "The identity provider refused the sign-in: "+e)
 		return
 	}
 	tok, err := s.OIDC.Exchange(r.Context(), q.Get("code"), req)
 	if err != nil {
 		s.Core.Audit("warn", "portal.login_failed", "", "", "", ClientIP(r), "OIDC login failed: "+err.Error())
-		msg := "Sign-in failed. Please try again."
+		msg := "Sign-in failed. Try again."
 		if strings.Contains(err.Error(), "encrypts ID tokens") {
 			msg = "The identity provider encrypts ID tokens, which this gateway is not configured to decrypt. " +
 				"Ask the administrator to remove the Encryption Key from the OIDC provider."
@@ -124,13 +104,13 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 			msg = "The identity provider did not return a refresh token, so your session cannot be verified. " +
 				"Ask the administrator to enable the offline_access scope for this application."
 		}
-		s.Error(w, r, http.StatusForbidden, msg)
+		loginError(w, r, msg)
 		return
 	}
 	res, err := s.Core.PortalLogin(tok, ClientIP(r))
 	if err != nil {
 		slog.Error("portal login", "err", err)
-		s.Error(w, r, http.StatusForbidden, err.Error())
+		loginError(w, r, "Access refused: "+err.Error())
 		return
 	}
 	authTime := tok.Identity.AuthTime
@@ -138,59 +118,53 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 		authTime = time.Now()
 	}
 	if err := s.startSession(w, res.User.ID, false, authTime, tok.IDToken); err != nil {
-		s.Error(w, r, http.StatusInternalServerError, "Cannot create session.")
+		loginError(w, r, "The session could not be created: "+err.Error())
 		return
-	}
-	if res.NewPassword != "" {
-		Flash(w, "ok", "Your VPN password has been issued.")
 	}
 	http.Redirect(w, r, safeReturn(req.Return), http.StatusSeeOther)
 }
 
-func (s *Server) handleLocalLoginForm(w http.ResponseWriter, r *http.Request) {
-	s.Render(w, r, http.StatusOK, "local_login", &Page{Title: "Emergency sign-in", Data: localLoginData(r.URL.Query().Get("return"))})
+// localLogin is POST /api/login: the local administrator signs in.
+type localLogin struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+	Return   string `json:"return"`
 }
 
-// localLoginData carries the page to return to after signing in.
-func localLoginData(ret string) map[string]any {
-	if ret == "" {
-		return nil
-	}
-	return map[string]any{"Return": safeReturn(ret)}
-}
-
+// handleLocalLogin signs the local administrator in; it answers where to go.
+// Failures count towards a block of the address.
 func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
+	var in localLogin
+	if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") || json.NewDecoder(io.LimitReader(r.Body, 8<<10)).Decode(&in) != nil {
+		jsonError(w, http.StatusBadRequest, "send {\"username\", \"password\"} as JSON")
+		return
+	}
 	ip := ClientIP(r)
 	key := "portal:" + ip
 	lim := s.Core.Limiter()
 	if blocked, _ := lim.Blocked(key); blocked {
-		s.Render(w, r, http.StatusTooManyRequests, "local_login", &Page{Title: "Emergency sign-in", Flash: "Too many attempts. Try again later.", FlashKind: "bad", Data: localLoginData(r.FormValue("return"))})
+		jsonError(w, http.StatusTooManyRequests, "Too many attempts from this address. Try again later.")
 		return
 	}
-	user, pw := r.FormValue("username"), r.FormValue("password")
-	if !s.Core.IsEmergency(user) || !s.Core.CheckEmergencyPassword(pw) {
+	if !s.Core.IsEmergency(in.Username) || !s.Core.CheckEmergencyPassword(in.Password) {
 		if lim.Fail(key) {
-			s.Core.Audit("warn", "auth.blocked", "", user, "", ip, "emergency sign-in blocked after repeated failures")
+			s.Core.Audit("warn", "auth.blocked", "", in.Username, "", ip, "emergency sign-in blocked after repeated failures")
 		}
-		s.Core.Audit("warn", "portal.login_failed", "", user, "", ip, "emergency sign-in failed")
-		s.Render(w, r, http.StatusUnauthorized, "local_login", &Page{Title: "Emergency sign-in", Flash: "Invalid credentials.", FlashKind: "bad", Data: localLoginData(r.FormValue("return"))})
+		s.Core.Audit("warn", "portal.login_failed", "", in.Username, "", ip, "emergency sign-in failed")
+		jsonError(w, http.StatusUnauthorized, "Wrong user name or password.")
 		return
 	}
 	lim.Success(key)
 	if err := s.startSession(w, 0, true, time.Now(), ""); err != nil {
-		s.Error(w, r, http.StatusInternalServerError, "Cannot create session.")
+		jsonError(w, http.StatusInternalServerError, "The session could not be created: "+err.Error())
 		return
 	}
-	s.Core.Audit("info", "portal.login", user, user, "", ip, "emergency administrator signed in")
-	if ret := r.FormValue("return"); ret != "" {
-		http.Redirect(w, r, safeReturn(ret), http.StatusSeeOther)
-		return
+	s.Core.Audit("info", "portal.login", in.Username, in.Username, "", ip, "emergency administrator signed in")
+	ret := "/admin/"
+	if in.Return != "" {
+		ret = safeReturn(in.Return)
 	}
-	if !s.Cfg.VPNEnabled() {
-		http.Redirect(w, r, "/admin/tunnels", http.StatusSeeOther)
-		return
-	}
-	http.Redirect(w, r, "/admin", http.StatusSeeOther)
+	writeJSON(w, http.StatusOK, map[string]string{"return": ret})
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
@@ -202,7 +176,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		// RP-initiated logout; the IdP returns to the sign-in page if it
 		// supports post_logout_redirect_uri.
 		if raw, err := s.Core.Box.Open(sess.Web.IDToken, "idtoken:"+sess.Web.ID); err == nil {
-			if u := s.OIDC.EndSessionURL(r.Context(), s.Cfg.PortalURL()+"/", string(raw)); u != "" {
+			if u := s.OIDC.EndSessionURL(r.Context(), s.Cfg.PortalURL()+"/login?signed_out=1", string(raw)); u != "" {
 				http.Redirect(w, r, u, http.StatusSeeOther)
 				return
 			}
@@ -212,8 +186,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		http.SetCookie(w, &http.Cookie{Name: signedOutCookie, Value: "1", Path: "/", MaxAge: 7 * 24 * 3600,
 			Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 	}
-	Flash(w, "ok", "You have signed out.")
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	http.Redirect(w, r, "/login?signed_out=1", http.StatusSeeOther)
 }
 
 // handleBackchannel implements OIDC Back-Channel Logout 1.0.
@@ -233,4 +206,25 @@ func (s *Server) handleBackchannel(w http.ResponseWriter, r *http.Request) {
 	n := s.Core.BackchannelLogout(lc)
 	slog.Info("back-channel logout processed", "users", n)
 	w.WriteHeader(http.StatusOK)
+}
+
+// loginErrorCookie carries why a sign-in failed to the sign-in page, which
+// asks for it (GET /api/login) and so shows only what this gateway said.
+const loginErrorCookie = "vpngw_login_error"
+
+func loginError(w http.ResponseWriter, r *http.Request, msg string) {
+	http.SetCookie(w, &http.Cookie{Name: loginErrorCookie, Value: url.QueryEscape(msg), Path: "/", MaxAge: 300,
+		Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+	http.Redirect(w, r, "/login?error=1", http.StatusSeeOther)
+}
+
+// takeLoginError reads the reason of a failed sign-in, once.
+func takeLoginError(w http.ResponseWriter, r *http.Request) string {
+	c, err := r.Cookie(loginErrorCookie)
+	if err != nil {
+		return ""
+	}
+	http.SetCookie(w, &http.Cookie{Name: loginErrorCookie, Path: "/", MaxAge: -1, Secure: true, HttpOnly: true})
+	msg, _ := url.QueryUnescape(c.Value)
+	return msg
 }

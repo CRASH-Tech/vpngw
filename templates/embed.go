@@ -1,4 +1,4 @@
-// Package templates embeds backend config templates and web assets.
+// Package templates embeds the templates of the daemons' config files.
 package templates
 
 import "embed"
@@ -7,8 +7,3 @@ import "embed"
 //
 //go:embed config/*.tmpl
 var Config embed.FS
-
-// Web holds HTML templates, client profile templates and static assets.
-//
-//go:embed web
-var Web embed.FS

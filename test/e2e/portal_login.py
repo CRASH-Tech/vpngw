@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """Sign in to the vpngw portal through the IdP (Authentik) with a headless
-browser and print the VPN password and download links as JSON.
+browser and print the VPN password, logins and downloads (from /api/me) as JSON.
 
 Usage: portal_login.py <portal-url> <idp-user> <idp-password> [--state FILE]
 The browser storage state (cookies) is saved to FILE for later downloads.
 """
 import json
-import re
 import sys
 
 from playwright.sync_api import sync_playwright
@@ -21,7 +20,7 @@ def main():
         browser = p.chromium.launch()
         ctx = browser.new_context(ignore_https_errors=True)
         page = ctx.new_page()
-        page.goto(portal.rstrip("/") + "/login")
+        page.goto(portal.rstrip("/") + "/oidc/login")
         page.wait_for_selector("input[name=uidField]", timeout=20000)
         page.fill("input[name=uidField]", user)
         page.keyboard.press("Enter")
@@ -42,15 +41,15 @@ def main():
         if not page.url.startswith(portal.rstrip("/")):
             print(json.dumps({"error": "login did not return to portal", "url": page.url}))
             sys.exit(1)
-        html = page.content()
+        base = portal.rstrip("/")
         out = {"url": page.url}
-        m = re.search(r'id="vpn-password" data-value="([^"]+)"', html)
-        out["password"] = m.group(1) if m else None
-        out["logins"] = re.findall(r'<td><span class="mono nowrap">([^<]+)</span>', html)
-        out["downloads"] = sorted(set(re.findall(r'href="(/download/[^"]+)"', html)))
-        err = re.search(r'<p class="muted">([^<]+)</p>', html)
-        if out["password"] is None and err:
-            out["message"] = err.group(1)
+        me = page.request.get(base + "/api/me").json()
+        out["logins"] = [l["login"] for l in me.get("logins", [])]
+        out["downloads"] = sorted("%s %s" % (k, l["login"]) for l in me.get("logins", []) for k in l["downloads"])
+        pw = page.request.get(base + "/api/me/password")
+        out["password"] = pw.json().get("password") if pw.ok else None
+        if out["password"] is None:
+            out["message"] = pw.json().get("error")
         if state:
             ctx.storage_state(path=state)
         print(json.dumps(out, indent=1))

@@ -15,7 +15,6 @@ Environment:
   E2E_ADMIN_USER / E2E_ADMIN_PASS   emergency admin
   E2E_SECRETS     extra comma separated values that must not appear in logs
 """
-import html
 import json
 import os
 import re
@@ -27,7 +26,7 @@ import time
 import requests
 
 sys.path.insert(0, os.path.dirname(__file__))
-from portal import Portal  # noqa: E402
+from portal import APIError, Portal  # noqa: E402
 
 E = os.environ.get
 PORTAL = E("E2E_PORTAL", "https://vpn.example.com:8443")
@@ -141,19 +140,13 @@ def admin():
 
 
 def unblock(a):
-    html = a.get("/admin/status").text
-    for key in re.findall(r'name="key" value="([^"]+)"', html):
-        a.post("/admin/blocks/unblock", {"key": key})
+    for key in a.blocks():
+        a.unblock(key)
 
 
-def admin_sessions(a):
-    html = a.get("/admin").text
-    rows = []
-    for row in re.findall(r"<tr>(.*?)</tr>", html, re.S):
-        cells = [re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", c)).strip() for c in re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)]
-        if len(cells) > 6:
-            rows.append(cells)
-    return rows
+def admin_sessions(a, ip):
+    """This node's sessions with the VPN address ip."""
+    return [s for s in a.sessions() if s["addr"] == ip]
 
 
 def login_user():
@@ -179,16 +172,20 @@ def main():
     a = admin()
     unblock(a)
     # Settings given in the environment are fixed.
-    a.post("/admin/settings", {"v_PORTAL_HOSTNAME": "changed.invalid"})
-    st = a.get("/admin/settings").text
-    step("settings: environment values are fixed", 'name="v_PORTAL_HOSTNAME"' not in st and "changed.invalid" not in st)
+    try:
+        a.settings(set={"PORTAL_HOSTNAME": "changed.invalid"})
+        refused = False
+    except APIError:
+        refused = True
+    st = a.setting("PORTAL_HOSTNAME")
+    step("settings: environment values are fixed", refused and st["origin"] == "env" and st["value"] != "changed.invalid")
     # Client installers from info.txt: only listed files, only signed in.
-    links = re.findall(r'href="(/clients/[^"]+)"', p.page())
+    links = ["/clients/" + i["file"] for g in p.me()["clients"] for i in g["items"] if i.get("file")]
     if links:
-        r = p.s.get(PORTAL + html.unescape(links[0]), headers={"Range": "bytes=0-0"})
+        r = p.s.get(PORTAL + links[0], headers={"Range": "bytes=0-0"})
         listed = r.status_code == 206 and "attachment" in r.headers.get("Content-Disposition", "")
         hidden = p.s.get(PORTAL + "/clients/info.txt").status_code == 404
-        anon = requests.get(PORTAL + html.unescape(links[0]), verify=False, allow_redirects=False).status_code
+        anon = requests.get(PORTAL + links[0], verify=False, allow_redirects=False).status_code
         step("clients: listed installers downloadable, others not, sign-in required", listed and hidden and anon in (302, 303), "%s %s %s" % (r.status_code, hidden, anon))
     else:
         print("skip: no client installers in the image")
@@ -216,17 +213,17 @@ def main():
             step("%s: excluded network blocked despite manual route" % proto, not c.ping(EXCLUDED))
             step("%s: foreign network blocked despite manual route" % proto, not c.ping(FORBIDDEN))
         time.sleep(6)
-        rows = [r for r in admin_sessions(a) if ip in " ".join(r)]
+        rows = admin_sessions(a, ip)
         step("%s: admin panel shows the session" % proto, len(rows) == 1)
-        first = rows[0][5] if rows else ""
+        first = rows[0]["in"] if rows else 0
         c.ex("ping", "-c", "20", "-i", "0.2", "-s", "1000", ALLOWED)
         time.sleep(12)
-        rows = [r for r in admin_sessions(a) if ip in " ".join(r)]
-        step("%s: traffic counters grow" % proto, bool(rows) and rows[0][5] != first, "%s → %s" % (first, rows[0][5] if rows else ""))
-        flash = a.post("/admin/sessions/disconnect", {"ip": ip})
+        rows = admin_sessions(a, ip)
+        step("%s: traffic counters grow" % proto, bool(rows) and rows[0]["in"] > first, "%s → %s" % (first, rows[0]["in"] if rows else ""))
+        msg = a.disconnect(ip)
         time.sleep(4)
-        gone = not [r for r in admin_sessions(a) if ip in " ".join(r)]
-        step("%s: admin disconnect terminates the session" % proto, flash[0] == "ok" and gone, flash[1])
+        gone = not admin_sessions(a, ip)
+        step("%s: admin disconnect terminates the session" % proto, gone, msg)
         disconnect(c)
         bad = connect(c, proto, login, "WRONGPASSWORD123456789AB")
         step("%s: wrong password refused" % proto, bad is None)
@@ -280,7 +277,7 @@ def main():
         c.ex("ip", "route", "replace", REMOTE + "/32", "dev", "tun0")
         step("tunnels: a peer subnet outside the profile is blocked", ip is not None and not c.ping(REMOTE))
         disconnect(c)
-    a.post("/admin/settings", {"v_EMERGENCY_GATEWAY": "fakedc"})
+    a.settings(set={"EMERGENCY_GATEWAY": "fakedc"})
     c.stop()
     for proto in ("openvpn", "anyconnect", "ikev2"):
         c = Client("gw-" + proto)
@@ -306,7 +303,7 @@ def main():
         c.stop()
     # This site's own networks keep the host's routes while the internet
     # goes through the exit site (here 1.1.1.1 stands for such a network).
-    a.post("/admin/settings", {"v_EMERGENCY_GATEWAY": "fakedc", "v_TUNNEL_LOCAL_NETWORKS": "1.1.1.1/32"})
+    a.settings(set={"EMERGENCY_GATEWAY": "fakedc", "TUNNEL_LOCAL_NETWORKS": "1.1.1.1/32"})
     c = Client("local-net")
     ip = connect(c, "openvpn", ADMIN, APASS)
     nat = fakedc_nat
@@ -322,7 +319,7 @@ def main():
     # Domain proxy (vpnDomains): the gateway's DNS gives listed names pool
     # addresses; their connections leave through the exit site, other names
     # resolve normally and stay outside the tunnel.
-    a.post("/admin/settings", {"reset_TUNNEL_LOCAL_NETWORKS": "1", "v_EMERGENCY_ROUTES": "10.4.0.0/16", "v_EMERGENCY_DOMAINS": "speed.cloudflare.com"})
+    a.settings(set={"EMERGENCY_ROUTES": "10.4.0.0/16", "EMERGENCY_DOMAINS": "speed.cloudflare.com"}, reset=["TUNNEL_LOCAL_NETWORKS"])
     a.download("ovpn", "", os.path.join(TMP, "profile.ovpn"))
     pool = "198.18."
     for proto in ("openvpn", "anyconnect", "ikev2"):
@@ -349,7 +346,7 @@ def main():
     # hand: an excluded and a foreign network, another client, a service of
     # the gateway host itself and a domain pool address given to another
     # client (pool addresses are per client).
-    a.post("/admin/settings", {"v_EMERGENCY_ROUTES": "10.4.0.0/16 !10.4.5.0/24"})
+    a.settings(set={"EMERGENCY_ROUTES": "10.4.0.0/16 !10.4.5.0/24"})
     peer = Client("iso-peer")
     peer_ip = connect(peer, "anyconnect", ADMIN, APASS)
     peer_fake = (peer.ex("dig", "+short", "+time=3", "@198.18.0.1", "speed.cloudflare.com", "A").stdout.split() or [""])[-1]
@@ -371,12 +368,10 @@ def main():
         c.stop()
     disconnect(peer)
     peer.stop()
-    a.post("/admin/settings", {"reset_EMERGENCY_ROUTES": "1", "reset_EMERGENCY_DOMAINS": "1", "reset_EMERGENCY_GATEWAY": "1"})
+    a.settings(reset=["EMERGENCY_ROUTES", "EMERGENCY_DOMAINS", "EMERGENCY_GATEWAY"])
     # vpnGateway naming this node itself: the host's default route.
-    page = a.get("/admin/tunnels").text
-    m = re.search(r"<dt>Name</dt><dd class=\"mono\">([^<]+)</dd>", page)
-    own = m.group(1) if m else HOST.split(".")[0]
-    a.post("/admin/settings", {"v_EMERGENCY_GATEWAY": own})
+    own = a.node_name()
+    a.settings(set={"EMERGENCY_GATEWAY": own})
     c = Client("gw-self")
     ip = connect(c, "openvpn", ADMIN, APASS)
     out = c.ex("curl", "-s", "-m", "20", "-o", "/dev/null", "-w", "%{http_code}", "https://speed.cloudflare.com/__down?bytes=100000").stdout
@@ -386,7 +381,7 @@ def main():
     step("tunnels: vpnGateway=<this node> leaves through the host", ip is not None and out == "200" and mark == "0x76670000", "%s %s mark %s" % (own, out, mark))
     disconnect(c)
     c.stop()
-    a.post("/admin/settings", {"reset_EMERGENCY_GATEWAY": "1"})
+    a.settings(reset=["EMERGENCY_GATEWAY"])
     # Full tunnel without vpnGateway (EMERGENCY_ROUTES 0.0.0.0/0): internet
     # through the host, DNS given to the client.
     for proto in ("openvpn", "anyconnect", "ikev2"):
@@ -420,9 +415,9 @@ def main():
     url = "https://%s:%s/metrics" % (HOST, PORTAL.rsplit(":", 1)[-1])
     denied = c.ex("curl", "-sk", "-o", "/dev/null", "-w", "%{http_code}", url).stdout
     cip = c.ex("sh", "-c", "ip -4 -o addr show eth0 | awk '{print $4}'").stdout.strip()
-    a.post("/admin/settings", {"v_METRICS_ALLOWED_NETWORKS": cip})
+    a.settings(set={"METRICS_ALLOWED_NETWORKS": cip})
     body = c.ex("curl", "-sk", url).stdout
-    a.post("/admin/settings", {"reset_METRICS_ALLOWED_NETWORKS": "1"})
+    a.settings(reset=["METRICS_ALLOWED_NETWORKS"])
     c.stop()
     seen, current, bad = set(), None, []
     for line in body.splitlines():
@@ -449,10 +444,10 @@ def main():
     step("session limit: one more refused", extra is None)
 
     # Scenario 3: reissue drops sessions, old password stops working.
-    flash = p.post("/password/reissue", {})
+    p.reissue()
     time.sleep(5)
-    left = [r for r in admin_sessions(a) if USER in r[0]]
-    step("reissue: all sessions terminated", flash[0] == "ok" and not left, "%d left" % len(left))
+    left = [s for s in a.sessions() if s["user"] == USER]
+    step("reissue: all sessions terminated", not left, "%d left" % len(left))
     for c in cs:
         disconnect(c)
     again = connect(cs[0], "anyconnect", login, password)
@@ -469,8 +464,7 @@ def main():
     for _ in range(10):
         c.ex("sh", "-c", "echo WRONGPASSWORD | openconnect --protocol=anyconnect --user='%s' --passwd-on-stdin --non-inter %s >/dev/null 2>&1" % (login, HOST), timeout=40)
     blocked = connect(c, "anyconnect", login, newpw)
-    status = a.get("/admin/status").text
-    keys = re.findall(r'name="key" value="([^"]+)"', status)
+    keys = a.blocks()
     step("brute force: login blocked after repeated failures", blocked is None and bool(keys), "blocked keys: %s" % ", ".join(keys))
     unblock(a)
     step("brute force: admin unblock restores access", connect(c, "anyconnect", login, newpw) is not None)

@@ -2,7 +2,6 @@ package admin
 
 import (
 	"context"
-	"net/http"
 	"net/netip"
 	"sort"
 	"strings"
@@ -12,7 +11,6 @@ import (
 	"vpngw/internal/core"
 	"vpngw/internal/firewall"
 	"vpngw/internal/policy"
-	"vpngw/internal/portal"
 	"vpngw/internal/tunnels"
 )
 
@@ -70,20 +68,6 @@ type checkResult struct {
 	Dests    []destCheck
 	Gateway  string // where the internet goes
 	Counters map[string][2]uint64
-}
-
-// sessionCheck is the classic page of checkSession.
-func (a *Admin) sessionCheck(w http.ResponseWriter, r *http.Request) {
-	ip := core.AddrFromString(r.URL.Query().Get("ip"))
-	s, ok := a.Core.SessionByIP(ip)
-	if !ok {
-		a.Error(w, r, http.StatusNotFound, "No active session with this address.")
-		return
-	}
-	c := a.checkSession(s, r.URL.Query().Get("dst"))
-	a.Render(w, r, http.StatusOK, "admin_session_check", &portal.Page{Title: "Check " + ip.String(), Nav: "sessions", Data: map[string]any{
-		"S": s, "FW": c.FW, "Dests": c.Dests, "Gateway": c.Gateway, "Counters": c.Counters, "Dst": r.URL.Query().Get("dst"),
-	}})
 }
 
 // checkSession checks a live session; dst is one more address to check.

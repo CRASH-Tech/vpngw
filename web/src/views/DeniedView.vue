@@ -8,7 +8,7 @@ import { session, signOut } from '@/api/session'
       <h1 class="text-lg font-semibold">No access to the admin panel</h1>
       <p class="text-slate-600 dark:text-slate-300">You are signed in as {{ session.info?.username }}, who is not an administrator of {{ session.info?.node }}.</p>
       <div class="flex gap-2">
-        <a href="/" class="btn-secondary">My VPN</a>
+        <RouterLink v-if="session.info?.vpn" :to="{ name: 'portal' }" class="btn-secondary">My VPN</RouterLink>
         <button type="button" class="btn-secondary" @click="signOut">Sign out</button>
       </div>
     </div>

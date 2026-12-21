@@ -1,6 +1,5 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import { loadSession, session } from '@/api/session'
-import { toLogin } from '@/api/client'
 import { navItems } from '@/lib/nav'
 
 // The page of each sidebar item.
@@ -40,20 +39,29 @@ const pages: RouteRecordRaw[] = navItems.map((i) => ({
   meta: { title: i.title },
 }))
 
+// The panel lives under /admin/ (internal/ui.Panel); the portal and the
+// sign-in page are at the root, without the sidebar.
 export const router = createRouter({
-  history: createWebHistory('/ui/'),
+  history: createWebHistory('/'),
   scrollBehavior: (to, from, saved) => saved ?? (to.path !== from.path ? { top: 0 } : undefined),
   routes: [
-    { path: '/denied', name: 'denied', component: () => import('@/views/DeniedView.vue') },
+    { path: '/login', name: 'login', component: () => import('@/views/LoginView.vue'), meta: { public: true, title: 'Sign in' } },
+    { path: '/login/local', name: 'login-local', component: () => import('@/views/LoginView.vue'), meta: { public: true, title: 'Sign in' } },
+    { path: '/', name: 'portal', component: () => import('@/views/PortalView.vue'), meta: { title: 'My VPN' } },
+    { path: '/denied', name: 'denied', component: () => import('@/views/DeniedView.vue'), meta: { title: 'No access' } },
     {
-      path: '/',
+      path: '/admin',
       component: () => import('@/views/ShellView.vue'),
+      meta: { admin: true },
       children: [...pages, ...details, { path: ':rest(.*)*', name: 'not-found', component: () => import('@/views/NotFoundView.vue') }],
     },
+    { path: '/:rest(.*)*', name: 'lost', component: () => import('@/views/LostView.vue'), meta: { public: true, title: 'Not found' } },
   ],
 })
 
-// The panel is for admins: who is signed in is asked once, before the first page.
+// Who is signed in is asked once, before the first page. The sign-in page
+// is open to all; the portal needs a session (and user VPN: without it the
+// panel is the site); the panel needs an admin.
 router.beforeEach(async (to) => {
   if (!session.info) {
     try {
@@ -63,11 +71,10 @@ router.beforeEach(async (to) => {
       return true
     }
   }
-  if (!session.info?.signed_in) {
-    toLogin()
-    return false
-  }
-  if (!session.info.admin && to.name !== 'denied') return { name: 'denied' }
+  if (to.meta.public) return true
+  if (!session.info?.signed_in) return { name: 'login', query: { return: to.fullPath } }
+  if (to.matched.some((r) => r.meta.admin) && !session.info.admin) return { name: 'denied' }
+  if (to.name === 'portal' && !session.info.vpn) return { name: 'home' }
   return true
 })
 

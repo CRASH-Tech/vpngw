@@ -24,7 +24,8 @@ export async function loadSession(): Promise<SessionInfo> {
   return info
 }
 
-// signOut posts the classic sign-out form: it ends the IdP session too.
+// signOut posts the sign-out form (a navigation, so the IdP's sign-out page
+// can follow when OIDC_LOGOUT=idp).
 export function signOut() {
   const form = document.createElement('form')
   form.method = 'POST'

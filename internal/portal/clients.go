@@ -30,13 +30,13 @@ func (s *Server) clientGroups(enabled map[string]bool) []clients.Group {
 func (s *Server) handleClient(w http.ResponseWriter, r *http.Request) {
 	f, it, err := s.Clients.Open(r.PathValue("file"))
 	if err != nil {
-		s.Error(w, r, http.StatusNotFound, "No such client.")
+		http.Error(w, "No such client.", http.StatusNotFound)
 		return
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil {
-		s.Error(w, r, http.StatusInternalServerError, err.Error())
+		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	if t := mime.TypeByExtension(path.Ext(it.File)); t != "" {

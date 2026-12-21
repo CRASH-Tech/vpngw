@@ -15,7 +15,7 @@ urllib3.disable_warnings()
 
 def portal_login(portal, user, password, ua="Mozilla/5.0"):
     s = requests.Session(); s.verify = False; s.headers["User-Agent"] = ua
-    r = s.get(portal.rstrip("/") + "/login", allow_redirects=True)
+    r = s.get(portal.rstrip("/") + "/oidc/login", allow_redirects=True)
     for _ in range(10):
         u = urllib.parse.urlparse(r.url)
         if r.url.startswith(portal.rstrip("/")) and "/oidc/" not in u.path and "/login" not in u.path:

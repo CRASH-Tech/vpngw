@@ -677,7 +677,7 @@ func (m *Manager) panelURL() string {
 	if m.Cfg.Str("PORTAL_HOSTNAME") == "" {
 		return ""
 	}
-	return m.Cfg.PortalURL() + "/ui/"
+	return m.Cfg.PortalURL() + "/admin/"
 }
 
 // meshPeers converts the enabled neighbours for the node.

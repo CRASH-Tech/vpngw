@@ -229,7 +229,7 @@ func (a *Admin) meshNodes() []apiNode {
 			Routed: prefixStrings(s.Sources.Routed), Links: []apiNodeLink{}, Public: orEmpty(s.Public), Panel: s.Panel, Updated: s.Updated,
 			Rx: s.RxBytes, Tx: s.TxBytes, Sessions: s.Sessions}
 		if s.Self {
-			n.Panel = a.Cfg.PortalURL() + "/ui/"
+			n.Panel = a.Cfg.PortalURL() + "/admin/"
 			if a.Core != nil {
 				n.Sessions = len(a.Core.Sessions())
 			}
@@ -326,7 +326,7 @@ func (a *Admin) meshSelf() apiSelf {
 		LANRoutes: []apiLANRoute{}, SourceRoutes: []apiSourceRoute{}, RoutedProblems: orEmpty(t.RoutedProblems()),
 		Pools: prefixStrings(t.Sources().Pools), TransitSources: prefixStrings(a.Cfg.TransitSources()),
 		TransitGateway: a.Cfg.Str("TUNNEL_TRANSIT_GATEWAY"), TransitGwFrom: a.origin("TUNNEL_TRANSIT_GATEWAY"),
-		ExitNodes: orEmpty(t.Exits()), Panel: a.Cfg.PortalURL() + "/ui/"}
+		ExitNodes: orEmpty(t.Exits()), Panel: a.Cfg.PortalURL() + "/admin/"}
 	if t.KeyConfigured() {
 		s.KeyFrom = "env"
 	}

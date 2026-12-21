@@ -14,7 +14,7 @@ import (
 	"vpngw/internal/ui"
 )
 
-// The JSON API of the web UI (web/, served at /ui/): /api/..., the session
+// The JSON API of the admin panel (web/, served at /admin/): /api/..., the session
 // cookie of the portal, the CSRF token in the X-CSRF-Token header. Errors are
 // {"error": "..."}; 401 with "login" means sign in, with "reauth" that an
 // admin action needs a recent sign-in.
@@ -33,7 +33,7 @@ func (a *Admin) registerAPI() {
 	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusNotFound, "no such API call: "+r.Method+" "+r.URL.Path)
 	})
-	ui.Register(m, a.RequireAdmin)
+	ui.Register(m)
 }
 
 type apiErr struct {

@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
-"""Small client for the vpngw portal used by the e2e scripts.
+"""Small client for the vpngw portal and panel API, used by the e2e scripts.
 
-  portal.py URL local USER PASS           sign in as the emergency admin
+  portal.py URL local USER PASS           sign in as the local administrator
   portal.py URL cookies FILE              reuse a Playwright storage state
 then commands (chainable):
   password                                print the VPN password
-  download KIND [LOGIN] OUT               save a profile (ovpn|ps1|mobileconfig|sswan|swanctl)
+  download KIND [LOGIN] OUT               save a profile (ovpn|ovpn-saved|ps1|mobileconfig|sswan|swanctl)
   kill IP                                 admin: disconnect a session
-  revoke USERID                           admin: disconnect user + revoke password
+  revoke USER                             admin: disconnect a user, revoke the password
   reissue                                 reissue own password (prints the new one)
-  sessions                                admin: print sessions page rows (text)
+  sessions                                admin: print this node's sessions
+  set KEY=VALUE                           admin: change a setting (KEY= puts it back to the default)
 """
-import html
 import json
-import re
 import sys
+import urllib.parse
 
 import requests
 import urllib3
@@ -22,11 +22,16 @@ import urllib3
 urllib3.disable_warnings()
 
 
+class APIError(Exception):
+    pass
+
+
 class Portal:
     def __init__(self, url):
         self.url = url.rstrip("/")
         self.s = requests.Session()
         self.s.verify = False
+        self._csrf = None
 
     def get(self, path):
         r = self.s.get(self.url + path, allow_redirects=True)
@@ -34,49 +39,92 @@ class Portal:
         return r
 
     def csrf(self):
-        m = re.search(r'name="csrf-token" content="([^"]+)"', self.get("/").text)
-        return m.group(1)
+        if self._csrf is None:
+            self._csrf = self.s.get(self.url + "/api/session").json().get("csrf", "")
+        return self._csrf
 
-    def post(self, path, data):
-        data = dict(data, csrf=self.csrf())
-        r = self.s.post(self.url + path, data=data, allow_redirects=True)
-        r.raise_for_status()
-        flash = re.search(r'<div class="alert (\w*)">([^<]*)</div>', r.text)
-        return flash.groups() if flash else ("", "")
+    def api(self, method, path, body=None):
+        """A call of the JSON API; an answer with an error raises APIError."""
+        headers = {"Accept": "application/json"}
+        if method != "GET":
+            headers["X-CSRF-Token"] = self.csrf()
+        r = self.s.request(method, self.url + path, json=body, headers=headers)
+        data = r.json() if r.headers.get("Content-Type", "").startswith("application/json") else {}
+        if r.status_code >= 400:
+            raise APIError("%s %s: %d %s" % (method, path, r.status_code, data.get("error", r.text[:200])))
+        return data
 
     def local_login(self, user, pw):
-        r = self.s.post(self.url + "/login/local", data={"username": user, "password": pw}, allow_redirects=True)
-        if "Invalid credentials" in r.text or r.status_code >= 400:
-            raise SystemExit("local login failed")
+        r = self.s.post(self.url + "/api/login", json={"username": user, "password": pw})
+        if r.status_code != 200:
+            raise SystemExit("local login failed: %s" % r.text)
+        self._csrf = None
 
     def load_state(self, path):
         st = json.load(open(path))
         for c in st["cookies"]:
             self.s.cookies.set(c["name"], c["value"], domain=c["domain"], path=c["path"])
+        self._csrf = None
 
-    def page(self):
-        return self.get("/").text
+    # --- the user's portal ---
+
+    def me(self):
+        return self.api("GET", "/api/me")
 
     def password(self):
-        m = re.search(r'id="vpn-password" data-value="([^"]+)"', self.page())
-        return m.group(1) if m else None
+        try:
+            return self.api("GET", "/api/me/password")["password"]
+        except APIError:
+            return None
+
+    def reissue(self):
+        return self.api("POST", "/api/me/password")["message"]
 
     def download(self, kind, login, out):
-        page = self.page()
-        if kind == "ovpn":
-            m = re.search(r'href="(/download/[^"]+)">Download', page)
-        elif kind == "ovpn-saved":
-            group = login.split("@", 1)[1]
-            m = re.search(r'href="(/download/[^"]+)">[^<]* \(' + re.escape(group) + r'\)</a>', page)
-        else:
-            labels = {"ps1": "Windows setup", "mobileconfig": "macOS profile", "sswan": "strongSwan profile", "swanctl": "swanctl.conf"}
-            m = re.search(r'href="(/download/[^"]+)">' + re.escape(labels[kind]) + r' · ' + re.escape(login) + '<', page)
-        if not m:
-            raise SystemExit("download link not found for %s %s" % (kind, login))
-        self.last_download = html.unescape(m.group(1))
+        me = self.me()
+        host = me["endpoints"][0]["host"]
+        q = {"ep": host}
+        if kind == "ovpn-saved":
+            kind, q["saved"] = "ovpn", "1"
+        if login:
+            ok = [l for l in me["logins"] if l["login"] == login and (kind in l["downloads"])]
+            if not ok:
+                raise SystemExit("no %s download for %s" % (kind, login))
+            q = dict(login=login, **q)
+        self.last_download = "/download/%s?%s" % (kind, urllib.parse.urlencode(q))
         r = self.get(self.last_download)
         open(out, "wb").write(r.content)
         print("saved", out, len(r.content), "bytes")
+
+    # --- the admin panel ---
+
+    def sessions(self):
+        return self.api("GET", "/api/sessions")["sessions"]
+
+    def disconnect(self, ip):
+        return self.api("POST", "/api/sessions/%s/disconnect" % ip)["message"]
+
+    def revoke(self, user):
+        return self.api("POST", "/api/users/%s/revoke" % urllib.parse.quote(user))["message"]
+
+    def settings(self, set=None, reset=None):
+        """Changes settings; returns the answer (changed, pending, message)."""
+        return self.api("PUT", "/api/settings", {"set": set or {}, "reset": reset or []})
+
+    def setting(self, key):
+        for s in self.api("GET", "/api/settings")["settings"]:
+            if s["key"] == key:
+                return s
+        return None
+
+    def blocks(self):
+        return [b["key"] for b in self.api("GET", "/api/firewall")["blocks"]]
+
+    def unblock(self, key):
+        return self.api("POST", "/api/firewall/unblock", {"key": key})["message"]
+
+    def node_name(self):
+        return self.api("GET", "/api/mesh/self")["name"]
 
 
 def main():
@@ -96,18 +144,18 @@ def main():
             login = args.pop(0) if kind != "ovpn" else ""
             p.download(kind, login, args.pop(0))
         elif cmd == "kill":
-            print(p.post("/admin/sessions/disconnect", {"ip": args.pop(0)}))
+            print(p.disconnect(args.pop(0)))
         elif cmd == "revoke":
-            print(p.post("/admin/users/%s/revoke" % args.pop(0), {}))
+            print(p.revoke(args.pop(0)))
         elif cmd == "reissue":
-            print(p.post("/password/reissue", {}))
+            print(p.reissue())
             print(p.password())
         elif cmd == "sessions":
-            html = p.get("/admin").text
-            for row in re.findall(r"<tr>(.*?)</tr>", html, re.S):
-                cells = [re.sub(r"<[^>]+>", " ", c).split() for c in re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)]
-                if cells:
-                    print(" | ".join(" ".join(c) for c in cells[:10]))
+            for s in p.sessions():
+                print(" | ".join(str(s.get(k, "")) for k in ("proto", "login", "from", "addr", "state", "in", "out")))
+        elif cmd == "set":
+            k, _, v = args.pop(0).partition("=")
+            print(p.settings(reset=[k]) if v == "" else p.settings(set={k: v}))
         else:
             raise SystemExit("unknown command " + cmd)
 
