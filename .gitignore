@@ -26,3 +26,6 @@ __pycache__/
 # Client installers: only the list is kept in git, the files go into the image
 /clients/*
 !/clients/info.txt
+
+# Kubernetes access for the test cluster (credentials)
+KUBECONFIG.yaml
