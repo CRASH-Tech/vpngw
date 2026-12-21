@@ -49,7 +49,7 @@ async function unblock(key: string) {
 </script>
 
 <template>
-  <PageHeader title="Firewall" subtitle="Drops, addresses blocked after failed logins and the nftables ruleset of this node">
+  <PageHeader title="Firewall" subtitle="Counters, addresses blocked after failed logins and the nftables ruleset of this node">
     <template #chips>
       <template v-if="f">
         <StateChip v-if="f.blocks.length" state="warn">{{ f.blocks.length }} blocked</StateChip>
@@ -66,7 +66,7 @@ async function unblock(key: string) {
 
     <div v-if="active === 'counters'" class="grid items-start gap-4 lg:grid-cols-2">
       <section class="card overflow-x-auto">
-        <h2 class="p-4 pb-2 text-sm font-semibold">Dropped since the gateway started</h2>
+        <h2 class="p-4 pb-2 text-sm font-semibold">Counted since the gateway started</h2>
         <table class="data-table">
           <thead>
             <tr>

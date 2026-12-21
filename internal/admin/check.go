@@ -24,6 +24,7 @@ var counterLabels = map[string]string{
 	"tunnel_in_dropped": "Blocked from sites",
 	"domain_unmapped":   "Domain addresses not resolved",
 	"local_dropped":     "Blocked to this gateway",
+	"routed_kept":       "Routed sources kept their address (no NAT)",
 }
 
 func (a *Admin) counters() map[string][2]uint64 {
