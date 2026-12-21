@@ -53,7 +53,7 @@ namespace: vpngw
 labels:
   - pairs: {app.kubernetes.io/name: vpngw}
 resources:
-  - $REPO/deploy/k8s/lab/$MODE
+  - $(realpath --relative-to="$TMP" "$REPO/deploy/k8s/lab/$MODE")
 images:
   - name: crashntech/vpngw
     newName: $IMAGE
