@@ -11,10 +11,11 @@ Where this is heading is in [mesh.md](mesh.md).
 - A **node** is one vpngw. Its name is `NODE_NAME` (or the first label of
   `VPN_HOSTNAME`) and must be unique in the mesh; its identity is its public
   key.
-- A **link** is a tunnel between two neighbours. Only links are configured:
-  the neighbour's public key and either its addresses (we connect to it;
-  several are tried in order, see *Link health*) or nothing (it connects to
-  us; needs `TUNNEL_LISTEN`).
+- A **link** is a tunnel between two neighbours. Only links are configured,
+  usually with a join string (see *Joining*); by hand: the neighbour's
+  public key and either its addresses (we connect to it; several are tried
+  in order, see *Link health*) or nothing (it connects to us; needs
+  `TUNNEL_LISTEN`).
 - Every node **exports** what it offers to the mesh: `TUNNEL_EXPORTS`, its
   networks, and `0.0.0.0/0` if it is an internet exit;
   `TUNNEL_EXPORT_ACL` names the nodes that may use them (empty: all).
@@ -200,6 +201,42 @@ needs the new public key). To manage keys yourself, set `TUNNEL_PRIVATE_KEY`
 an exit, a gateway for its hosts, a transit node; two of them offer the same
 networks: balance, pin, deny, failover and failback).
 
+## Joining
+
+A node that accepts links (`TUNNEL_LISTEN`, reachable at
+`TUNNEL_PUBLIC_ENDPOINTS` or `VPN_HOSTNAME`) invites another one with a
+**join string**; nothing else is copied between the two:
+
+1. On the inviting node: *Tunnels → Join → Create join string* (valid for an
+   hour, a day or a week), or on its host `docker exec vpngw vpngw invite
+   [24h]`. The string is shown once.
+2. On the new node: paste it into *Tunnels → Join a mesh*, or run
+   `vpngw join '<string>'`, or start it with `TUNNEL_JOIN=<string>`
+   (a node without any other tunnel settings joins this way; the variable
+   is harmless to keep: a node linked with the string's node already
+   ignores it).
+
+The new node connects to the inviting one with the string's one-time key;
+in that handshake it tells its name, public key and overlay address, and
+gets a fresh PSK for the link. The inviting node stores it as a neighbour
+that connects to it, the new node stores the inviting one with the string's
+addresses; then they link like any neighbours, and what each offers is
+announced in the mesh.
+
+- The string is a secret until used: whoever has it can join the mesh. It
+  works **once**; *Tunnels → Join* lists the invitations (pending, used by
+  which node, expired, revoked) and revokes pending ones. Ended ones are
+  forgotten after a week.
+- A join is refused, with the reason shown on the new node, when the
+  invitation is used, expired or revoked, when the name (`NODE_NAME`) is
+  taken in the mesh or too close to another (same interface name), when the
+  node is linked already, or when its overlay address is another node's.
+  Refusals and joins go to the journal of the inviting node.
+- An unknown string key (a revoked invitation of a node that was reset, a
+  wrong node) gets no answer, like any unknown key.
+- More links between nodes of the mesh, for redundancy, are made the same
+  way: the inviting node only checks that the name belongs to that node.
+
 ## Configuration
 
 Links can be added in the admin panel (*Tunnels*) or with environment
@@ -215,7 +252,8 @@ TUNNEL_PSK=...                    # default PSK
 TUNNEL_TRANSPORT=udp              # udp | aead | tls, for addresses written without one
 TUNNEL_MTU=1320                   # see "MTU" below
 TUNNEL_LISTEN=0.0.0.0:444         # optional: let neighbours connect to us; several: 0.0.0.0:444, tls://0.0.0.0:8444
-TUNNEL_PUBLIC_ENDPOINTS=...       # optional: how others reach us (default: VPN_HOSTNAME with the TUNNEL_LISTEN ports)
+TUNNEL_PUBLIC_ENDPOINTS=...       # optional: how others reach us (default: VPN_HOSTNAME with the TUNNEL_LISTEN ports); in join strings
+TUNNEL_JOIN=vpngw-join:...        # optional: join the mesh through another node on start (see "Joining")
 TUNNEL_ADDRESS=                   # optional: overlay address (default 10.255.x.y from the key)
 TUNNEL_DEAD_AFTER=5s              # a link answering no probe this long is dropped and dialled again
 TUNNEL_TRANSIT_SOURCES=...        # optional: local hosts that use this node as gateway

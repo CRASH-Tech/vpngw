@@ -32,9 +32,11 @@ var (
 const maxHandshakeMsg = 4096
 
 // Authorizer is called by the responder once it has learned (and cryptographically
-// verified control of) the initiator's static public key. It returns the pre-shared
-// key to mix in, a response payload to send back, and whether the peer is authorized.
-type Authorizer func(remoteStatic keys.PublicKey) (psk [32]byte, response []byte, ok bool)
+// verified control of) the initiator's static public key, with the payload of
+// message 1 (encrypted to us, authenticated by that key, not yet bound to a
+// PSK). It returns the pre-shared key to mix in, a response payload to send
+// back, and whether the peer is authorized.
+type Authorizer func(remoteStatic keys.PublicKey, payload []byte) (psk [32]byte, response []byte, ok bool)
 
 func writeFrame(w io.Writer, msg []byte) error {
 	if len(msg) > maxHandshakeMsg {
@@ -243,7 +245,7 @@ func respond(exch msgExchanger, localStatic keys.PrivateKey, auth Authorizer) (*
 	}
 
 	// Authorize the peer by its static public key and obtain its PSK + response.
-	psk, response, ok := auth(remoteStatic)
+	psk, response, ok := auth(remoteStatic, payload1)
 	if !ok {
 		return nil, nil, remoteStatic, payload1, ErrUnknownPeer
 	}

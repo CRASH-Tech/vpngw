@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -74,6 +75,8 @@ func main() {
 				fmt.Printf("private: %s\npublic:  %s\n", k, k.Public())
 			}
 			return
+		case "invite", "join":
+			os.Exit(meshCommand(os.Args[1], os.Args[2:]))
 		case "pubkey":
 			b, _ := io.ReadAll(os.Stdin)
 			k, err := meshkeys.ParsePrivateKey(strings.TrimSpace(string(b)))
@@ -99,6 +102,54 @@ func ctlClient() *http.Client {
 			return d.DialContext(ctx, "unix", filepath.Join(runDir, "ctl.sock"))
 		},
 	}}
+}
+
+// meshCommand runs vpngw invite [validity] or vpngw join <join string> (the
+// string may also come on stdin) against the running gateway.
+func meshCommand(cmd string, args []string) int {
+	form := url.Values{}
+	switch cmd {
+	case "invite":
+		if len(args) > 1 {
+			fmt.Fprintln(os.Stderr, "usage: vpngw invite [validity, e.g. 1h (default), 30m, 24h]")
+			return 2
+		}
+		if len(args) == 1 {
+			form.Set("ttl", args[0])
+		}
+	case "join":
+		s := strings.Join(args, "")
+		if s == "" || s == "-" {
+			b, _ := io.ReadAll(io.LimitReader(os.Stdin, 8192))
+			s = string(b)
+		}
+		if strings.TrimSpace(s) == "" {
+			fmt.Fprintln(os.Stderr, "usage: vpngw join <join string from vpngw invite on the other node>")
+			return 2
+		}
+		form.Set("string", s)
+	}
+	cl := ctlClient()
+	cl.Timeout = 90 * time.Second
+	resp, err := cl.PostForm("http://ctl/mesh/"+cmd, form)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "vpngw is not running here:", err)
+		return 1
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	out := strings.TrimSpace(string(b))
+	if resp.StatusCode != http.StatusOK {
+		fmt.Fprintln(os.Stderr, cmd+":", out)
+		return 1
+	}
+	if cmd == "invite" {
+		fmt.Println(out)
+		fmt.Fprintln(os.Stderr, "valid until "+resp.Header.Get("X-Expires")+", once: give it to the node that is to join (vpngw join, TUNNEL_JOIN or its Tunnels page)")
+	} else {
+		fmt.Println("linked with " + out)
+	}
+	return 0
 }
 
 // tlsVerify is invoked by OpenVPN (tls-crypt-v2-verify) before the TLS
@@ -154,7 +205,7 @@ func run() error {
 	if problems := append(config.CheckEnv(os.Environ()), tunnels.CheckEnv(cfg, prefixes(cfg))...); len(problems) > 0 {
 		return configError(problems)
 	}
-	for _, k := range []string{"OIDC_CLIENT_SECRET", "EMERGENCY_PASS", "MASTER_KEY", "METRICS_TOKEN"} {
+	for _, k := range []string{"OIDC_CLIENT_SECRET", "EMERGENCY_PASS", "MASTER_KEY", "METRICS_TOKEN", "TUNNEL_JOIN"} {
 		logx.AddRedaction(cfg.Str(k))
 	}
 	slog.Info("starting vpngw", "version", version)
@@ -262,6 +313,7 @@ func run() error {
 	}
 
 	c := core.New(cfg, st, master, box, oc, fw)
+	tun.Audit = func(level, msg string) { c.Audit(level, "tunnels", "mesh", "", "", "", msg) }
 	var dp *dnsproxy.Server
 	// Indexed vpnDomains: per profile, and TUNNEL_TRANSIT_DOMAINS until it
 	// changes.
@@ -519,7 +571,7 @@ func run() error {
 			slog.Warn("port 80 unavailable (ACME HTTP-01 disabled)", "err", err)
 		}
 	}()
-	ctl, err := startCtl(c, health)
+	ctl, err := startCtl(c, health, tun)
 	if err != nil {
 		return err
 	}
@@ -565,7 +617,7 @@ func prefixes(cfg *config.Config) []netipPrefix {
 }
 
 // startCtl serves the local control socket used by helper commands.
-func startCtl(c *core.Core, health *healthHandler) (net.Listener, error) {
+func startCtl(c *core.Core, health *healthHandler, tun *tunnels.Manager) (net.Listener, error) {
 	path := filepath.Join(runDir, "ctl.sock")
 	_ = os.Remove(path)
 	l, err := net.Listen("unix", path)
@@ -584,6 +636,36 @@ func startCtl(c *core.Core, health *healthHandler) (net.Listener, error) {
 		w.WriteHeader(http.StatusOK)
 	})
 	mux.Handle("GET /healthz", health)
+	// vpngw invite / vpngw join
+	mux.HandleFunc("POST /mesh/invite", func(w http.ResponseWriter, r *http.Request) {
+		ttl := tunnels.DefaultInviteTTL
+		if v := r.FormValue("ttl"); v != "" {
+			d, err := time.ParseDuration(v)
+			if err != nil {
+				http.Error(w, "validity: a duration such as 1h or 30m", http.StatusBadRequest)
+				return
+			}
+			ttl = d
+		}
+		s, exp, err := tun.Invite(ttl, "vpngw invite")
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		c.Audit("info", "admin.tunnels", "vpngw invite", "", "", "", "created a mesh invitation valid until "+exp.UTC().Format(time.RFC3339))
+		w.Header().Set("X-Expires", exp.UTC().Format(time.RFC3339))
+		fmt.Fprintln(w, s)
+	})
+	mux.HandleFunc("POST /mesh/join", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
+		defer cancel()
+		name, err := tun.Join(ctx, r.FormValue("string"))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		fmt.Fprintln(w, name)
+	})
 	go func() { _ = http.Serve(l, mux) }()
 	return l, nil
 }

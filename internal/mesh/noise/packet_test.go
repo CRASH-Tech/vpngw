@@ -32,7 +32,7 @@ func TestPacketHandshakeAndData(t *testing.T) {
 			srvCh <- sres{err: err}
 			return
 		}
-		auth := func(pub keys.PublicKey) ([32]byte, []byte, bool) {
+		auth := func(pub keys.PublicKey, _ []byte) ([32]byte, []byte, bool) {
 			if pub != clientPriv.Public() {
 				return [32]byte{}, nil, false
 			}

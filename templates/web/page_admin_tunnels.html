@@ -92,6 +92,51 @@
     </tbody></table></div>
 </section>
 
+<section class="card glass section" id="invite">
+  <h2>Join</h2>
+  <div class="grid grid-2">
+    <div>
+      <h3>Invite a node</h3>
+      <p class="muted">A join string links another vpngw with this node: paste it there (Tunnels → Join a mesh, <span class="mono">vpngw join</span>, or <span class="mono">TUNNEL_JOIN</span>). It works once; whoever has it can join the mesh until then.</p>
+      {{if $d.NewInvite}}
+      <div class="alert ok mt-8">Join string, valid until {{$d.NewInviteExpires.Format "2006-01-02 15:04 MST"}}. It is shown only now.</div>
+      <pre class="cmd key-wrap" id="join-string">{{$d.NewInvite}}</pre>
+      <button class="btn small" type="button" data-copy="join-string">Copy</button>
+      {{else if $d.CanInvite}}<p class="faint">{{$d.CanInvite}}.</p>
+      {{else}}
+      <form method="post" action="/admin/tunnels/invite#invite" class="input-with-button mt-8">
+        <input type="hidden" name="csrf" value="{{$.CSRF}}">
+        <select name="ttl" aria-label="Valid for">{{range $d.InviteTTLs}}<option value="{{.Value}}">valid for {{.Label}}</option>{{end}}</select>
+        <button class="btn primary small">Create join string</button>
+      </form>
+      {{end}}
+      {{if $d.Invites}}
+      <div class="table-wrap mt-16"><table>
+        <thead><tr><th>Created</th><th>State</th><th></th></tr></thead>
+        <tbody>{{range $d.Invites}}
+        <tr><td class="nowrap">{{ago .CreatedAt}}{{if .CreatedBy}} <span class="faint">by {{.CreatedBy}}</span>{{end}}</td>
+          <td>{{if eq .State "pending"}}<span class="pill ok">pending</span> <span class="faint">until {{.ExpiresAt.Format "2006-01-02 15:04"}}</span>
+            {{else if eq .State "used"}}<span class="pill">used</span> by <b>{{.UsedByName}}</b> <span class="faint">{{ago .UsedAt}}</span>
+            {{else}}<span class="pill">{{.State}}</span>{{end}}</td>
+          <td>{{if eq .State "pending"}}<form method="post" action="/admin/tunnels/invite/revoke" class="inline-form"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="key" value="{{.JoinKey}}"><button class="btn small danger">Revoke</button></form>{{end}}</td></tr>
+        {{end}}</tbody></table></div>
+      {{end}}
+    </div>
+    <div>
+      <h3>Join a mesh</h3>
+      <p class="muted">Paste a join string from a node of the mesh (its Tunnels page → Invite a node). This node connects to it and is linked with it; what each side offers is announced in the mesh.</p>
+      {{if $st.JoinError}}<div class="alert bad mt-8">{{$st.JoinError}}</div>{{end}}
+      {{if $d.JoinError}}<div class="alert bad mt-8">Not joined: {{$d.JoinError}}</div>{{end}}
+      <form method="post" action="/admin/tunnels/join#invite" class="peer-form mt-8">
+        <input type="hidden" name="csrf" value="{{$.CSRF}}">
+        <textarea name="string" rows="3" required spellcheck="false" autocomplete="off" placeholder="vpngw-join:…" aria-label="Join string">{{$d.JoinString}}</textarea>
+        <button class="btn small mt-8">Join</button>
+      </form>
+      <p class="faint mt-8">This node joins as <b>{{$d.SiteName}}</b> (NODE_NAME); the name must be free in the mesh.</p>
+    </div>
+  </div>
+</section>
+
 {{if $st.Nodes}}
 <section class="card glass section" id="mesh">
   <h2>Mesh</h2>

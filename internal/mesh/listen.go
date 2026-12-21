@@ -14,17 +14,35 @@ import (
 	"vpngw/internal/mesh/transport"
 )
 
-// authorizer admits configured neighbours by public key; the neighbour is
-// stored in *matched. The response tells it this node's name, MTU and
-// protocol version.
-func (n *Node) authorizer(matched **peer) noise.Authorizer {
-	return func(pub keys.PublicKey) (psk [32]byte, response []byte, ok bool) {
-		p := n.set.Load().byKey[pub]
-		if p == nil {
+// admission is what the authorizer decided about an initiator: a
+// neighbour, or a node asking to join (answered in the handshake).
+type admission struct {
+	p    *peer
+	join bool
+}
+
+// authorizer admits configured neighbours by public key (the response tells
+// it this node's name, MTU and protocol version) and answers join requests
+// made with the join key of an invitation (see OnJoin).
+func (n *Node) authorizer(adm *admission) noise.Authorizer {
+	return func(pub keys.PublicKey, payload []byte) (psk [32]byte, response []byte, ok bool) {
+		if p := n.set.Load().byKey[pub]; p != nil {
+			adm.p = p
+			return p.psk, marshal(serverHello{MTU: n.cfg.MTU, Version: ProtocolVersion, Name: n.cfg.Name, Pad: randBytes(200)}), true
+		}
+		if n.OnJoin == nil {
 			return psk, nil, false
 		}
-		*matched = p
-		return p.psk, marshal(serverHello{MTU: n.cfg.MTU, Version: ProtocolVersion, Name: n.cfg.Name, Pad: randBytes(200)}), true
+		h, err := parseClientHello(payload)
+		if err != nil || h.Join == nil {
+			return psk, nil, false
+		}
+		ans := n.OnJoin(pub, *h.Join, version(h.Version))
+		if ans == nil {
+			return psk, nil, false
+		}
+		adm.join = true
+		return psk, marshal(serverHello{MTU: n.cfg.MTU, Version: ProtocolVersion, Name: n.cfg.Name, Join: ans, Pad: randBytes(200)}), true
 	}
 }
 
@@ -94,13 +112,21 @@ func (n *Node) listenStream(ep Endpoint, errc chan<- error) (func(), error) {
 func (n *Node) handleConn(ep Endpoint, conn net.Conn) {
 	remote := conn.RemoteAddr().String()
 	_ = conn.SetDeadline(time.Now().Add(n.cfg.HandshakeWait))
-	var p *peer
-	sess, pub, payload, err := noise.Respond(conn, n.cfg.PrivateKey, n.authorizer(&p))
+	var adm admission
+	sess, pub, payload, err := noise.Respond(conn, n.cfg.PrivateKey, n.authorizer(&adm))
 	if err != nil {
 		n.rejectHandshake(remote, ep.Transport, err, pub)
 		conn.Close()
 		return
 	}
+	if adm.join {
+		// Answered in the handshake: wait (briefly) for the node to close.
+		_ = conn.SetDeadline(time.Now().Add(n.cfg.HandshakeWait))
+		_, _ = conn.Read(make([]byte, 1))
+		conn.Close()
+		return
+	}
+	p := adm.p
 	_ = conn.SetDeadline(time.Time{})
 	l := n.accepted(p, sess, ep, remote, payload, func(*link) func() { return func() { conn.Close() } })
 	if l == nil {
@@ -208,18 +234,22 @@ func (u *udpListener) handleDatagram(addr *net.UDPAddr, datagram []byte) {
 
 func (u *udpListener) handshake(addr *net.UDPAddr, msg1 []byte, known bool) {
 	n := u.n
-	var p *peer
+	var adm admission
 	write := func(b []byte) error {
 		_, err := u.pc.WriteToUDP(b, addr)
 		return err
 	}
-	ps, pub, payload, err := noise.RespondPacket(msg1, n.cfg.PrivateKey, n.authorizer(&p), write)
+	ps, pub, payload, err := noise.RespondPacket(msg1, n.cfg.PrivateKey, n.authorizer(&adm), write)
 	if err != nil {
 		if !known { // stray datagrams of a live session are no handshakes
 			n.rejectHandshake(addr.String(), UDP, err, pub)
 		}
 		return
 	}
+	if adm.join {
+		return // answered in the handshake; no session
+	}
+	p := adm.p
 	key := addr.String()
 	u.mu.Lock()
 	old := u.byAddr[key]

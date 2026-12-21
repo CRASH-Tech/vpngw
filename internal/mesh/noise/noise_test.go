@@ -73,7 +73,7 @@ func TestHandshakeAndRoundTrip(t *testing.T) {
 	psk := [32]byte{1, 2, 3, 4}
 
 	response := []byte(`{"client_ip":"10.8.0.2"}`)
-	auth := func(pub keys.PublicKey) ([32]byte, []byte, bool) {
+	auth := func(pub keys.PublicKey, _ []byte) ([32]byte, []byte, bool) {
 		if pub != clientPriv.Public() {
 			return [32]byte{}, nil, false
 		}
@@ -142,7 +142,7 @@ func TestHandshakeAndRoundTrip(t *testing.T) {
 func TestHandshakeWrongPSK(t *testing.T) {
 	clientPriv, _ := keys.GeneratePrivateKey()
 	serverPriv, _ := keys.GeneratePrivateKey()
-	auth := func(pub keys.PublicKey) ([32]byte, []byte, bool) {
+	auth := func(pub keys.PublicKey, _ []byte) ([32]byte, []byte, bool) {
 		return [32]byte{9, 9, 9}, nil, true // server uses a different psk
 	}
 	cli, _ := runHandshake(t, clientPriv, serverPriv, [32]byte{1}, [32]byte{}, auth, []byte("{}"))
@@ -154,7 +154,7 @@ func TestHandshakeWrongPSK(t *testing.T) {
 func TestHandshakeUnauthorized(t *testing.T) {
 	clientPriv, _ := keys.GeneratePrivateKey()
 	serverPriv, _ := keys.GeneratePrivateKey()
-	auth := func(pub keys.PublicKey) ([32]byte, []byte, bool) {
+	auth := func(pub keys.PublicKey, _ []byte) ([32]byte, []byte, bool) {
 		return [32]byte{}, nil, false // reject everyone
 	}
 	_, srv := runHandshake(t, clientPriv, serverPriv, [32]byte{}, [32]byte{}, auth, []byte("{}"))
@@ -170,7 +170,10 @@ func TestHandshakeWrongServerKey(t *testing.T) {
 	serverPriv, _ := keys.GeneratePrivateKey()
 	otherPriv, _ := keys.GeneratePrivateKey()
 	called := false
-	auth := func(pub keys.PublicKey) ([32]byte, []byte, bool) { called = true; return [32]byte{}, nil, true }
+	auth := func(pub keys.PublicKey, _ []byte) ([32]byte, []byte, bool) {
+		called = true
+		return [32]byte{}, nil, true
+	}
 	c1, c2 := net.Pipe()
 	go func() { _, _, _ = Initiate(c1, clientPriv, otherPriv.Public(), [32]byte{}, []byte("{}")); c1.Close() }()
 	_, _, _, err := Respond(c2, serverPriv, auth)

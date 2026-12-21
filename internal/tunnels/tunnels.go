@@ -81,6 +81,8 @@ type Manager struct {
 	// OnChange is called after nodes, their interfaces or exports changed
 	// so routing can be brought in line.
 	OnChange func()
+	// Audit, if set, records mesh events in the journal (nodes joining).
+	Audit func(level, msg string)
 
 	// nodes replaces the running node's view in tests.
 	nodes func() []mesh.NodeStatus
@@ -94,6 +96,10 @@ type Manager struct {
 	lastErr string
 	started time.Time
 	kick    chan struct{}
+	joinErr string // why TUNNEL_JOIN did not work (yet)
+
+	joinMu   sync.Mutex // serialises joins of this node
+	answerMu sync.Mutex // serialises answers to nodes joining (never held over the network)
 }
 
 const envPrefix = "TUNNEL_PEER_"
@@ -215,6 +221,11 @@ func CheckEnv(cfg *config.Config, pools []netip.Prefix) []string {
 	if v := cfg.Str("TUNNEL_ADDRESS"); v != "" {
 		if _, err := parseAddress(v); err != nil {
 			problems = append(problems, "TUNNEL_ADDRESS: "+err.Error())
+		}
+	}
+	if v := cfg.Str("TUNNEL_JOIN"); v != "" {
+		if _, err := mesh.ParseInvitation(v); err != nil {
+			problems = append(problems, "TUNNEL_JOIN: "+err.Error())
 		}
 	}
 	for i, p := range peers {
@@ -619,7 +630,7 @@ func (m *Manager) nodeConfig() (mesh.Config, error) {
 		ACL:        m.ACL(),
 		Public:     public,
 		MTU:        m.Cfg.Int("TUNNEL_MTU"),
-		FwMark:     0x676f,
+		FwMark:     fwMark,
 		Listen:     listen,
 		TLSHost:    "www.microsoft.com",
 		MaxPad:     255,
@@ -673,6 +684,7 @@ func (m *Manager) Run(ctx context.Context) {
 	m.kick = make(chan struct{}, 1)
 	m.mu.Unlock()
 	warnRPFilter()
+	go m.joinFromEnv(ctx)
 	m.Cfg.OnChange(func(keys []string) {
 		for _, k := range keys {
 			if k == "TUNNEL_EXPORTS" || k == "TUNNEL_EXPORT_ACL" {
@@ -759,6 +771,7 @@ func (m *Manager) runOnce(ctx context.Context) error {
 			m.OnChange()
 		}
 	}
+	n.OnJoin = m.answerJoin
 	m.mu.Lock()
 	m.node, m.stop = n, stop
 	m.mu.Unlock()
@@ -841,13 +854,14 @@ type Status struct {
 	Exits     []Exit            // where each network leaves under the gateway rules
 	Rejects   []mesh.Reject
 	Refused   map[string]uint64 // refused attempts by kind since the node started
+	JoinError string            // why TUNNEL_JOIN did not work (yet)
 }
 
 // Status returns the node, its links and the mesh.
 func (m *Manager) Status() Status {
 	m.mu.Lock()
 	n := m.node
-	st := Status{Running: n != nil, Error: m.lastErr, Since: m.started}
+	st := Status{Running: n != nil, Error: m.lastErr, Since: m.started, JoinError: m.joinErr}
 	m.mu.Unlock()
 	st.PublicKey = m.PublicKey()
 	live := map[string]mesh.PeerStatus{}

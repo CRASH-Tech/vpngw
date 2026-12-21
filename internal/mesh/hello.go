@@ -15,15 +15,19 @@ type clientHello struct {
 	Name      string `json:"name,omitempty"`
 	Version   int    `json:"v,omitempty"`   // 0 = 1
 	MTU       int    `json:"mtu,omitempty"` // 0 = not told
-	Pad       []byte `json:"pad,omitempty"` // random bytes to vary the message length
+	// Join asks to join the mesh: the initiator's key is then a join key
+	// from an invitation of the responder, not its own.
+	Join *JoinRequest `json:"join,omitempty"`
+	Pad  []byte       `json:"pad,omitempty"` // random bytes to vary the message length
 }
 
 // serverHello is the responder's payload in handshake message 2.
 type serverHello struct {
-	MTU     int    `json:"mtu"`
-	Version int    `json:"v,omitempty"`
-	Name    string `json:"name,omitempty"`
-	Pad     []byte `json:"pad,omitempty"`
+	MTU     int         `json:"mtu"`
+	Version int         `json:"v,omitempty"`
+	Name    string      `json:"name,omitempty"`
+	Join    *JoinAnswer `json:"join,omitempty"` // the answer to a join request
+	Pad     []byte      `json:"pad,omitempty"`
 }
 
 // versionError says that the other node is too old for a link.
@@ -49,8 +53,8 @@ func randBytes(max int) []byte {
 
 func marshal(v any) []byte { b, _ := json.Marshal(v); return b }
 
-func newClientHello(name string, mtu int) []byte {
-	return marshal(clientHello{Timestamp: time.Now().Unix(), Name: name, Version: ProtocolVersion, MTU: mtu, Pad: randBytes(200)})
+func newClientHello(name string, mtu int, join *JoinRequest) []byte {
+	return marshal(clientHello{Timestamp: time.Now().Unix(), Name: name, Version: ProtocolVersion, MTU: mtu, Join: join, Pad: randBytes(200)})
 }
 
 func parseClientHello(b []byte) (*clientHello, error) {

@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"vpngw/internal/config"
 	"vpngw/internal/policy"
@@ -26,6 +28,9 @@ func (a *Admin) registerTunnels() {
 	m.HandleFunc("POST /admin/tunnels/transit-gateway", a.RequireAdmin(a.tunnelTransitGateway))
 	m.HandleFunc("POST /admin/tunnels/exports", a.RequireAdmin(a.tunnelExports))
 	m.HandleFunc("POST /admin/tunnels/policy", a.RequireAdmin(a.tunnelPolicy))
+	m.HandleFunc("POST /admin/tunnels/invite", a.RequireAdmin(a.tunnelInvite))
+	m.HandleFunc("POST /admin/tunnels/invite/revoke", a.RequireAdmin(a.tunnelRevokeInvite))
+	m.HandleFunc("POST /admin/tunnels/join", a.RequireAdmin(a.tunnelJoin))
 }
 
 // peerForm holds the add/edit form, also to show it again after an error.
@@ -62,11 +67,12 @@ func (a *Admin) pools() []netip.Prefix {
 }
 
 func (a *Admin) tunnelsPage(w http.ResponseWriter, r *http.Request) {
-	a.renderTunnels(w, r, http.StatusOK, nil, "")
+	a.renderTunnels(w, r, http.StatusOK, nil, "", nil)
 }
 
 // renderTunnels shows the page; form (if not nil) refills the peer form.
-func (a *Admin) renderTunnels(w http.ResponseWriter, r *http.Request, status int, form *peerForm, formErr string) {
+// extra adds to the page's data (a new join string, a join error).
+func (a *Admin) renderTunnels(w http.ResponseWriter, r *http.Request, status int, form *peerForm, formErr string, extra map[string]any) {
 	t := a.Hooks.Tunnels
 	st := t.Status()
 	nodeAddr, nodeAuto := t.NodeAddress()
@@ -125,6 +131,11 @@ func (a *Admin) renderTunnels(w http.ResponseWriter, r *http.Request, status int
 		}
 	}
 	data["Form"] = form
+	data["CanInvite"], data["Invites"] = t.CanInvite(), t.Invites()
+	data["InviteTTLs"] = inviteTTLs
+	for k, v := range extra {
+		data[k] = v
+	}
 	if formErr != "" {
 		data["FormError"] = formErr
 	}
@@ -253,7 +264,7 @@ func (a *Admin) tunnelSave(w http.ResponseWriter, r *http.Request) {
 	t := a.Hooks.Tunnels
 	f := formFromRequest(r)
 	fail := func(msg string) {
-		a.renderTunnels(w, r, http.StatusUnprocessableEntity, &f, msg)
+		a.renderTunnels(w, r, http.StatusUnprocessableEntity, &f, msg, nil)
 	}
 	p := tunnels.Peer{Name: f.Name, PublicKey: f.PublicKey, Endpoint: f.Endpoint, Transport: f.Transport, PSK: f.PSK,
 		Disabled: f.Disabled, Source: "admin"}
@@ -281,6 +292,52 @@ func (a *Admin) tunnelSave(w http.ResponseWriter, r *http.Request) {
 	a.Core.Audit("info", "admin.tunnels", a.actor(r), "", "", portal.ClientIP(r),
 		fmt.Sprintf("tunnel peer %s saved: endpoint %q", p.Name, p.Endpoint))
 	portal.Flash(w, "ok", "Site "+p.Name+" saved and applied.")
+	http.Redirect(w, r, "/admin/tunnels", http.StatusSeeOther)
+}
+
+// inviteTTLs are the validities offered for a join string.
+var inviteTTLs = []struct{ Value, Label string }{{"1h", "1 hour"}, {"24h", "1 day"}, {"168h", "7 days"}}
+
+// tunnelInvite creates an invitation and shows its join string once.
+func (a *Admin) tunnelInvite(w http.ResponseWriter, r *http.Request) {
+	ttl, err := time.ParseDuration(r.FormValue("ttl"))
+	if err != nil {
+		ttl = tunnels.DefaultInviteTTL
+	}
+	s, exp, err := a.Hooks.Tunnels.Invite(ttl, a.actor(r))
+	if err != nil {
+		portal.Flash(w, "bad", "No invitation: "+err.Error())
+		http.Redirect(w, r, "/admin/tunnels#invite", http.StatusSeeOther)
+		return
+	}
+	a.Core.Audit("info", "admin.tunnels", a.actor(r), "", "", portal.ClientIP(r),
+		"created a mesh invitation valid until "+exp.UTC().Format(time.RFC3339))
+	a.renderTunnels(w, r, http.StatusOK, nil, "", map[string]any{"NewInvite": s, "NewInviteExpires": exp})
+}
+
+func (a *Admin) tunnelRevokeInvite(w http.ResponseWriter, r *http.Request) {
+	key := r.FormValue("key")
+	if err := a.Hooks.Tunnels.RevokeInvite(key); err != nil {
+		portal.Flash(w, "bad", "Not revoked: "+err.Error())
+	} else {
+		a.Core.Audit("info", "admin.tunnels", a.actor(r), "", "", portal.ClientIP(r), "revoked the mesh invitation with join key "+key)
+		portal.Flash(w, "ok", "Invitation revoked.")
+	}
+	http.Redirect(w, r, "/admin/tunnels#invite", http.StatusSeeOther)
+}
+
+// tunnelJoin links this node with the node of a join string.
+func (a *Admin) tunnelJoin(w http.ResponseWriter, r *http.Request) {
+	s := strings.TrimSpace(r.FormValue("string"))
+	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
+	defer cancel()
+	name, err := a.Hooks.Tunnels.Join(ctx, s)
+	if err != nil {
+		a.renderTunnels(w, r, http.StatusUnprocessableEntity, nil, "", map[string]any{"JoinError": err.Error(), "JoinString": s})
+		return
+	}
+	a.Core.Audit("info", "admin.tunnels", a.actor(r), "", "", portal.ClientIP(r), "joined the mesh through node "+name)
+	portal.Flash(w, "ok", "Linked with "+name+": this node is part of its mesh now.")
 	http.Redirect(w, r, "/admin/tunnels", http.StatusSeeOther)
 }
 

@@ -19,6 +19,7 @@
 # with its key; when the direct link B–A is cut, B reaches A through C and
 # back once it returns; a link that stops answering is dropped by its
 # probes; a path that loses IP fragments makes B lower the tunnel MTU.
+# Nodes E and F join with join strings (TUNNEL_JOIN, vpngw join).
 # Requires the image vpngw:latest and vpngw-testclient (test/e2e/client).
 set -u
 P=vpngw-sites
@@ -28,7 +29,7 @@ count() { docker logs $P-$1 2>&1 | grep -c "$2"; }
 
 cleanup() {
   docker unpause $P-c >/dev/null 2>&1
-  docker stop -t 1 $P-a $P-b $P-c $P-d $P-host-b $P-target $P-closed $P-inet $P-dual >/dev/null 2>&1
+  docker stop -t 1 $P-a $P-b $P-c $P-d $P-e $P-f $P-host-b $P-target $P-closed $P-inet $P-dual >/dev/null 2>&1
   for n in wan lan-a lan-b net-x net-y net-z; do docker network rm $P-$n >/dev/null 2>&1; done
 }
 cleanup
@@ -67,7 +68,7 @@ node() { # name ip lan lan-ip env... (lan "-": none)
 # Site A: B and C connect to it; it offers its network, its "internet" and
 # the internet; its hosts reach B's network.
 node a 172.31.240.10 lan-a 10.66.0.2 \
-  -e NODE_NAME=SITEA -e TUNNEL_PRIVATE_KEY=$KEY_A -e TUNNEL_LISTEN=0.0.0.0:444 -e TUNNEL_TRANSIT_SOURCES=10.66.0.0/24 \
+  -e NODE_NAME=SITEA -e TUNNEL_PRIVATE_KEY=$KEY_A -e TUNNEL_LISTEN=0.0.0.0:444 -e TUNNEL_PUBLIC_ENDPOINTS=172.31.240.10:444 -e TUNNEL_TRANSIT_SOURCES=10.66.0.0/24 \
   -e "TUNNEL_EXPORTS=10.66.0.0/24 10.88.0.0/24 0.0.0.0/0 10.89.0.0/24 10.90.0.0/24" \
   -e TUNNEL_PEER_SITEB_PUBLIC_KEY=$PUB_B -e TUNNEL_PEER_SITEC_PUBLIC_KEY=$PUB_C
 # Site B: gateway for its hosts; links to A (first address dead) and C.
@@ -80,7 +81,7 @@ node b 172.31.240.20 lan-b 10.77.0.2 \
   -e "TUNNEL_POLICY=10.90.0.0/24 failover SITEC SITEA; 10.90.0.11/32 pin SITEA; 10.90.0.12/32 deny SITEC" -e TUNNEL_FAILBACK_HOLD=20s
 # Site C: in between, offers the networks A offers too.
 node c 172.31.240.30 - - \
-  -e NODE_NAME=SITEC -e TUNNEL_PRIVATE_KEY=$KEY_C -e TUNNEL_LISTEN=0.0.0.0:444 -e "TUNNEL_EXPORTS=10.89.0.0/24 10.90.0.0/24" \
+  -e NODE_NAME=SITEC -e TUNNEL_PRIVATE_KEY=$KEY_C -e TUNNEL_LISTEN=0.0.0.0:444 -e TUNNEL_PUBLIC_ENDPOINTS=172.31.240.30:444 -e "TUNNEL_EXPORTS=10.89.0.0/24 10.90.0.0/24" \
   -e TUNNEL_PEER_SITEA_PUBLIC_KEY=$PUB_A -e TUNNEL_PEER_SITEA_ENDPOINT=172.31.240.10:444 -e TUNNEL_PEER_SITEB_PUBLIC_KEY=$PUB_B
 
 client() { # name lan ip gateway
@@ -186,6 +187,39 @@ sleep 10
 check "A refused the unknown site D and names its key" "docker logs $P-a 2>&1 | grep -q 'refused udp from 172.31.240.40: unknown key.*$PUB_D'"
 check "D says A does not answer" "docker logs $P-d 2>&1 | grep -q 'SITEA\] connect to udp://172.31.240.10:444 failed: no answer'"
 docker stop -t 1 $P-d >/dev/null 2>&1
+
+# Joining: A prints a join string; E, a fresh node with nothing but
+# TUNNEL_JOIN, joins through it and is part of the mesh; F with the same
+# string is refused (used up) and joins through C with vpngw join instead.
+bare() { # name ip env...
+  name=$1 ip=$2; shift 2
+  docker run -d --rm --name $P-$name --network $P-wan --ip $ip --cap-add NET_ADMIN --device /dev/net/tun \
+    -e PORTAL_HOSTNAME=$name.example.com -e EMERGENCY_USER=admin -e EMERGENCY_PASS=admin-pass -e DATA_DIR=/tmp/data \
+    -e TUNNEL_MTU=1260 "$@" vpngw:latest >/dev/null
+}
+JOIN=$(docker exec $P-a vpngw invite 10m 2>/dev/null)
+check "A printed a join string" "echo '$JOIN' | grep -q '^vpngw-join:'"
+bare e 172.31.240.50 -e NODE_NAME=SITEE -e "TUNNEL_JOIN=$JOIN"
+joined=1; for i in $(seq 1 20); do docker logs $P-e 2>&1 | grep -q 'SITEA\] connected to udp://172.31.240.10:444 (node SITEA' && { joined=0; break; }; sleep 1; done
+check "E joined through A and links to it with its own key (${i}s)" "[ $joined = 0 ] && docker logs $P-a 2>&1 | grep -q 'node joined the mesh through an invitation.*SITEE'"
+check "A accepts E as a neighbour" "docker logs $P-a 2>&1 | grep -q 'SITEE\] connected from 172.31.240.50'"
+seen=1; for i in $(seq 1 20); do docker logs $P-b 2>&1 | grep -q 'SITEE\] reached via SITE[AC]' && { seen=0; break; }; sleep 1; done
+check "B learns E through the mesh (${i}s)" "[ $seen = 0 ]"
+check "E learns B and C" "docker logs $P-e 2>&1 | grep -q 'SITEB\] reached via SITEA' && docker logs $P-e 2>&1 | grep -q 'SITEC\] reached via SITEA'"
+bare f 172.31.240.60 -e NODE_NAME=SITEF -e "TUNNEL_JOIN=$JOIN"
+sleep 4
+check "F is refused with the used string, with the reason" "docker logs $P-f 2>&1 | grep -q 'TUNNEL_JOIN: not joined.*used already (by SITEE)'"
+check "A journals the refusal" "docker logs $P-a 2>&1 | grep -q 'mesh join refused.*SITEF'"
+JOIN_C=$(docker exec $P-c vpngw invite 2>/dev/null)
+check "F joins through C with vpngw join" "docker exec $P-f vpngw join '$JOIN_C' | grep -q 'linked with SITEC'"
+seen=1; for i in $(seq 1 20); do docker logs $P-a 2>&1 | grep -q 'SITEF\] reached via SITEC' && { seen=0; break; }; sleep 1; done
+check "A learns F through C (${i}s)" "[ $seen = 0 ]"
+check "vpngw join says when the node is linked already" "docker exec $P-f vpngw join '$JOIN_C' 2>&1 | grep -q 'linked with SITEC already'"
+CONN_E=$(count e 'SITEA\] connected to')
+docker restart -t 1 $P-e >/dev/null
+again=1; for i in $(seq 1 20); do [ "$(count e 'SITEA\] connected to')" -gt "$CONN_E" ] && { again=0; break; }; sleep 1; done
+check "E keeps its link after a restart with TUNNEL_JOIN still set (${i}s)" "[ $again = 0 ] && [ \"\$(docker logs $P-a 2>&1 | grep -c 'node joined the mesh through an invitation.*SITEE')\" = 1 ]"
+docker stop -t 1 $P-e $P-f >/dev/null 2>&1
 
 # Transit: the direct link B–A is cut; B reaches A through C, and directly
 # again once the link is back.

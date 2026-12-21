@@ -105,6 +105,7 @@ var Defs = []Def{
 	{Key: "TUNNEL_LISTEN", Group: "Tunnels", Restart: true, Help: "Accept sites on host:port, several allowed: 0.0.0.0:444, tls://0.0.0.0:8444. Empty: connect out only."},
 	{Key: "TUNNEL_PUBLIC_ENDPOINTS", Group: "Tunnels", Help: "How other sites reach this node, for their settings: host:port, tls://host2:port. Empty: VPN_HOSTNAME with the TUNNEL_LISTEN ports."},
 	{Key: "TUNNEL_TRANSPORT", Default: "udp", Group: "Tunnels", Restart: true, Help: "udp, aead or tls: for addresses written without one."},
+	{Key: "TUNNEL_JOIN", Kind: Secret, Group: "Tunnels", Restart: true, Help: "Join string from another node (its Tunnels page → Invite, or vpngw invite there): on start this node links with that node, once. Harmless to keep after."},
 	{Key: "TUNNEL_PSK", Kind: Secret, Group: "Tunnels", Restart: true, Help: "Default pre-shared key."},
 	{Key: "TUNNEL_MTU", Default: "1320", Kind: Int, Group: "Tunnels", Restart: true, Help: "Path MTU minus 52 (udp), same on both sides."},
 	{Key: "TUNNEL_DEAD_AFTER", Default: "5s", Kind: Duration, Group: "Tunnels", Restart: true, Help: "A tunnel that answers no probe for this long is dropped and dialled again (next address of the site first)."},

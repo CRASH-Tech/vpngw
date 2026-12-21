@@ -43,6 +43,14 @@ type Node struct {
 	// OnChange, if set, is called (in a goroutine) when nodes, their
 	// interfaces, reachability or exports change.
 	OnChange func()
+	// OnJoin, if set, answers a node that connects with a key that is no
+	// neighbour's and asks to join the mesh: invite is that key, version the
+	// node's protocol version. It returns nil when invite is not the key of
+	// an invitation of this node (the attempt is then refused as an unknown
+	// key), else the answer: this node's name and the PSK of the link once
+	// the node is stored as a neighbour, or why it is refused. A request may
+	// come again (a lost answer): give the same answer.
+	OnJoin func(invite keys.PublicKey, req JoinRequest, version int) *JoinAnswer
 
 	mu      sync.Mutex // serialises changes of the peer set and start/stop
 	running atomic.Bool

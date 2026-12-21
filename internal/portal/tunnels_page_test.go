@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"vpngw/internal/mesh"
+	"vpngw/internal/store"
 	"vpngw/internal/tunnels"
 )
 
@@ -74,5 +75,49 @@ func TestTunnelsPageRenders(t *testing.T) {
 		if !strings.Contains(html, want) {
 			t.Errorf("page lacks %q", want)
 		}
+	}
+}
+
+// The join section: a new join string, the invitations, a failed join; or
+// why this node cannot invite.
+func TestTunnelsPageJoin(t *testing.T) {
+	s := &Server{pages: map[string]*template.Template{}}
+	if err := s.loadTemplates(); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	invites := []tunnels.Invite{
+		{TunnelInvite: store.TunnelInvite{JoinKey: "JK1", CreatedAt: now, ExpiresAt: now.Add(time.Hour), CreatedBy: "admin"}, State: "pending"},
+		{TunnelInvite: store.TunnelInvite{JoinKey: "JK2", CreatedAt: now.Add(-time.Hour), UsedAt: now, UsedByName: "office"}, State: "used"},
+		{TunnelInvite: store.TunnelInvite{JoinKey: "JK3", CreatedAt: now.Add(-48 * time.Hour)}, State: "expired"},
+	}
+	render := func(data map[string]any) string {
+		t.Helper()
+		data["Status"] = tunnels.Status{JoinError: "TUNNEL_JOIN: cannot reach gw: …"}
+		data["Form"], data["SiteName"] = map[string]any{}, "site"
+		var b strings.Builder
+		if err := s.pages["admin_tunnels"].ExecuteTemplate(&b, "layout", &Page{Title: "Tunnels", Data: data}); err != nil {
+			t.Fatal(err)
+		}
+		return b.String()
+	}
+	html := render(map[string]any{"Invites": invites, "InviteTTLs": []struct{ Value, Label string }{{"1h", "1 hour"}},
+		"NewInvite": "vpngw-join:abc", "NewInviteExpires": now, "JoinError": "gw refused the join: the name site is taken", "JoinString": "vpngw-join:xyz"})
+	for _, want := range []string{"vpngw-join:abc", "It is shown only now", "pending", `value="JK1"`, "by <b>office</b>", "expired",
+		"Not joined: gw refused the join", "vpngw-join:xyz</textarea>", "TUNNEL_JOIN: cannot reach gw", "joins as <b>site</b>"} {
+		if !strings.Contains(html, want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+	if strings.Contains(html, `value="JK2"`) {
+		t.Error("a used invitation can be revoked")
+	}
+	html = render(map[string]any{"InviteTTLs": []struct{ Value, Label string }{{"1h", "1 hour"}}})
+	if !strings.Contains(html, "Create join string") || !strings.Contains(html, "valid for 1 hour") {
+		t.Error("no invite form")
+	}
+	html = render(map[string]any{"CanInvite": "this node does not accept links: set TUNNEL_LISTEN (e.g. 0.0.0.0:444)"})
+	if !strings.Contains(html, "set TUNNEL_LISTEN") || strings.Contains(html, "Create join string") {
+		t.Error("invite form without TUNNEL_LISTEN")
 	}
 }

@@ -1,7 +1,9 @@
 package store
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"time"
 )
 
@@ -65,6 +67,94 @@ func (s *Store) SaveTunnelPeer(p *TunnelPeer) error {
 // DeleteTunnelPeer removes a peer.
 func (s *Store) DeleteTunnelPeer(name string) error {
 	res, err := s.db.Exec(`DELETE FROM tunnel_peers WHERE name=?`, name)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// TunnelInvite is an invitation to join the mesh through this node.
+type TunnelInvite struct {
+	JoinKey    string // public half of the one-time join key
+	CreatedAt  time.Time
+	ExpiresAt  time.Time
+	CreatedBy  string
+	RevokedAt  time.Time // zero = not revoked
+	UsedAt     time.Time // zero = not used
+	UsedByKey  string    // the joined node's public key
+	UsedByName string
+}
+
+const inviteCols = `join_key, created_at, expires_at, created_by, revoked_at, used_at, used_by_key, used_by_name`
+
+func scanInvite(sc interface{ Scan(...any) error }) (*TunnelInvite, error) {
+	var iv TunnelInvite
+	var ca, ea, ra, ua int64
+	if err := sc.Scan(&iv.JoinKey, &ca, &ea, &iv.CreatedBy, &ra, &ua, &iv.UsedByKey, &iv.UsedByName); err != nil {
+		return nil, err
+	}
+	iv.CreatedAt, iv.ExpiresAt = tm(ca), tm(ea)
+	if ra != 0 {
+		iv.RevokedAt = tm(ra)
+	}
+	if ua != 0 {
+		iv.UsedAt = tm(ua)
+	}
+	return &iv, nil
+}
+
+// AddTunnelInvite stores a new invitation.
+func (s *Store) AddTunnelInvite(iv *TunnelInvite) error {
+	_, err := s.db.Exec(`INSERT INTO tunnel_invites(`+inviteCols+`) VALUES (?,?,?,?,0,0,'','')`,
+		iv.JoinKey, iv.CreatedAt.Unix(), iv.ExpiresAt.Unix(), iv.CreatedBy)
+	return err
+}
+
+// TunnelInvite returns the invitation of a join key, or ErrNotFound.
+func (s *Store) TunnelInvite(joinKey string) (*TunnelInvite, error) {
+	iv, err := scanInvite(s.db.QueryRow(`SELECT `+inviteCols+` FROM tunnel_invites WHERE join_key=?`, joinKey))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return iv, err
+}
+
+// TunnelInvites returns the invitations, newest first, after dropping
+// those that ended (expired, used or revoked) before forgetBefore.
+func (s *Store) TunnelInvites(forgetBefore time.Time) ([]TunnelInvite, error) {
+	f := forgetBefore.Unix()
+	if _, err := s.db.Exec(`DELETE FROM tunnel_invites WHERE expires_at < ? OR (used_at > 0 AND used_at < ?) OR (revoked_at > 0 AND revoked_at < ?)`, f, f, f); err != nil {
+		return nil, err
+	}
+	rows, err := s.db.Query(`SELECT ` + inviteCols + ` FROM tunnel_invites ORDER BY created_at DESC, join_key`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []TunnelInvite
+	for rows.Next() {
+		iv, err := scanInvite(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *iv)
+	}
+	return out, rows.Err()
+}
+
+// UseTunnelInvite marks an invitation used by a node.
+func (s *Store) UseTunnelInvite(joinKey, byKey, byName string) error {
+	_, err := s.db.Exec(`UPDATE tunnel_invites SET used_at=?, used_by_key=?, used_by_name=? WHERE join_key=?`, now(), byKey, byName, joinKey)
+	return err
+}
+
+// RevokeTunnelInvite revokes an unused invitation; ErrNotFound if there is
+// no such unused one.
+func (s *Store) RevokeTunnelInvite(joinKey string) error {
+	res, err := s.db.Exec(`UPDATE tunnel_invites SET revoked_at=? WHERE join_key=? AND used_at=0 AND revoked_at=0`, now(), joinKey)
 	if err != nil {
 		return err
 	}

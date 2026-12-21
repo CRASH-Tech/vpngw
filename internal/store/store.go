@@ -157,6 +157,17 @@ var migrations = []string{
 	ALTER TABLE tunnel_peers ADD COLUMN allow TEXT NOT NULL DEFAULT '[]';`,
 	// ID token of a portal session (sealed), for RP-initiated logout.
 	`ALTER TABLE web_sessions ADD COLUMN id_token BLOB;`,
+	// Mesh invitations: the public half of each one-time join key.
+	`CREATE TABLE tunnel_invites (
+		join_key TEXT PRIMARY KEY,
+		created_at INTEGER NOT NULL,
+		expires_at INTEGER NOT NULL,
+		created_by TEXT NOT NULL DEFAULT '',
+		revoked_at INTEGER NOT NULL DEFAULT 0,
+		used_at INTEGER NOT NULL DEFAULT 0,
+		used_by_key TEXT NOT NULL DEFAULT '',
+		used_by_name TEXT NOT NULL DEFAULT ''
+	);`,
 }
 
 // Open opens (and migrates) the database at path.

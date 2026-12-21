@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"vpngw/internal/mesh/keys"
 	"vpngw/internal/mesh/noise"
 	"vpngw/internal/mesh/transport"
 )
@@ -136,27 +137,34 @@ func (e handshakeError) Unwrap() error { return e.err }
 
 // connect opens the transport to ep and runs the initiator handshake.
 func (n *Node) connect(p *peer, pc *PeerConfig, ep Endpoint) (noise.Tunnel, *serverHello, error) {
+	hello := newClientHello(n.cfg.Name, n.cfg.MTU, nil)
+	return handshake(ep, n.cfg.PrivateKey, p.pub, p.psk, hello, n.cfg.FwMark, n.cfg.HandshakeWait, pc.SNI, pc.TLSInsecure)
+}
+
+// handshake opens the transport to ep and runs the initiator handshake with
+// static as our key: the node's own, or a join key.
+func handshake(ep Endpoint, static keys.PrivateKey, remote keys.PublicKey, psk [32]byte, hello []byte, fwmark int, wait time.Duration,
+	sni string, tlsInsecure bool) (noise.Tunnel, *serverHello, error) {
 	var conn net.Conn
 	var err error
 	switch ep.Transport {
 	case UDP:
-		conn, err = transport.ClientDialer("udp", n.cfg.FwMark).Dial("udp", ep.Addr)
+		conn, err = transport.ClientDialer("udp", fwmark).Dial("udp", ep.Addr)
 	case AEAD:
-		conn, err = transport.NewTCPClient(n.cfg.FwMark).Dial(ep.Addr)
+		conn, err = transport.NewTCPClient(fwmark).Dial(ep.Addr)
 	case TLS:
-		conn, err = transport.NewTLSClient(pc.SNI, pc.TLSInsecure, n.cfg.FwMark).Dial(ep.Addr)
+		conn, err = transport.NewTLSClient(sni, tlsInsecure, fwmark).Dial(ep.Addr)
 	}
 	if err != nil {
 		return nil, nil, err
 	}
-	_ = conn.SetDeadline(time.Now().Add(n.cfg.HandshakeWait))
-	hello := newClientHello(n.cfg.Name, n.cfg.MTU)
+	_ = conn.SetDeadline(time.Now().Add(wait))
 	var sess noise.Tunnel
 	var payload []byte
 	if ep.Transport == UDP {
-		sess, payload, err = noise.InitiatePacket(conn, n.cfg.PrivateKey, p.pub, p.psk, hello)
+		sess, payload, err = noise.InitiatePacket(conn, static, remote, psk, hello)
 	} else {
-		sess, payload, err = noise.Initiate(conn, n.cfg.PrivateKey, p.pub, p.psk, hello)
+		sess, payload, err = noise.Initiate(conn, static, remote, psk, hello)
 	}
 	if err != nil {
 		conn.Close()

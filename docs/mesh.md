@@ -1,9 +1,9 @@
 # Mesh of sites — design
 
-Status: stages 0–3 done — links (probes, failover, reasons, path MTU), mesh
-routing (records, transit, exports) and exit policy (rules, group
-overrides, balance, failover and failback); see [tunnels.md](tunnels.md).
-Stages 4–5 proposed.
+Status: stages 0–4 done — links (probes, failover, reasons, path MTU), mesh
+routing (records, transit, exports), exit policy (rules, group overrides,
+balance, failover and failback) and joining with a string; see
+[tunnels.md](tunnels.md). Stage 5 (map) proposed.
 
 ## Goals
 
@@ -83,26 +83,38 @@ means upgrading every node.
 
 ## Joining
 
-On node A (*Mesh → Invite*): A creates a one-time join key pair, valid for
-one hour by default, and prints:
+On node A (*Tunnels → Join → Create join string*, or `vpngw invite [ttl]`):
+A creates a one-time join key pair, valid for one hour by default (at most
+a week), keeps its public half as a pending invitation and prints:
 
 ```
-vpngw-join:<base64url of {name, endpoints, transports, A's public key, join private key, expires}>
+vpngw-join:<base64url of {v, name, endpoints, A's public key, join private key, expires}>
 ```
 
-On node B: paste it into *Mesh → Join* or start B with `TUNNEL_JOIN=<string>`
-(nodes without OIDC have no portal users but still have the panel).
+On node B: paste it into *Tunnels → Join a mesh*, run `vpngw join <string>`
+or start B with `TUNNEL_JOIN=<string>` (nodes without OIDC have no portal
+users but still have the panel).
 
-1. B connects to A with the **join key** as its static key. A knows the join
-   public key as a pending invitation, so the normal handshake admits it; no
-   extra port or HTTP endpoint.
-2. Over the encrypted session B sends its permanent public key and name; A
-   checks the name is free in the mesh, stores the link, sends a fresh PSK.
-3. B reconnects with its own key; the invitation is burned. A failed or
-   expired invitation is visible in A's journal.
+The join happens inside one Noise handshake; no extra port, endpoint or
+message type:
 
-The string is a secret until used: whoever has it can join the mesh. More
-links between already joined nodes (for redundancy) are made the same way.
+1. B connects to A with the **join key** as its static key. Message 1
+   carries B's permanent public key, name and overlay address (encrypted to
+   A, authenticated by the join key). A's authorizer sees an unknown key,
+   finds it among its invitations and answers instead of refusing.
+2. A checks the invitation (not used, expired or revoked), the name (free in
+   the mesh, no interface clash), the key (not linked yet) and the overlay
+   address; stores B as a neighbour that connects to it, with a fresh PSK;
+   burns the invitation. Message 2 carries A's name and the PSK, or the
+   reason for a refusal (shown on B). No session follows.
+3. B stores A with the string's endpoints and the PSK and links with its
+   own key.
+
+A repeated request from the same key (message 2 lost over UDP) gets the same
+answer; any other key gets "used already". A key that is no invitation is
+refused like any unknown key (no answer). The string is a secret until
+used: whoever has it can join the mesh. More links between already joined
+nodes (for redundancy) are made the same way.
 
 ## Routing: link-state
 
@@ -233,7 +245,7 @@ Panel and environment stay equivalent, the environment fixed:
 
 ```sh
 TUNNEL_LISTEN=0.0.0.0:444
-TUNNEL_ENDPOINTS=gw1.example.com:444,gw1-isp2.example.com:444   # how others reach us
+TUNNEL_PUBLIC_ENDPOINTS=gw1.example.com:444,gw1-isp2.example.com:444   # how others reach us
 TUNNEL_EXPORTS=10.6.0.0/16 0.0.0.0/0          # what we offer to the mesh
 TUNNEL_EXPORT_ACL=*                            # or node names
 TUNNEL_JOIN=vpngw-join:...                     # join on first start
@@ -243,8 +255,7 @@ TUNNEL_FAILBACK_HOLD=5m
 
 `TUNNEL_PEER_<NAME>_SUBNETS/EXIT/ALLOW/ADDRESS/NAT` are gone (refused at
 startup with what replaced them); `TUNNEL_PEER_<NAME>_PUBLIC_KEY/ENDPOINT`
-remain for links set up without a join string. `TUNNEL_JOIN` comes with
-stage 4.
+remain for links set up without a join string.
 
 ## Metrics
 
@@ -262,7 +273,7 @@ Done: `vpngw_mesh_link_up`, `_degraded`, `_rtt_seconds`, `_loss_ratio`,
 | 1 | Links (done) | control channel, probes, down reasons, several endpoints and transports, MTU negotiation and path MTU search, metrics |
 | 2 | Mesh routing (done) | link-state records, forwarding by destination node, TUN per remote node, exports and ACL replace SUBNETS/EXIT/ALLOW |
 | 3 | Policy (done) | gateway rules, group overrides, per-client stickiness, failover/failback; panel pages and user page updated |
-| 4 | Join | invitations, join strings, `TUNNEL_JOIN` |
+| 4 | Join (done) | invitations, join strings in the handshake, `TUNNEL_JOIN`, `vpngw invite` / `vpngw join` |
 | 5 | Map | topology, load, panels, users and their paths, trace |
 
 Each stage ships with e2e scenarios in containers (`make e2e-sites`, three
@@ -272,6 +283,6 @@ balance), exit failover and failback, link failover between endpoints, join.
 ## Open questions
 
 - Does a joined node need approval on the inviting node, or is the one-time
-  string enough? (Proposed: the string is enough.)
+  string enough? (Stage 4: the string is enough.)
 - Should gateway rules be shared mesh-wide (flooded like records), or stay per
   node with the IdP as the shared part? (Proposed: per node first.)

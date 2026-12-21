@@ -131,9 +131,18 @@ func fastConfig(name string, key keys.PrivateKey, addr string, ds *devices, logs
 
 func startNode(t *testing.T, cfg Config, peers []PeerConfig, ds *devices, logs *logBuf) *testNode {
 	t.Helper()
+	return startNodeWith(t, cfg, peers, ds, logs, nil)
+}
+
+// startNodeWith starts a node; setup, if set, sees it before it runs.
+func startNodeWith(t *testing.T, cfg Config, peers []PeerConfig, ds *devices, logs *logBuf, setup func(*Node)) *testNode {
+	t.Helper()
 	n, err := New(cfg, peers)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if setup != nil {
+		setup(n)
 	}
 	tn := &testNode{Node: n, key: cfg.PrivateKey, devs: ds, stop: make(chan struct{}), done: make(chan error, 1), logs: logs}
 	started := make(chan struct{})
@@ -354,7 +363,7 @@ func fakeSite(t *testing.T, k keys.PrivateKey, ver int) string {
 				}
 			}
 			write := func(b []byte) error { _, err := pc.WriteTo(b, addr); return err }
-			auth := func(keys.PublicKey) ([32]byte, []byte, bool) { return [32]byte{}, []byte(hello), true }
+			auth := func(keys.PublicKey, []byte) ([32]byte, []byte, bool) { return [32]byte{}, []byte(hello), true }
 			if s, _, _, err := noise.RespondPacket(append([]byte(nil), buf[:n]...), k, auth, write); err == nil {
 				ps = s
 			}

@@ -31,7 +31,8 @@ application generates it, starts the servers and reloads them.
   if needed; networks of other nodes are routed for every client allowed to
   reach them; `vpnGateway` sends a group's internet through a chosen exit
   node; several addresses per link with failover, probes (RTT, loss, path
-  MTU) and the reason a link is down — see [docs/tunnels.md](docs/tunnels.md).
+  MTU) and the reason a link is down; a node joins with a one-time join
+  string — see [docs/tunnels.md](docs/tunnels.md).
 - Domain proxy: a group with `vpnDomains` (or routed hosts with
   `TUNNEL_TRANSIT_DOMAINS`) sends only those sites through its `vpnGateway`. The gateway's DNS answers them with addresses of a routed pool
   and forwards their connections; other traffic stays outside the tunnel.
@@ -61,8 +62,7 @@ application generates it, starts the servers and reloads them.
       EMERGENCY_PASS: change-me
       TUNNEL_TRANSIT_SOURCES: 192.168.10.0/24
       TUNNEL_EXPORTS: 192.168.10.0/24          # offered to the mesh
-      TUNNEL_PEER_DC1_PUBLIC_KEY: ...
-      TUNNEL_PEER_DC1_ENDPOINT: dc1.example.com:444
+      TUNNEL_JOIN: vpngw-join:...              # from `vpngw invite` on a node of the mesh
 ```
 
 ## Quick start

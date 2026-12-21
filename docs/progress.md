@@ -14,6 +14,7 @@ Status of the stages from the specification (doc/plan.md).
 | 8 | Polishing | done | brute-force protection, security headers, metrics, README, Authentik guide, manual checklist |
 
 | — | Tunnels to remote sites | done | mesh node (`internal/mesh`); peers in the panel or env; peer subnets for all clients; `vpnGateway` = peer for internet; tested with a local site and a real remote site |
+| — | Mesh, stage 4 ([mesh.md](mesh.md)) | done | join strings: one-time invitations (*Tunnels → Join*, `vpngw invite`), joining in the Noise handshake (name, key, overlay address checked; fresh PSK per link), `TUNNEL_JOIN`, `vpngw join`; invitations listed and revocable, joins in the journal |
 | — | Mesh, stage 3 ([mesh.md](mesh.md)) | done | exit rules (`TUNNEL_POLICY`: pin, failover, balance, deny) and group overrides (`vpnPolicy`, `vpnGateway` lists); per-client exits by rendezvous hashing, routed hosts in 64 buckets; failover and failback after `TUNNEL_FAILBACK_HOLD`; route sets per class of clients; *Tunnels → Exits*, user page, metrics |
 | — | Mesh, stage 2 ([mesh.md](mesh.md)) | done | node records flooded over the links, cheapest paths, transit by destination node, an interface per node, exports and ACL instead of per-site SUBNETS/EXIT/ALLOW, overlay addresses; protocol 3 |
 | — | Mesh, stages 0–1 ([mesh.md](mesh.md)) | done | goproxy code owned as `internal/mesh`; probes (RTT, loss, dead links), several addresses per site with failback, down reasons and refused connections, MTU negotiation and path MTU search, link metrics |
@@ -39,7 +40,9 @@ Status of the stages from the specification (doc/plan.md).
   unknown nodes, domain proxy for routed hosts, and exit policy: two nodes
   offering the same networks (balance over routed hosts, pin, deny,
   failover in order, failover when a node stops and failback after
-  `TUNNEL_FAILBACK_HOLD`).
+  `TUNNEL_FAILBACK_HOLD`); joining: a bare node joins with `TUNNEL_JOIN`
+  and is seen across the mesh, a used string is refused with its reason,
+  `vpngw join` with a string of another node, a restart keeps the link.
 
 ## Deviations from the specification
 
