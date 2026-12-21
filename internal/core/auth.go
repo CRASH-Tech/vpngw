@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"vpngw/internal/config"
-	"vpngw/internal/firewall"
 	"vpngw/internal/policy"
 	"vpngw/internal/secret"
 	"vpngw/internal/store"
@@ -203,7 +202,7 @@ func (c *Core) Authorize(cr Credentials, p *Principal) (*Session, error) {
 	if p.User != nil {
 		s.UserID, s.Email = p.User.ID, p.User.Email
 	}
-	if err := c.FW.AddSession(firewall.Session{IP: ip, Profile: prof.ID, Allow: prof.Allow, Gateway: prof.Gateway}); err != nil {
+	if err := c.FW.AddSession(fwSession(ip, s.Username, prof)); err != nil {
 		pool.Release(ip)
 		return nil, fmt.Errorf("firewall: %w", err)
 	}

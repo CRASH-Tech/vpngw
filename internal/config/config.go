@@ -73,7 +73,7 @@ var Defs = []Def{
 	{Key: "EMERGENCY_USER", Required: true, Group: "Admin", Restart: true, Help: "Local administrator, works without the IdP."},
 	{Key: "EMERGENCY_PASS", Required: true, Kind: Secret, Group: "Admin", Restart: true},
 	{Key: "EMERGENCY_ROUTES", Default: "0.0.0.0/0", Group: "Admin", Help: "Networks the local administrator may reach."},
-	{Key: "EMERGENCY_GATEWAY", Group: "Admin", Help: "Tunnel peer for the administrator's internet."},
+	{Key: "EMERGENCY_GATEWAY", Group: "Admin", Help: "Internet exit node for the administrator (like vpnGateway)."},
 	{Key: "EMERGENCY_DOMAINS", Group: "Admin", Help: "Domains the administrator reaches through EMERGENCY_GATEWAY (like vpnDomains)."},
 
 	{Key: "VPN_POOLS", Default: "anyconnect=10.250.0.0/20,openvpn=10.250.16.0/20,ikev2=10.250.32.0/20", Group: "Network", Restart: true, Help: "Client address pool per protocol."},
@@ -111,10 +111,12 @@ var Defs = []Def{
 	{Key: "TUNNEL_TLS_INSECURE", Default: "true", Kind: Bool, Group: "Tunnels", Restart: true, Help: "Accept self-signed certificates of tls peers."},
 	{Key: "TUNNEL_TRANSIT_SOURCES", Group: "Tunnels", Help: "Local networks that use this node as gateway to the sites."},
 	{Key: "TUNNEL_LOCAL_NETWORKS", Group: "Tunnels", Help: "This site's own networks besides ALLOW and TRANSIT_SOURCES: always via the host's routes, also with vpnGateway."},
-	{Key: "TUNNEL_TRANSIT_GATEWAY", Group: "Tunnels", Help: "Internet exit site for TUNNEL_TRANSIT_SOURCES. Empty: the host's default gateway."},
+	{Key: "TUNNEL_TRANSIT_GATEWAY", Group: "Tunnels", Help: "Internet exit node for TUNNEL_TRANSIT_SOURCES; several (lat,nl) spread the hosts over them. Empty: TUNNEL_POLICY for 0.0.0.0/0, else the host's default gateway."},
 	{Key: "TUNNEL_TRANSIT_DOMAINS", Group: "Tunnels", Help: "Domains TUNNEL_TRANSIT_SOURCES reach through TUNNEL_TRANSIT_DOMAINS_GATEWAY; their DNS server is the first address of VPN_DOMAIN_POOL."},
 	{Key: "TUNNEL_TRANSIT_DOMAINS_GATEWAY", Group: "Tunnels", Help: "Exit site for TUNNEL_TRANSIT_DOMAINS. Empty: TUNNEL_TRANSIT_GATEWAY."},
 	{Key: "TUNNEL_TRANSIT_DOMAINS_DNS", Group: "Tunnels", Help: "DNS servers that resolve TUNNEL_TRANSIT_DOMAINS, queried through their exit. Empty: this host's resolvers."},
+	{Key: "TUNNEL_POLICY", Group: "Tunnels", Help: "Exit rules for networks several nodes offer, separated by ';': 0.0.0.0/0 balance lat nl; 192.168.1.0/24 pin office-a; 10.20.0.0/16 failover dc1 dc2; * deny test-site. Groups override them with vpnPolicy."},
+	{Key: "TUNNEL_FAILBACK_HOLD", Default: "5m", Kind: Duration, Group: "Tunnels", Help: "A node that was down takes its clients back only after it has been up this long."},
 	{Key: "TUNNEL_LOG_CONNECTIONS", Default: "false", Kind: Bool, Group: "Tunnels", Restart: true, Help: "Log every connection through tunnels."},
 
 	{Key: "TLS_CERT_FILE", Group: "Certificates", Help: "PEM chain. Empty: DATA_DIR/tls/tls.crt."},
@@ -308,7 +310,10 @@ func Validate(d *Def, v string) error {
 			return errors.New("host:port, e.g. 0.0.0.0:444")
 		}
 	case "EMERGENCY_GATEWAY", "TUNNEL_TRANSIT_GATEWAY", "TUNNEL_TRANSIT_DOMAINS_GATEWAY":
-		return policy.ValidGateway(v)
+		return policy.ValidGatewayList(v)
+	case "TUNNEL_POLICY":
+		_, err := policy.ParseRules(v)
+		return err
 	case "EMERGENCY_ROUTES":
 		p, err := policy.Build("", []policy.GroupRoutes{{Routes: SplitList(v)}}, nil, "")
 		if err != nil {

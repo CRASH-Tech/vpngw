@@ -97,22 +97,23 @@ func (a *Admin) sessionCheck(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if a.Hooks.Tunnels != nil {
-		for _, rt := range a.Hooks.Tunnels.Routes() {
-			if rt.Prefix.Bits() == 32 {
-				continue // a site's tunnel address
+		for _, h := range a.Hooks.Tunnels.Planner().Plan(strings.ToLower(s.Username), s.Profile.Exits) {
+			if h.Overlay || h.Host || h.Prefix.Bits() == 0 {
+				continue // a node's overlay address, this site, the internet
 			}
-			for _, p := range within(rt.Prefix) {
-				add(p, "behind site "+rt.Peer)
+			for _, p := range within(h.Prefix) {
+				add(p, "behind node "+h.Node)
 			}
 		}
 	}
-	// Names of vpnDomains the gateway resolved for this login's gateway.
+	// Names of vpnDomains the gateway resolved for this session's exit.
+	_, exit := a.Core.FW.SessionMark(s.VPNIP)
 	if len(s.Profile.Domains) > 0 && a.Hooks.DomainMappings != nil {
 		ms := a.Hooks.DomainMappings()
 		sort.Slice(ms, func(i, j int) bool { return ms[i].Used.After(ms[j].Used) })
 		n := 0
 		for _, m := range ms {
-			if n >= 10 || m.Gateway != s.Profile.Gateway || !m.Real.IsValid() || !policy.MatchDomain(s.Profile.Domains, m.Name) {
+			if n >= 10 || m.Gateway != exit || !m.Real.IsValid() || !policy.MatchDomain(s.Profile.Domains, m.Name) {
 				continue
 			}
 			dests = append(dests, destCheck{Addr: m.Real, Domain: m.Name, Label: m.Addr.String() + " → " + m.Real.String()})
@@ -125,7 +126,17 @@ func (a *Admin) sessionCheck(w http.ResponseWriter, r *http.Request) {
 		rx   time.Time
 	}{}
 	if a.Hooks.Tunnels != nil {
-		for _, p := range a.Hooks.Tunnels.Status().Peers {
+		st := a.Hooks.Tunnels.Status()
+		for _, n := range st.Nodes {
+			if !n.Self && n.Iface != "" {
+				sites[n.Iface] = struct {
+					name string
+					up   bool
+					rx   time.Time
+				}{n.Name, n.Reachable, time.Time{}}
+			}
+		}
+		for _, p := range st.Peers {
 			var rx time.Time
 			for _, l := range p.Live.Links {
 				if l.LastRx.After(rx) {
@@ -171,9 +182,9 @@ func (a *Admin) sessionCheck(w http.ResponseWriter, r *http.Request) {
 		case d.Route.Error != "":
 			d.Path = "nowhere"
 		case d.Site != "":
-			d.Path = "tunnel to site " + d.Site
+			d.Path = "mesh to node " + d.Site
 			if d.Label == "internet" {
-				d.Note = d.Site + " must allow 0.0.0.0/0 for this gateway"
+				d.Note = d.Site + " must export 0.0.0.0/0 to this node"
 			}
 		case strings.HasPrefix(d.Route.Dev, "gp-"):
 			d.Path = "tunnel " + d.Route.Dev
@@ -190,14 +201,18 @@ func (a *Admin) sessionCheck(w http.ResponseWriter, r *http.Request) {
 		case d.Route.Error != "":
 			d.Verdict = "no route (" + d.Route.Error + "): exit site down or not found"
 		case d.Site != "" && !d.SiteUp:
-			d.Verdict = "site " + d.Site + " is not connected"
+			d.Verdict = "node " + d.Site + " is not reachable"
 		default:
 			d.OK = true
 		}
 	}
 	gw := "host default gateway"
-	if s.Profile.Gateway != "" {
-		gw = a.gatewayInfo(s.Profile.Gateway).Desc
+	if a.Hooks.Tunnels != nil {
+		for _, h := range a.Hooks.Tunnels.Planner().Plan(strings.ToLower(s.Username), s.Profile.Exits) {
+			if h.Prefix.Bits() == 0 {
+				gw = describeHop(h)
+			}
+		}
 	}
 	a.Render(w, r, http.StatusOK, "admin_session_check", &portal.Page{Title: "Check " + ip.String(), Nav: "sessions", Data: map[string]any{
 		"S": s, "FW": fw, "Dests": dests, "Gateway": gw, "Counters": a.counters(), "Dst": r.URL.Query().Get("dst"),

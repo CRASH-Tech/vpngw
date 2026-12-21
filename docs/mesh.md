@@ -1,8 +1,9 @@
 # Mesh of sites — design
 
-Status: stages 0–2 done — links (probes, failover, reasons, path MTU) and
-mesh routing (records, transit, exports); see [tunnels.md](tunnels.md).
-Stages 3–5 proposed.
+Status: stages 0–3 done — links (probes, failover, reasons, path MTU), mesh
+routing (records, transit, exports) and exit policy (rules, group
+overrides, balance, failover and failback); see [tunnels.md](tunnels.md).
+Stages 4–5 proposed.
 
 ## Goals
 
@@ -144,8 +145,7 @@ its ACL allows (default: every node of the mesh). The mesh is one trust
 domain: a joined node is our infrastructure. `0.0.0.0/0` is the internet:
 private networks of an exit are reachable only where exported explicitly.
 
-**Until stage 3** a network exported by several nodes goes to the cheapest
-reachable one.
+A network exported by several nodes is chosen per client by policy (below).
 
 ## Policy: choosing the exit
 
@@ -153,7 +153,7 @@ Candidates for a destination are the nodes exporting a network that contains
 it (longest prefix first), reachable now, whose ACL admits us. Policy then
 filters and orders them.
 
-### Gateway rules (*Mesh → Policy*, or `TUNNEL_POLICY`)
+### Gateway rules (*Tunnels → Exits*, or `TUNNEL_POLICY`)
 
 | Network | Mode | Sites | Effect |
 |---|---|---|---|
@@ -162,7 +162,11 @@ filters and orders them.
 | `10.20.0.0/16` | failover | dc1, dc2 | dc1; dc2 only while dc1 is down |
 | `0.0.0.0/0` | balance | lat, nl | clients are spread over lat and nl; each client stays on one |
 
-Without a rule: one candidate is used; several candidates are **balance**.
+Without a rule: one candidate is used; several candidates are **balance**
+(the most specific exporters first). The internet without a rule leaves
+through the ingress node's host. The most specific rule wins; `0.0.0.0/0`
+is the internet only, `*` every network; deny rules always apply. A rule may
+name the node itself: the host's routes.
 
 ### Group overrides (IdP)
 
@@ -193,10 +197,14 @@ A group can override the gateway rules for its members (same syntax), e.g.:
 
 ### Data plane
 
-vpngw keeps an nftables map *client → exit index* for VPN sessions and a
-`jhash` on the source address for routed hosts; marks select a routing table
-per exit node with `dev gp-<node>`. This is the present `vpnGateway` mechanism
-generalised from one exit per group to one per client and destination group.
+Clients whose traffic goes the same ways share a *route set*: a mark and two
+tables (the mesh's networks before the host's specific routes, the internet
+exit after them). vpngw keeps an nftables map *client → set mark* for VPN
+sessions and a `jhash` of the source address over 64 buckets for routed
+hosts, each bucket with its set. A set is installed before clients move to
+it and removed after the last one left. Failback without per-client state:
+a node that comes back counts as available for its clients only after the
+hold; until then everyone stays where they are.
 
 ## Mesh map (*Mesh → Map*)
 
@@ -235,16 +243,16 @@ TUNNEL_FAILBACK_HOLD=5m
 
 `TUNNEL_PEER_<NAME>_SUBNETS/EXIT/ALLOW/ADDRESS/NAT` are gone (refused at
 startup with what replaced them); `TUNNEL_PEER_<NAME>_PUBLIC_KEY/ENDPOINT`
-remain for links set up without a join string. `TUNNEL_JOIN`,
-`TUNNEL_POLICY` and `TUNNEL_FAILBACK_HOLD` come with stages 3 and 4.
+remain for links set up without a join string. `TUNNEL_JOIN` comes with
+stage 4.
 
 ## Metrics
 
 Done: `vpngw_mesh_link_up`, `_degraded`, `_rtt_seconds`, `_loss_ratio`,
 `_path_mtu`, `_bytes_total`, `_reconnects_total` per link;
 `vpngw_mesh_node_reachable`, `_hops`, `_bytes_total` per node;
-`vpngw_mesh_transit_bytes_total`; `vpngw_mesh_refused_total`. Stage 3 adds
-`vpngw_mesh_exit_clients` per exit and `vpngw_mesh_failovers_total`.
+`vpngw_mesh_transit_bytes_total`; `vpngw_mesh_refused_total`;
+`vpngw_mesh_exit_clients` per network and exit, `vpngw_mesh_failovers_total`.
 
 ## Stages
 
@@ -253,7 +261,7 @@ Done: `vpngw_mesh_link_up`, `_degraded`, `_rtt_seconds`, `_loss_ratio`,
 | 0 | Own the code (done) | goproxy moved to `internal/mesh`, standalone-only parts removed |
 | 1 | Links (done) | control channel, probes, down reasons, several endpoints and transports, MTU negotiation and path MTU search, metrics |
 | 2 | Mesh routing (done) | link-state records, forwarding by destination node, TUN per remote node, exports and ACL replace SUBNETS/EXIT/ALLOW |
-| 3 | Policy | gateway rules, group overrides, per-client stickiness, failover/failback; panel pages and user page updated |
+| 3 | Policy (done) | gateway rules, group overrides, per-client stickiness, failover/failback; panel pages and user page updated |
 | 4 | Join | invitations, join strings, `TUNNEL_JOIN` |
 | 5 | Map | topology, load, panels, users and their paths, trace |
 

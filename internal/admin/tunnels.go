@@ -25,6 +25,7 @@ func (a *Admin) registerTunnels() {
 	m.HandleFunc("POST /admin/tunnels/regenerate-key", a.RequireAdmin(a.tunnelRegenerateKey))
 	m.HandleFunc("POST /admin/tunnels/transit-gateway", a.RequireAdmin(a.tunnelTransitGateway))
 	m.HandleFunc("POST /admin/tunnels/exports", a.RequireAdmin(a.tunnelExports))
+	m.HandleFunc("POST /admin/tunnels/policy", a.RequireAdmin(a.tunnelPolicy))
 }
 
 // peerForm holds the add/edit form, also to show it again after an error.
@@ -71,7 +72,7 @@ func (a *Admin) renderTunnels(w http.ResponseWriter, r *http.Request, status int
 	nodeAddr, nodeAuto := t.NodeAddress()
 	data := map[string]any{"Status": st, "Transports": []string{"", "udp", "aead", "tls"},
 		"KeyConfigured": t.KeyConfigured(), "SiteName": t.SiteName(), "Listen": a.Cfg.Str("TUNNEL_LISTEN"), "Address": nodeAddr.String(), "AddressAuto": nodeAuto, "Transport": a.Cfg.Str("TUNNEL_TRANSPORT"),
-		"Gateways": a.gatewayUsage(), "TransitSources": prefixesString(a.Cfg.TransitSources()),
+		"GroupRules": a.groupRules(), "TransitSources": prefixesString(a.Cfg.TransitSources()),
 		"TransitGateway": a.Cfg.Str("TUNNEL_TRANSIT_GATEWAY")}
 	_, data["TransitFixed"] = a.Cfg.EnvValue("TUNNEL_TRANSIT_GATEWAY")
 	if doms := a.Cfg.TransitDomains(); len(doms) > 0 {
@@ -86,6 +87,21 @@ func (a *Admin) renderTunnels(w http.ResponseWriter, r *http.Request, status int
 		data["TransitDomains"], data["TransitDomainsVia"], data["DomainDNS"] = labels, via, dnsServer
 	}
 	data["Exits"] = t.Exits()
+	pl := t.Planner()
+	data["Policy"] = strings.ReplaceAll(a.Cfg.Str("TUNNEL_POLICY"), "; ", "\n")
+	_, data["PolicyFixed"] = a.Cfg.EnvValue("TUNNEL_POLICY")
+	data["PolicyProblems"] = pl.RuleProblems(t.Rules())
+	data["FailbackHold"] = a.Cfg.Dur("TUNNEL_FAILBACK_HOLD").String()
+	clients := map[netip.Prefix]map[string]int{}
+	if a.Hooks.ExitClients != nil {
+		clients = a.Hooks.ExitClients()
+	}
+	for _, e := range st.Exits {
+		if clients[e.Prefix] == nil {
+			clients[e.Prefix] = map[string]int{}
+		}
+	}
+	data["ExitClients"] = clients
 	data["Exports"], data["ACL"] = prefixesString(t.Exports()), strings.Join(t.ACL(), " ")
 	_, data["ExportsFixed"] = a.Cfg.EnvValue("TUNNEL_EXPORTS")
 	_, data["ACLFixed"] = a.Cfg.EnvValue("TUNNEL_EXPORT_ACL")
@@ -130,29 +146,76 @@ type gatewayInfo struct {
 	Missing bool
 }
 
-// gatewayUsage lists vpnGateway values used by IdP groups (of users with a
-// password) and the emergency admin, with what they resolve to.
-func (a *Admin) gatewayUsage() map[string]gatewayInfo {
-	out := map[string]gatewayInfo{}
-	add := func(gw string) {
-		if gw != "" {
-			out[gw] = a.gatewayInfo(gw)
+// groupRule is an exit rule of IdP groups (vpnPolicy, vpnGateway) with
+// the groups using it and what is wrong with it here.
+type groupRule struct {
+	Rule     string
+	Groups   []string
+	Problems []string
+}
+
+// groupRules lists the exit rules of the groups of users with a password
+// and of the emergency admin.
+func (a *Admin) groupRules() []groupRule {
+	by := map[string]*groupRule{}
+	add := func(r policy.Rule, group string) {
+		g := by[r.String()]
+		if g == nil {
+			g = &groupRule{Rule: r.String()}
+			if a.Hooks.Tunnels != nil {
+				g.Problems = a.Hooks.Tunnels.Planner().RuleProblems([]policy.Rule{r})
+			}
+			by[r.String()] = g
+		}
+		for _, o := range g.Groups {
+			if o == group {
+				return
+			}
+		}
+		g.Groups = append(g.Groups, group)
+	}
+	if gw := a.Cfg.Str("EMERGENCY_GATEWAY"); gw != "" {
+		if r, err := policy.GatewayRule(gw); err == nil {
+			add(r, "emergency admin")
 		}
 	}
-	add(a.Cfg.Str("EMERGENCY_GATEWAY"))
 	if users, err := a.Store.UsersWithPassword(); err == nil {
 		for _, u := range users {
 			for _, o := range a.Core.AvailableLogins(u) {
-				if o.Profile != nil {
-					add(o.Profile.Gateway)
+				if o.Profile == nil {
+					continue
+				}
+				group := o.Group
+				if group == "" {
+					group = "(all groups)"
+				}
+				for _, r := range o.Profile.Exits {
+					add(r, group)
 				}
 			}
 		}
 	}
+	out := make([]groupRule, 0, len(by))
+	for _, g := range by {
+		sort.Strings(g.Groups)
+		out = append(out, *g)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Rule < out[j].Rule })
 	return out
 }
 
 func (a *Admin) gatewayInfo(gw string) gatewayInfo {
+	if strings.Contains(gw, ",") {
+		// Several nodes: balanced over them.
+		var descs []string
+		missing := true
+		for _, n := range strings.Split(gw, ",") {
+			info := a.gatewayInfo(strings.TrimSpace(n))
+			descs = append(descs, info.Desc)
+			missing = missing && info.Missing
+		}
+		return gatewayInfo{Desc: "balanced: " + strings.Join(descs, "; "), Missing: missing}
+	}
 	if a.Cfg.IsSelf(gw) {
 		return gatewayInfo{Desc: "this gateway (host default gateway)"}
 	}
@@ -353,21 +416,88 @@ func (a *Admin) tunnelRestart(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/admin/tunnels", http.StatusSeeOther)
 }
 
-// profileTunnels describes how a profile's traffic leaves: subnets behind
-// peers it may use, and its default route.
-func (a *Admin) profileTunnels(p *policy.Profile) (via []string, def string) {
-	if a.Hooks.Tunnels != nil {
-		for _, rt := range a.Hooks.Tunnels.Routes() {
-			inter := policy.Subtract([]netip.Prefix{rt.Prefix}, policy.Subtract([]netip.Prefix{rt.Prefix}, p.Allow))
-			if len(inter) > 0 {
-				via = append(via, fmt.Sprintf("%s → node %s (%s)", prefixesString(inter), rt.Peer, rt.Dev))
+// describeHop says where traffic for a network goes, for people.
+func describeHop(h tunnels.Hop) string {
+	var d string
+	switch {
+	case h.Drop && h.Node != "":
+		d = "dropped: node " + h.Node + " is down"
+	case h.Drop:
+		d = "dropped: no exit the rules allow"
+	case h.Host:
+		d = "this gateway (host routes)"
+	case h.NextHop != "":
+		if _, err := netip.ParseAddr(h.NextHop); err == nil {
+			d = "next hop " + h.NextHop
+		} else {
+			d = "interface " + h.NextHop
+		}
+	default:
+		d = "node " + h.Node + " (" + h.Dev + ")"
+	}
+	if len(h.Order) > 1 {
+		var backups []string
+		for _, n := range h.Order {
+			if !strings.EqualFold(n, h.Node) {
+				backups = append(backups, n)
 			}
+		}
+		d += ", then " + strings.Join(backups, ", ")
+	}
+	if h.Rule != "" {
+		d += " · rule " + h.Rule
+	}
+	return d
+}
+
+// profileTunnels describes where a user's traffic with a profile leaves:
+// networks of the mesh it may use, and the internet.
+func (a *Admin) profileTunnels(user string, p *policy.Profile) (via []string, def string) {
+	def = "host default gateway"
+	if a.Hooks.Tunnels == nil {
+		return nil, def
+	}
+	for _, h := range a.Hooks.Tunnels.Planner().Plan(strings.ToLower(user), p.Exits) {
+		if h.Prefix.Bits() == 0 {
+			def = describeHop(h)
+			continue
+		}
+		if h.Overlay || h.Host {
+			continue
+		}
+		inter := policy.Subtract([]netip.Prefix{h.Prefix}, policy.Subtract([]netip.Prefix{h.Prefix}, p.Allow))
+		if len(inter) > 0 {
+			via = append(via, prefixesString(inter)+" → "+describeHop(h))
 		}
 	}
 	sort.Strings(via)
-	def = "host default gateway"
-	if p.Gateway != "" {
-		def = a.describeGateway(p.Gateway)
-	}
 	return via, def
+}
+
+// tunnelPolicy sets the gateway rules (TUNNEL_POLICY).
+func (a *Admin) tunnelPolicy(w http.ResponseWriter, r *http.Request) {
+	back := func(kind, msg string) {
+		portal.Flash(w, kind, msg)
+		http.Redirect(w, r, "/admin/tunnels#exits", http.StatusSeeOther)
+	}
+	if _, env := a.Cfg.EnvValue("TUNNEL_POLICY"); env {
+		back("bad", "TUNNEL_POLICY is set in the environment and cannot be changed here.")
+		return
+	}
+	rules, err := policy.ParseRules(r.FormValue("policy"))
+	if err != nil {
+		back("bad", "Rules not saved: "+err.Error())
+		return
+	}
+	text := policy.FormatRules(rules)
+	if err := a.Store.SetSetting("TUNNEL_POLICY", &text, a.actor(r)); err != nil {
+		a.Error(w, r, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if err := a.Cfg.Apply(map[string]*string{"TUNNEL_POLICY": &text}); err != nil {
+		back("bad", err.Error())
+		return
+	}
+	a.Core.Audit("info", "admin.tunnels", a.actor(r), "", "", portal.ClientIP(r), fmt.Sprintf("exit rules %q", text))
+	back("ok", "Exit rules applied: clients move to their new exits now.")
 }

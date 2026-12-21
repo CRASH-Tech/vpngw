@@ -293,14 +293,15 @@ func (c *Core) applyPolicyChange(u *store.User) {
 		if newP.ID == s.Profile.ID {
 			continue
 		}
-		if !policy.Covers(newP.Allow, s.Profile.Allow) || newP.Gateway != s.Profile.Gateway {
+		if !policy.Covers(newP.Allow, s.Profile.Allow) {
 			c.Audit("info", "policy.narrowed", "", u.Username, s.Protocol, s.ClientIP,
 				fmt.Sprintf("routes changed (%s → %s), session terminated", s.Profile.ID, newP.ID))
 			_ = c.Disconnect(s.VPNIP, "access narrowed", "")
 			continue
 		}
-		// Access widened: enforce the new profile now; clients get the new
-		// routes when they reconnect.
+		// Access widened or only the exits changed: enforce the new profile
+		// now (traffic moves to the new exits); clients get new routes when
+		// they reconnect.
 		if pp, ok := c.Backend(s.Protocol).(ProfilePreparer); ok {
 			if err := pp.PrepareProfile(newP); err != nil {
 				slog.Warn("prepare profile", "err", err)
@@ -325,7 +326,13 @@ func (c *Core) updateSessionProfile(ip netip.Addr, p *policy.Profile) error {
 	s.Profile = p
 	s.RoutesWidened = true
 	c.mu.Unlock()
-	return c.FW.AddSession(firewall.Session{IP: ip, Profile: p.ID, Allow: p.Allow, Gateway: p.Gateway})
+	return c.FW.AddSession(fwSession(ip, s.Username, p))
+}
+
+// fwSession describes a session for the firewall: its networks, and its
+// exits (the user spreads balanced exits: each user keeps one).
+func fwSession(ip netip.Addr, user string, p *policy.Profile) firewall.Session {
+	return firewall.Session{IP: ip, Profile: p.ID, Allow: p.Allow, Key: strings.ToLower(user), Policy: policy.FormatRules(p.Exits)}
 }
 
 // EmergencyPolicyChanged re-evaluates sessions of the emergency admin
@@ -334,7 +341,7 @@ func (c *Core) EmergencyPolicyChanged() {
 	defer c.SyncProfiles()
 	p, err := c.ProfileFor(nil, "")
 	for _, s := range c.UserSessions(0, true) {
-		if err != nil || !policy.Covers(p.Allow, s.Profile.Allow) || p.Gateway != s.Profile.Gateway {
+		if err != nil || !policy.Covers(p.Allow, s.Profile.Allow) {
 			_ = c.Disconnect(s.VPNIP, "emergency routes changed", "")
 		} else if p.ID != s.Profile.ID {
 			_ = c.updateSessionProfile(s.VPNIP, p)

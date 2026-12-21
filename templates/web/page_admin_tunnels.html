@@ -47,8 +47,6 @@
     {{with $d.TransitGatewayInfo}}{{if .Missing}}<div class="alert bad mt-8">{{.Desc}}</div>{{end}}{{end}}
     {{if $d.TransitDomains}}<p class="mt-8">Sites {{range $d.TransitDomains}}<span class="tag">{{.}}</span> {{end}}{{with $d.TransitExcept}}<span class="faint">except</span> {{range .}}<span class="tag">{{.}}</span> {{end}}{{end}}via {{$d.TransitDomainsVia}}</p>
     <p class="faint">{{if $d.DomainDNS.IsValid}}The hosts need DNS server <span class="mono">{{$d.DomainDNS}}</span> (routed through this node).{{else}}VPN_DOMAIN_POOL is not usable: these sites are not redirected.{{end}}</p>{{end}}
-    {{if $d.Gateways}}<h3 class="mt-16">vpnGateway of groups</h3>
-    <dl class="kv">{{range $gw, $g := $d.Gateways}}<dt class="mono">{{$gw}}</dt><dd>{{if $g.Missing}}<span class="pill bad">not found</span> <span class="faint">{{$g.Desc}}</span>{{else}}{{$g.Desc}}{{end}}</dd>{{end}}</dl>{{end}}
   </section>
 </div>
 
@@ -115,13 +113,44 @@
       <td class="num">{{if not .Self}}<div>↓ {{bytes .RxBytes}}</div><div class="faint">↑ {{bytes .TxBytes}}</div>{{end}}</td>
     </tr>{{end}}
     </tbody></table></div>
-  {{if $st.Routes}}<h3 class="mt-16">Networks of other nodes</h3>
-  <div class="table-wrap"><table>
-    <thead><tr><th>Network</th><th>Through node</th><th>Also offered by</th></tr></thead>
-    <tbody>{{range $st.Routes}}{{if not .Overlay}}<tr><td class="mono">{{.Prefix}}</td><td>{{.Peer}} <span class="faint mono">{{.Dev}}</span>{{if not .Reachable}} <span class="pill bad">unreachable</span>{{end}}</td><td>{{range .Others}}<span class="tag">{{.}}</span>{{else}}<span class="faint">—</span>{{end}}</td></tr>{{end}}{{end}}</tbody>
-  </table></div>{{end}}
 </section>
 {{end}}
+
+<section class="card glass section" id="exits">
+  <h2>Exits</h2>
+  <p class="muted">Where traffic to each network leaves the mesh. Without a rule, a network several nodes offer is balanced over them — each user stays on one while it is up — and the internet leaves through this gateway. Rules pin a node, order backups or exclude nodes; IdP groups override them with <code>vpnPolicy</code> (or <code>vpnGateway</code>). A node that was down takes its clients back after {{$d.FailbackHold}}.</p>
+  {{if $st.Exits}}<div class="table-wrap"><table>
+    <thead><tr><th>Network</th><th>Rule</th><th>Exits, in order</th><th>Also offered by</th></tr></thead>
+    <tbody>{{range $st.Exits}}{{$e := .}}{{$cl := index $d.ExitClients .Prefix}}
+    <tr><td class="mono nowrap">{{if eq .Prefix.Bits 0}}internet{{else}}{{.Prefix}}{{end}}</td>
+      <td>{{if .Rule}}<span class="pill">{{.Mode}}</span>{{else if eq .Prefix.Bits 0}}<span class="faint">default</span>{{else if gt (len .Candidates) 1}}<span class="faint">balance (default)</span>{{else}}<span class="faint">default</span>{{end}}</td>
+      <td>{{range .Candidates}}{{$n := .Name}}<div class="nowrap">{{if .Self}}<span class="pill">this gateway</span>
+          {{else if and .Up .Settled}}<span class="pill ok"><span class="dot"></span>{{.Name}}</span>
+          {{else if .Up}}<span class="pill warn" title="Back after it was down: takes its clients back once it has been up for {{$d.FailbackHold}}"><span class="dot"></span>{{.Name}} · holding</span>
+          {{else}}<span class="pill bad"><span class="dot"></span>{{.Name}} · down</span>{{end}}
+          {{if .Hop}}<span class="faint">interface or next hop</span>{{end}}
+          {{with $cl}}{{with index . $n}} <span class="faint">{{.}} client{{if gt . 1}}s{{end}}</span>{{end}}{{end}}</div>
+        {{else}}<span class="pill bad">none: dropped</span>{{end}}</td>
+      <td>{{range .Others}}<span class="tag">{{.}}</span> {{else}}<span class="faint">—</span>{{end}}</td></tr>{{end}}
+    </tbody></table></div>{{end}}
+  <div class="grid grid-2 mt-16">
+    <div>
+      <h3>Rules of this gateway</h3>
+      <form method="post" action="/admin/tunnels/policy" class="peer-form">
+        <input type="hidden" name="csrf" value="{{$.CSRF}}">
+        <textarea name="policy" class="short mono" spellcheck="false" aria-label="Exit rules" placeholder="0.0.0.0/0 balance lat nl&#10;192.168.1.0/24 pin office-a&#10;10.20.0.0/16 failover dc1 dc2&#10;* deny test-site"{{if $d.PolicyFixed}} disabled title="Set in the environment (TUNNEL_POLICY)"{{end}}>{{$d.Policy}}</textarea>
+        <p class="hint">One rule per line: network (<code>0.0.0.0/0</code> is the internet, <code>*</code> every network) and <b>pin</b> node, <b>failover</b> nodes in order, <b>balance</b> nodes, or <b>deny</b> nodes. The most specific network wins.</p>
+        {{if $d.PolicyFixed}}<p class="faint">Set in the environment.</p>{{else}}<button class="btn small mt-8">Apply</button>{{end}}
+      </form>
+      {{range $d.PolicyProblems}}<div class="alert warn mt-8">{{.}}</div>{{end}}
+    </div>
+    <div>
+      <h3>Rules of groups</h3>
+      {{if $d.GroupRules}}<dl class="kv">{{range $d.GroupRules}}<dt class="mono">{{.Rule}}</dt><dd>{{join .Groups ", "}}{{range .Problems}}<div><span class="pill bad">problem</span> <span class="faint">{{.}}</span></div>{{end}}</dd>{{end}}</dl>
+      {{else}}<p class="faint">No group of a user with a password has vpnPolicy or vpnGateway.</p>{{end}}
+    </div>
+  </div>
+</section>
 
 {{if $st.Rejects}}
 <section class="card glass section">

@@ -7,7 +7,13 @@
 #   site B — exports 10.77.0.0/24 and is the gateway of its hosts there: they
 #            reach A's networks and A's internet (TUNNEL_TRANSIT_GATEWAY),
 #            and site.test through the domain proxy
-#   site C — a node in between with links to A and B, exporting nothing
+#   site C — a node in between with links to A and B
+# A and C both offer 10.89.0.0/24 and 10.90.0.0/24 (a server with
+# 10.89.0.10 and 10.90.0.10-12 behind both): B balances its hosts over them
+# for 10.89.0.0/24 (no rule) and follows its rules (TUNNEL_POLICY) for
+# 10.90.0.0/24: failover C then A, 10.90.0.11 pinned to A, C denied for
+# 10.90.0.12; when C stops, its hosts fail over to A and come back after
+# TUNNEL_FAILBACK_HOLD.
 # B learns what A offers from A itself (records) and links to A directly
 # (two addresses, the first dead) and to C. Then: an unknown site is refused
 # with its key; when the direct link B–A is cut, B reaches A through C and
@@ -18,10 +24,12 @@ set -u
 P=vpngw-sites
 fail=0
 check() { if eval "$2"; then echo "PASS $1"; else echo "FAIL $1"; fail=1; fi; }
+count() { docker logs $P-$1 2>&1 | grep -c "$2"; }
 
 cleanup() {
-  docker stop -t 1 $P-a $P-b $P-c $P-d $P-host-b $P-target $P-closed $P-inet >/dev/null 2>&1
-  for n in wan lan-a lan-b net-x; do docker network rm $P-$n >/dev/null 2>&1; done
+  docker unpause $P-c >/dev/null 2>&1
+  docker stop -t 1 $P-a $P-b $P-c $P-d $P-host-b $P-target $P-closed $P-inet $P-dual >/dev/null 2>&1
+  for n in wan lan-a lan-b net-x net-y net-z; do docker network rm $P-$n >/dev/null 2>&1; done
 }
 cleanup
 # The path between the sites is narrower (MTU 1300) than TUNNEL_MTU + 52
@@ -32,6 +40,9 @@ docker network create --subnet 10.66.0.0/23 -o com.docker.network.bridge.inhibit
 docker network create --subnet 10.77.0.0/24 -o com.docker.network.bridge.inhibit_ipv4=true $P-lan-b >/dev/null
 # "Internet" of site A: a network only site A is connected to.
 docker network create --subnet 10.88.0.0/24 -o com.docker.network.bridge.inhibit_ipv4=true $P-net-x >/dev/null
+# Networks both A and C offer.
+docker network create --subnet 10.89.0.0/24 -o com.docker.network.bridge.inhibit_ipv4=true $P-net-y >/dev/null
+docker network create --subnet 10.90.0.0/24 -o com.docker.network.bridge.inhibit_ipv4=true $P-net-z >/dev/null
 
 KEY_A=$(docker run --rm vpngw:latest genkey)
 KEY_B=$(docker run --rm vpngw:latest genkey)
@@ -57,7 +68,7 @@ node() { # name ip lan lan-ip env... (lan "-": none)
 # the internet; its hosts reach B's network.
 node a 172.31.240.10 lan-a 10.66.0.2 \
   -e NODE_NAME=SITEA -e TUNNEL_PRIVATE_KEY=$KEY_A -e TUNNEL_LISTEN=0.0.0.0:444 -e TUNNEL_TRANSIT_SOURCES=10.66.0.0/24 \
-  -e "TUNNEL_EXPORTS=10.66.0.0/24 10.88.0.0/24 0.0.0.0/0" \
+  -e "TUNNEL_EXPORTS=10.66.0.0/24 10.88.0.0/24 0.0.0.0/0 10.89.0.0/24 10.90.0.0/24" \
   -e TUNNEL_PEER_SITEB_PUBLIC_KEY=$PUB_B -e TUNNEL_PEER_SITEC_PUBLIC_KEY=$PUB_C
 # Site B: gateway for its hosts; links to A (first address dead) and C.
 node b 172.31.240.20 lan-b 10.77.0.2 \
@@ -65,10 +76,11 @@ node b 172.31.240.20 lan-b 10.77.0.2 \
   -e TUNNEL_EXPORTS=10.77.0.0/24 \
   -e TUNNEL_PEER_SITEA_PUBLIC_KEY=$PUB_A -e "TUNNEL_PEER_SITEA_ENDPOINT=172.31.240.99:444, 172.31.240.10:444" \
   -e TUNNEL_PEER_SITEC_PUBLIC_KEY=$PUB_C -e TUNNEL_PEER_SITEC_ENDPOINT=172.31.240.30:444 \
-  -e "TUNNEL_TRANSIT_DOMAINS=site.test !private.site.test" -e TUNNEL_TRANSIT_DOMAINS_GATEWAY=SITEA -e TUNNEL_TRANSIT_DOMAINS_DNS=10.88.0.10
-# Site C: in between, offers nothing.
+  -e "TUNNEL_TRANSIT_DOMAINS=site.test !private.site.test" -e TUNNEL_TRANSIT_DOMAINS_GATEWAY=SITEA -e TUNNEL_TRANSIT_DOMAINS_DNS=10.88.0.10 \
+  -e "TUNNEL_POLICY=10.90.0.0/24 failover SITEC SITEA; 10.90.0.11/32 pin SITEA; 10.90.0.12/32 deny SITEC" -e TUNNEL_FAILBACK_HOLD=20s
+# Site C: in between, offers the networks A offers too.
 node c 172.31.240.30 - - \
-  -e NODE_NAME=SITEC -e TUNNEL_PRIVATE_KEY=$KEY_C -e TUNNEL_LISTEN=0.0.0.0:444 \
+  -e NODE_NAME=SITEC -e TUNNEL_PRIVATE_KEY=$KEY_C -e TUNNEL_LISTEN=0.0.0.0:444 -e "TUNNEL_EXPORTS=10.89.0.0/24 10.90.0.0/24" \
   -e TUNNEL_PEER_SITEA_PUBLIC_KEY=$PUB_A -e TUNNEL_PEER_SITEA_ENDPOINT=172.31.240.10:444 -e TUNNEL_PEER_SITEB_PUBLIC_KEY=$PUB_B
 
 client() { # name lan ip gateway
@@ -80,10 +92,23 @@ client target lan-a 10.66.0.10 10.66.0.2
 client closed lan-a 10.66.1.10 10.66.0.1
 docker network connect --ip 10.88.0.2 $P-net-x $P-a
 client inet net-x 10.88.0.10 10.88.0.1
+# The server behind both A and C (they masquerade into these networks, so
+# its /ip tells which one a request came through).
+for n in a:2 c:3; do
+  docker network connect --ip 10.89.0.${n#*:} $P-net-y $P-${n%:*}
+  docker network connect --ip 10.90.0.${n#*:} $P-net-z $P-${n%:*}
+done
+client dual net-y 10.89.0.10 10.89.0.1
+docker network connect --ip 10.90.0.10 $P-net-z $P-dual
+ZIF=$(docker exec $P-dual ip -o -4 addr show | awk '/10\.90\.0\.10/ {print $2}')
+docker exec $P-dual sh -c "ip addr add 10.90.0.11/24 dev $ZIF && ip addr add 10.90.0.12/24 dev $ZIF"
+# More addresses of B's host: routed hosts are spread over exits by address.
+for i in $(seq 20 31); do docker exec $P-host-b ip addr add 10.77.0.$i/24 dev eth0; done
 # Bulk TCP targets on both sites (MTU checks).
 STATE=$(cd "$(dirname "$0")" && pwd)/.state; mkdir -p "$STATE"
 CGO_ENABLED=0 go build -C "$(dirname "$0")/fsrv" -o "$STATE/fsrv" .
-for t in target host-b inet; do docker cp "$STATE/fsrv" $P-$t:/fsrv >/dev/null; done
+for t in target host-b inet dual; do docker cp "$STATE/fsrv" $P-$t:/fsrv >/dev/null; done
+docker exec -d $P-dual /fsrv :8080
 docker exec -d $P-target /fsrv 10.66.0.10:8080
 docker exec -d $P-host-b /fsrv 10.77.0.10:8080
 # site A's "internet": web server and the DNS server for site.test, both
@@ -126,6 +151,32 @@ check "domain proxy: an excluded subdomain (!private.site.test) is not given a p
 check "domain proxy: unknown names are not given pool addresses" "! docker exec $P-host-b dig +short +time=3 @198.18.0.1 other.test A | grep -q '^198\.18\.'"
 check "domain proxy: site A without TUNNEL_TRANSIT_DOMAINS gives its hosts no pool addresses" "! docker exec $P-target dig +short +time=3 @198.18.0.1 www.site.test A | grep -q '^198\.18\.'"
 
+# Exit policy. exit SRC DST: the address of the exit that carried a request
+# from B's host (A is .2, C is .3 in these networks).
+exit_of() { docker exec $P-host-b curl -s -m 5 --interface $1 http://$2:8080/ip; }
+seen=""; for i in $(seq 20 31); do seen="$seen $(exit_of 10.77.0.$i 10.89.0.10)"; done
+check "balance (no rule): B's hosts are spread over A and C for 10.89.0.0/24 ($seen)" "echo '$seen' | grep -q '10\.89\.0\.2' && echo '$seen' | grep -q '10\.89\.0\.3'"
+E1=$(exit_of 10.77.0.20 10.89.0.10); E2=$(exit_of 10.77.0.20 10.89.0.10)
+check "balance: a host keeps its exit ($E1, $E2)" "[ -n '$E1' ] && [ '$E1' = '$E2' ]"
+check "failover rule: 10.90.0.0/24 through C, the first" "[ \"\$(exit_of 10.77.0.10 10.90.0.10)\" = 10.90.0.3 ]"
+check "pin rule: 10.90.0.11 through A only" "[ \"\$(exit_of 10.77.0.10 10.90.0.11)\" = 10.90.0.2 ]"
+check "deny rule: 10.90.0.12 never through C" "[ \"\$(exit_of 10.77.0.10 10.90.0.12)\" = 10.90.0.2 ]"
+check "B routes 10.90.0.11 into A's tunnel for its hosts" "docker exec $P-b ip route show table all | grep -q '10.90.0.11 dev gp-sitea'"
+# C stops: B's hosts fail over to A for 10.90.0.0/24, and come back to C
+# only after C has been up for TUNNEL_FAILBACK_HOLD (20 s).
+UP_C=$(count b 'SITEC\] reached directly')
+docker pause $P-c >/dev/null
+fo=1; for i in $(seq 1 30); do [ "$(exit_of 10.77.0.10 10.90.0.10)" = 10.90.0.2 ] && { fo=0; break; }; sleep 1; done
+check "C down: failover to A (after ${i}s)" "[ $fo = 0 ]"
+check "C down: 10.89.0.0/24 all through A" "[ \"\$(exit_of 10.77.0.20 10.89.0.10)\$(exit_of 10.77.0.21 10.89.0.10)\$(exit_of 10.77.0.22 10.89.0.10)\" = 10.89.0.210.89.0.210.89.0.2 ]"
+docker unpause $P-c >/dev/null
+back=1; for i in $(seq 1 40); do [ "$(count b 'SITEC\] reached directly')" -gt "$UP_C" ] && { back=0; break; }; sleep 1; done
+check "C is back (after ${i}s)" "[ $back = 0 ]"
+sleep 3
+check "failback hold: still through A just after C came back" "[ \"\$(exit_of 10.77.0.10 10.90.0.10)\" = 10.90.0.2 ]"
+fb=1; for i in $(seq 1 40); do [ "$(exit_of 10.77.0.10 10.90.0.10)" = 10.90.0.3 ] && { fb=0; break; }; sleep 1; done
+check "failback to C after the hold (another ${i}s)" "[ $fb = 0 ] && [ $i -ge 10 ]"
+
 # A site A does not know: refused, and A shows its key.
 docker run -d --rm --name $P-d --network $P-wan --ip 172.31.240.40 --cap-add NET_ADMIN --device /dev/net/tun \
   -e PORTAL_HOSTNAME=d.example.com -e EMERGENCY_USER=admin -e EMERGENCY_PASS=admin-pass -e DATA_DIR=/tmp/data \
@@ -140,7 +191,6 @@ docker stop -t 1 $P-d >/dev/null 2>&1
 # again once the link is back.
 check "C knows both and passes nothing yet" "docker logs $P-c 2>&1 | grep -q 'SITEB\] reached directly'"
 # (Counted, as the path through C may have been used while B started.)
-count() { docker logs $P-$1 2>&1 | grep -c "$2"; }
 VIA_B=$(count b 'SITEA\] reached via SITEC (2 hops)'); VIA_A=$(count a 'SITEB\] reached via SITEC (2 hops)')
 docker exec $P-a sh -c "nft add table ip e2ecut && nft add chain ip e2ecut in '{ type filter hook input priority -300; }' && nft add rule ip e2ecut in ip saddr 172.31.240.20 udp dport 444 drop"
 via=1; for i in $(seq 1 20); do [ "$(count b 'SITEA\] reached via SITEC (2 hops)')" -gt "$VIA_B" ] && { via=0; break; }; sleep 1; done

@@ -33,22 +33,18 @@ type Options struct {
 	ClientToClient bool
 	DockerCompat   bool
 	DryRun         bool // print scripts instead of running nft/ip (tests)
-	// Resolve maps a vpnGateway value to a next hop (tunnel peer names);
-	// nil: the value is an interface name or an IPv4 next hop.
-	Resolve func(gw string) Target
-	// PeerRoutes returns the subnets behind tunnel peers, routed for every
-	// VPN client.
-	PeerRoutes func() []PeerRoute
-	// TransitSources returns source networks whose forwarded traffic to
-	// peer subnets is routed into the tunnels.
+	// Planner returns a planner for the current state of the mesh: where
+	// each client's traffic to each network leaves. nil: the host's routes.
+	Planner func() Planner
+	// TransitSources returns source networks whose forwarded traffic is
+	// routed like a client's (hosts using this node as their gateway).
 	TransitSources func() []netip.Prefix
 	// LocalNetworks returns this site's own networks: traffic to them uses
 	// the host's routes even when a gateway is set for the rest.
 	LocalNetworks func() []netip.Prefix
-	// TransitGateway returns the gateway (like vpnGateway: a site name, an
-	// interface or a next hop) for TransitSources traffic that is not for a
-	// peer subnet; empty: the host's default route.
-	TransitGateway func() string
+	// TransitPolicy returns the exit rules of TransitSources (opaque, for
+	// the planner).
+	TransitPolicy func() string
 	// Allowances returns what each tunnel interface may reach through this
 	// node (masqueraded); other new connections from tunnels are dropped.
 	Allowances func() []Allowance
@@ -58,10 +54,9 @@ type Options struct {
 	DomainPool netip.Prefix
 	DNSServer  netip.Addr
 	DNSPort    int
-	// TransitDomainsGateway is the exit (like TransitGateway) for
-	// TransitSources' connections to domain pool addresses; nil or "": the
-	// host's routes.
-	TransitDomainsGateway func() string
+	// TransitDomainsPolicy returns the exit rules for TransitSources'
+	// connections to domain pool addresses; nil: TransitPolicy.
+	TransitDomainsPolicy func() string
 }
 
 // Allowance lets traffic arriving on a tunnel interface reach a network.
@@ -71,8 +66,16 @@ type Allowance struct {
 }
 
 type profileState struct {
-	allow   []netip.Prefix
-	gateway string
+	allow []netip.Prefix
+}
+
+// sessState is a VPN session in the firewall.
+type sessState struct {
+	profile string
+	key     string // spreads balanced exits (user name)
+	policy  string // its exit rules
+	set     string // its route set ("" = the host's routes)
+	moved   bool   // had a set assigned before
 }
 
 // Manager owns the vpngw table.
@@ -81,8 +84,12 @@ type Manager struct {
 	opt        Options
 	egress     string
 	profiles   map[string]*profileState
-	sessions   map[netip.Addr]string              // client IP → profile id
-	gateways   map[string]int                     // gateway → index
+	sessions   map[netip.Addr]*sessState
+	sets       map[string]*routeSet               // route sets by key
+	hostSets   [buckets]*routeSet                 // routed hosts' buckets
+	domSets    [buckets]*routeSet                 // their domain proxy connections (nil: hostSets)
+	moves      uint64                             // clients moved to another exit
+	natSig     string                             // interfaces NATed now
 	replies    map[string]int                     // tunnel interface → reply table index
 	transitSig string                             // transit sources applied to DOCKER-USER
 	domainNAT  map[netip.Addr]netip.Addr          // domain pool address → real address
@@ -93,7 +100,7 @@ type Manager struct {
 
 // New creates a manager; call Init before use.
 func New(opt Options) *Manager {
-	m := &Manager{opt: opt, profiles: map[string]*profileState{}, sessions: map[netip.Addr]string{}, gateways: map[string]int{}, replies: map[string]int{}}
+	m := &Manager{opt: opt, profiles: map[string]*profileState{}, sessions: map[netip.Addr]*sessState{}, sets: map[string]*routeSet{}, replies: map[string]int{}}
 	m.run = m.exec
 	return m
 }
@@ -174,7 +181,9 @@ func (m *Manager) Init() error {
 		m.egress = DefaultRouteIface()
 	}
 	m.profiles = map[string]*profileState{}
-	m.sessions = map[netip.Addr]string{}
+	m.sessions = map[netip.Addr]*sessState{}
+	m.hostSets, m.domSets = [buckets]*routeSet{}, [buckets]*routeSet{}
+	m.natSig = "-"
 	m.domainNAT = map[netip.Addr]netip.Addr{}
 	m.grants = map[netip.Addr]map[netip.Addr]bool{}
 	m.transitSig = "-"
@@ -182,7 +191,10 @@ func (m *Manager) Init() error {
 		return err
 	}
 	m.cleanupRules()
-	m.syncPeerRoutes()
+	if err := m.ensureRule(ruleMain, "fwmark", fmt.Sprintf("0x%x/0x%x", markBase, markMask), "lookup", "main", "suppress_prefixlength", "0"); err != nil {
+		slog.Error("routing rule", "err", err)
+	}
+	m.sync()
 	if m.opt.DockerCompat {
 		m.dockerCompat()
 	}
@@ -194,11 +206,13 @@ func (m *Manager) natIfaces() []string {
 	if m.egress != "" {
 		set[m.egress] = true
 	}
-	for g := range m.gateways {
-		// Tunnel peers translate clients themselves; next hops by IP leave
-		// through an interface that is NATed anyway or routes the pools.
-		if t := m.resolve(g); !t.Tunnel && t.Dev != "" {
-			set[t.Dev] = true
+	for _, s := range m.sets {
+		for _, r := range s.routes {
+			// Tunnels translate clients themselves; next hops by IP leave
+			// through an interface that is NATed anyway or routes the pools.
+			if r.Prefix.Bits() == 0 && !r.Tunnel && !r.Host && !r.Drop && !r.Via.IsValid() && r.Dev != "" {
+				set[r.Dev] = true
+			}
 		}
 	}
 	out := make([]string, 0, len(set))
@@ -245,14 +259,14 @@ func (m *Manager) steerRules() []string {
 	mark := fmt.Sprintf("0x%x", markBase)
 	return []string{
 		"ip saddr @pools meta mark set ip saddr map @sessmark",
-		"ip saddr @transit_src ip daddr @tunnel_dst meta mark set " + mark,
-		// Their other traffic: the transit gateway (TUNNEL_TRANSIT_GATEWAY);
-		// rule 15001 still keeps the host's specific routes (LANs).
-		"ip saddr @transit_src ip daddr != @tunnel_dst meta mark set ip saddr map @transit_gw",
-		// Their domain proxy connections: TransitDomainsGateway.
-		"ip saddr @transit_src ip daddr @domain_pool meta mark set ip saddr map @transit_dom_gw",
+		// Hosts routed through this node: a bucket by their address, with
+		// the route set of the bucket.
+		fmt.Sprintf("ip saddr @transit_src meta mark set jhash ip saddr mod %d seed 0x%x map @transit_bucket", buckets, hashSeed),
+		// Their domain proxy connections: the domains' exit
+		// (TUNNEL_TRANSIT_DOMAINS_GATEWAY), if it has one of its own.
+		fmt.Sprintf("ip saddr @transit_src ip daddr @domain_pool meta mark set jhash ip saddr mod %d seed 0x%x map @transit_dom_bucket", buckets, hashSeed),
 		// This site's own networks always use the host's routes, also when
-		// the internet goes through another site (vpnGateway).
+		// the internet or another network goes through another node.
 		fmt.Sprintf("meta mark and 0x%x == 0x%x ip daddr @local_nets meta mark set %s", markMask, markBase, mark),
 		// Connections a site opens through us: replies go back into its
 		// tunnel (rules 15500+i), whatever its source address.
@@ -327,11 +341,10 @@ table inet %[1]s {
 	map sess { type ipv4_addr : verdict; }
 	map sessmark { type ipv4_addr : mark; }
 	set transit_src { type ipv4_addr; flags interval; auto-merge; }
-	set tunnel_dst { type ipv4_addr; flags interval; auto-merge; }
 	set site_allow { type ifname . ipv4_addr; flags interval; }
 	map tunmark { type ifname : mark; }
-	map transit_gw { type ipv4_addr : mark; flags interval; }
-	map transit_dom_gw { type ipv4_addr : mark; flags interval; }
+	map transit_bucket { type mark : mark; }
+	map transit_dom_bucket { type mark : mark; }
 	set local_nets { type ipv4_addr; flags interval; auto-merge; }
 	chain forward {
 		type filter hook forward priority filter - 10; policy accept;
@@ -395,27 +408,41 @@ type Session struct {
 	IP      netip.Addr
 	Profile string
 	Allow   []netip.Prefix
-	Gateway string
+	Key     string // the user: spreads balanced exits, each user keeps one
+	Policy  string // the profile's exit rules (opaque, for the planner)
 }
 
-// AddSession allows traffic from ip according to its profile.
+// AddSession allows traffic from ip according to its profile and routes
+// it by the session's exits.
 func (m *Manager) AddSession(s Session) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	set := m.setFor(m.planner(), s.Key, s.Policy)
+	if set != nil {
+		m.installSets([]*routeSet{set})
+	}
 	var b strings.Builder
-	m.ensureProfile(&b, s.Profile, s.Allow, s.Gateway)
-	if _, ok := m.sessions[s.IP]; ok {
+	m.ensureProfile(&b, s.Profile, s.Allow)
+	old, ok := m.sessions[s.IP]
+	if ok {
 		fmt.Fprintf(&b, "delete element inet %s sess { %s }\n", table, s.IP)
 		fmt.Fprintf(&b, "delete element inet %s sessmark { %s }\n", table, s.IP)
 	}
 	fmt.Fprintf(&b, "add element inet %s sess { %s : jump %s }\n", table, s.IP, chainName(s.Profile))
-	if mark, ok := m.gatewayMark(s.Gateway); ok {
-		fmt.Fprintf(&b, "add element inet %s sessmark { %s : 0x%x }\n", table, s.IP, mark)
-	}
+	// Every session has a sessmark element: deleting a missing one fails
+	// the whole transaction.
+	fmt.Fprintf(&b, "add element inet %s sessmark { %s : 0x%x }\n", table, s.IP, set.mark())
 	if err := m.nft(b.String()); err != nil {
+		m.removeSets(m.usedSets())
 		return err
 	}
-	m.sessions[s.IP] = s.Profile
+	st := &sessState{profile: s.Profile, key: s.Key, policy: s.Policy, set: set.keyOf()}
+	if ok {
+		st.moved = old.moved || old.set != ""
+	}
+	m.sessions[s.IP] = st
+	m.removeSets(m.usedSets())
+	m.natSync()
 	return nil
 }
 
@@ -498,34 +525,6 @@ func (m *Manager) GrantDomain(client, fake netip.Addr) error {
 	return nil
 }
 
-// GatewayMark is the routing mark of a vpnGateway for the gateway's own
-// connections (SO_MARK); 0: the host's routes.
-func (m *Manager) GatewayMark(gw string) uint32 {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if gw == "" {
-		return 0
-	}
-	idx, ok := m.gateways[gw]
-	if !ok {
-		return 0
-	}
-	return markBase + uint32(idx)
-}
-
-// Deleting a missing element fails the whole transaction, so every session
-// gets a sessmark element; markBase has no routing rule (main table).
-func (m *Manager) gatewayMark(gw string) (uint32, bool) {
-	if gw == "" {
-		return markBase, true // mark without routing rule: main table
-	}
-	idx, ok := m.gateways[gw]
-	if !ok {
-		return markBase, true
-	}
-	return markBase + uint32(idx), true
-}
-
 // RemoveSession revokes access of ip.
 func (m *Manager) RemoveSession(ip netip.Addr) error {
 	m.mu.Lock()
@@ -543,6 +542,7 @@ func (m *Manager) RemoveSession(ip netip.Addr) error {
 	delete(m.sessions, ip)
 	delete(m.grants, ip)
 	m.gcProfiles()
+	m.removeSets(m.usedSets())
 	return nil
 }
 
@@ -554,12 +554,9 @@ func (m *Manager) HasSession(ip netip.Addr) bool {
 	return ok
 }
 
-func (m *Manager) ensureProfile(b *strings.Builder, id string, allow []netip.Prefix, gw string) {
-	if gw != "" {
-		m.ensureGateway(gw)
-	}
+func (m *Manager) ensureProfile(b *strings.Builder, id string, allow []netip.Prefix) {
 	st, ok := m.profiles[id]
-	if ok && equalPrefixes(st.allow, allow) && st.gateway == gw {
+	if ok && equalPrefixes(st.allow, allow) {
 		return
 	}
 	set, chain := allowSet(id), chainName(id)
@@ -573,28 +570,13 @@ func (m *Manager) ensureProfile(b *strings.Builder, id string, allow []netip.Pre
 	if len(allow) > 0 {
 		fmt.Fprintf(b, "add element inet %s %s { %s }\n", table, set, setElems(allow))
 	}
-	m.profiles[id] = &profileState{allow: append([]netip.Prefix{}, allow...), gateway: gw}
-}
-
-// UpdateProfile changes the allowed networks of a profile in place.
-func (m *Manager) UpdateProfile(id string, allow []netip.Prefix, gw string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if _, ok := m.profiles[id]; !ok {
-		return nil
-	}
-	var b strings.Builder
-	m.ensureProfile(&b, id, allow, gw)
-	if b.Len() == 0 {
-		return nil
-	}
-	return m.nft(b.String())
+	m.profiles[id] = &profileState{allow: append([]netip.Prefix{}, allow...)}
 }
 
 func (m *Manager) gcProfiles() {
 	used := map[string]bool{}
-	for _, p := range m.sessions {
-		used[p] = true
+	for _, st := range m.sessions {
+		used[st.profile] = true
 	}
 	var b strings.Builder
 	for id := range m.profiles {

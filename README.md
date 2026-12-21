@@ -157,7 +157,8 @@ Defaults:
 | `TUNNEL_*`, `TUNNEL_PEER_<NAME>_*` | | the mesh node and its links, see [docs/tunnels.md](docs/tunnels.md) |
 | `TUNNEL_TRANSIT_SOURCES` | | source networks whose forwarded traffic is routed into the tunnels |
 | `TUNNEL_LOCAL_NETWORKS` | | this site's networks besides `ALLOW` and `TUNNEL_TRANSIT_SOURCES`: always via the host's routes, also with `vpnGateway` |
-| `TUNNEL_TRANSIT_GATEWAY` | | internet exit site for those networks (empty: the host's default gateway) |
+| `TUNNEL_TRANSIT_GATEWAY` | | internet exit node for those networks, several balanced (empty: `TUNNEL_POLICY`, else the host's default gateway) |
+| `TUNNEL_POLICY` / `TUNNEL_FAILBACK_HOLD` | / `5m` | exit rules for networks several nodes offer (pin, failover, balance, deny; groups override them with `vpnPolicy`), and how long a returning node waits before taking its clients back, see [docs/tunnels.md](docs/tunnels.md) |
 | `OIDC_LOGOUT` | `app` | sign-out returns to the portal and the next SSO sign-in asks for the password; `idp`: RP-initiated logout at the IdP |
 | `VPN_DOMAIN_POOL` | `198.18.0.0/16` | addresses for `vpnDomains` names (domain proxy, see [docs/authentik.md](docs/authentik.md)); the first one is the gateway's DNS server for such logins |
 | `TUNNEL_TRANSIT_DOMAINS` / `_GATEWAY` / `_DNS` | | domain proxy for `TUNNEL_TRANSIT_SOURCES`, see [docs/tunnels.md](docs/tunnels.md) |

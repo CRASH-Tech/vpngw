@@ -42,14 +42,21 @@ func TestTunnelsPageRenders(t *testing.T) {
 			Exports: []netip.Prefix{netip.MustParsePrefix("10.9.0.0/16")}, AllowsUs: false},
 		{Name: "gone", Iface: "gp-gone", Exports: []netip.Prefix{netip.MustParsePrefix("10.8.0.0/16")}, AllowsUs: true},
 	}
-	routes := []tunnels.Route{{Prefix: netip.MustParsePrefix("10.6.0.0/16"), Peer: "lat", Dev: "gp-lat", Reachable: true, Others: []string{"far"}},
-		{Prefix: netip.MustParsePrefix("10.8.0.0/16"), Peer: "gone", Dev: "gp-gone"}}
-	st := tunnels.Status{Running: true, Since: now, PublicKey: "KEY", Nodes: nodes, Routes: routes,
+	inet, n6, n8 := netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("10.6.0.0/16"), netip.MustParsePrefix("10.8.0.0/16")
+	exits := []tunnels.Exit{
+		{Prefix: inet, Rule: "0.0.0.0/0 failover lat back", Mode: "failover",
+			Candidates: []tunnels.ExitNode{{Name: "lat", Up: true, Settled: true}, {Name: "back", Up: true}}},
+		{Prefix: n6, Candidates: []tunnels.ExitNode{{Name: "lat", Up: true, Settled: true}, {Name: "x", Up: true, Settled: true}}, Others: []string{"far"}},
+		{Prefix: n8, Candidates: []tunnels.ExitNode{{Name: "gone"}}},
+	}
+	st := tunnels.Status{Running: true, Since: now, PublicKey: "KEY", Nodes: nodes, Exits: exits,
 		Info:    mesh.Info{Listen: []mesh.Endpoint{{Transport: "udp", Addr: "0.0.0.0:444"}}, Transit: 12345},
 		Peers:   []tunnels.PeerStatus{up, down, waiting, off},
 		Rejects: []mesh.Reject{{Last: now, From: "198.51.100.7", Transport: "udp", Reason: "unknown key: not a site of this node", Key: "NEWKEY", Count: 3}}}
 	data := map[string]any{"Status": st, "Transports": []string{"", "udp"}, "SiteName": "gw", "Form": map[string]any{},
-		"PublicEndpoints": []string{"udp://vpn.example.com:444"}, "Gateways": map[string]any{}, "Exports": "10.1.0.0/16", "Exits": []string{"lat"}}
+		"PublicEndpoints": []string{"udp://vpn.example.com:444"}, "Exports": "10.1.0.0/16", "Exits": []string{"lat"},
+		"ExitClients": map[netip.Prefix]map[string]int{inet: {"lat": 3}, n6: {}, n8: {}}, "FailbackHold": "5m0s",
+		"Policy": "0.0.0.0/0 failover lat back", "PolicyProblems": []string{"10.9.0.0/16 pin far: no node offers 10.9.0.0/16 to this one"}}
 	var b strings.Builder
 	if err := s.pages["admin_tunnels"].ExecuteTemplate(&b, "layout", &Page{Title: "Tunnels", Data: data}); err != nil {
 		t.Fatal(err)
@@ -61,7 +68,8 @@ func TestTunnelsPageRenders(t *testing.T) {
 		"Refused connections", "198.51.100.7", "/admin/tunnels?key=NEWKEY#edit", "udp://vpn.example.com:444",
 		"Offered to the mesh", `value="10.1.0.0/16"`, "node lat", "Transit", "12.1 KiB",
 		"this node", "10.255.1.2 · gp-lat", "direct", "2 hops</span> <span class=\"faint\">via lat", "internet exit", "not for this node",
-		"for lat", "unreachable", "far <span class=\"faint\">80 ms · loss 10%", "Networks of other nodes", "10.8.0.0/16",
+		"for lat", "unreachable", "far <span class=\"faint\">80 ms · loss 10%",
+		"Exits", "failover", "3 clients", "back · holding", "gone · down", "balance (default)", ">far</span>", "no node offers 10.9.0.0/16",
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("page lacks %q", want)

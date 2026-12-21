@@ -3,6 +3,7 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 
@@ -94,5 +95,22 @@ func TestTunnelMetricsFormat(t *testing.T) {
 	writeTunnelMetrics(&b, tunnels.Status{})
 	if b.Len() != 0 {
 		t.Errorf("no tunnels, but metrics: %s", b.String())
+	}
+}
+
+func TestExitMetricsFormat(t *testing.T) {
+	var b strings.Builder
+	writeExitMetrics(&b, map[netip.Prefix]map[string]int{
+		netip.MustParsePrefix("0.0.0.0/0"):   {"lat": 3, "nl": 1},
+		netip.MustParsePrefix("10.6.0.0/16"): {"dc1": 2},
+	}, 7)
+	out := b.String()
+	for _, want := range []string{
+		`vpngw_mesh_exit_clients{network="0.0.0.0/0",exit="lat"} 3`, `vpngw_mesh_exit_clients{network="0.0.0.0/0",exit="nl"} 1`,
+		`vpngw_mesh_exit_clients{network="10.6.0.0/16",exit="dc1"} 2`, `vpngw_mesh_failovers_total 7`,
+	} {
+		if !strings.Contains(out, want+"\n") {
+			t.Errorf("missing %s in:\n%s", want, out)
+		}
 	}
 }

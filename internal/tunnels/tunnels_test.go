@@ -10,6 +10,7 @@ import (
 	"vpngw/internal/config"
 	"vpngw/internal/mesh"
 	"vpngw/internal/mesh/keys"
+	"vpngw/internal/policy"
 	"vpngw/internal/secret"
 	"vpngw/internal/store"
 )
@@ -105,31 +106,49 @@ func TestRoutingFromNodes(t *testing.T) {
 		}
 	}
 	got := map[string]string{}
-	for _, r := range m.Routes() {
-		if r.Overlay {
-			if r.Prefix != pfx("10.255.7.1/32") || r.Dev != "gp-site1" {
-				t.Errorf("overlay route %+v", r)
+	pl := m.Planner()
+	for _, h := range pl.Plan("alice", nil) {
+		if h.Overlay {
+			if h.Prefix != pfx("10.255.7.1/32") || h.Dev != "gp-site1" {
+				t.Errorf("overlay route %+v", h)
 			}
 			continue
 		}
-		got[r.Prefix.String()] = r.Peer + "/" + r.Dev + "/" + strings.Join(r.Others, ",")
-		if r.Prefix.String() == "10.203.0.0/24" && r.Reachable {
-			t.Error("SITE3 is unreachable")
+		v := h.Node + "/" + h.Dev + "/" + strings.Join(h.Order, ",")
+		if h.Drop {
+			v += "/drop"
 		}
+		if h.Host {
+			v += "/host"
+		}
+		got[h.Prefix.String()] = v
 	}
 	want := map[string]string{
-		"10.201.0.0/24": "SITE1/gp-site1/",
-		"10.202.0.0/24": "SITE2/gp-site2/",
-		"10.200.0.0/24": "SITE2/gp-site2/SITE1", // the cheaper one
-		"10.203.0.0/24": "SITE3/gp-site3/",      // unreachable: kept, its traffic is dropped
-	}
-	if len(got) != len(want) {
-		t.Fatalf("routes %v", got)
+		"0.0.0.0/0":     "vpn//vpn/host",       // the internet without a rule: this host
+		"10.1.0.0/16":   "vpn//vpn,SITE2/host", // our own network stays here, also when SITE2 offers it
+		"10.201.0.0/24": "SITE1/gp-site1/SITE1",
+		"10.202.0.0/24": "SITE2/gp-site2/SITE2",
+		"10.203.0.0/24": "SITE3//SITE3/drop", // unreachable: dropped, never elsewhere
 	}
 	for k, v := range want {
 		if got[k] != v {
 			t.Errorf("route %s = %q, want %q", k, got[k], v)
 		}
+	}
+	// Two nodes with the same network: clients are balanced over them.
+	seen := map[string]bool{}
+	for i := 0; i < 40; i++ {
+		for _, h := range pl.Plan(strings.Repeat("u", i+1), nil) {
+			if h.Prefix == pfx("10.200.0.0/24") {
+				seen[h.Node] = true
+			}
+		}
+	}
+	if !seen["SITE1"] || !seen["SITE2"] || len(seen) != 2 {
+		t.Fatalf("10.200.0.0/24 balanced over SITE1 and SITE2: %v", seen)
+	}
+	if _, ok := got["10.204.0.0/24"]; ok {
+		t.Fatal("SITE4 does not admit us")
 	}
 	if e := m.Exits(); len(e) != 1 || e[0] != "SITE1" {
 		t.Fatalf("exits %v (SITE4 does not admit us)", e)
@@ -256,5 +275,56 @@ func TestCheckEnv(t *testing.T) {
 		if !strings.Contains(all, w) {
 			t.Errorf("missing %q in:\n%s", w, all)
 		}
+	}
+}
+
+func TestFailbackHold(t *testing.T) {
+	m := newManager(t, "TUNNEL_POLICY", "10.20.0.0/16 failover dc1 dc2", "TUNNEL_FAILBACK_HOLD", "1h")
+	dc1 := true
+	m.nodes = func() []mesh.NodeStatus {
+		return []mesh.NodeStatus{
+			{Name: "vpn", Self: true},
+			{Name: "dc1", Iface: "gp-dc1", Reachable: dc1, AllowsUs: true, Exports: []netip.Prefix{pfx("10.20.0.0/16")}},
+			{Name: "dc2", Iface: "gp-dc2", Reachable: true, AllowsUs: true, Exports: []netip.Prefix{pfx("10.20.0.0/16")}},
+		}
+	}
+	exit := func() string {
+		for _, h := range m.Planner().Plan("u", nil) {
+			if h.Prefix == pfx("10.20.0.0/16") {
+				return h.Node
+			}
+		}
+		return ""
+	}
+	if e := exit(); e != "dc1" {
+		t.Fatalf("first in order, up from the start (no hold): %s", e)
+	}
+	dc1 = false
+	if e := exit(); e != "dc2" {
+		t.Fatalf("failover: %s", e)
+	}
+	dc1 = true
+	if e := exit(); e != "dc2" {
+		t.Fatalf("dc1 is back but holds for TUNNEL_FAILBACK_HOLD: %s", e)
+	}
+	m.amu.Lock()
+	m.avail["dc1"].upAt = time.Now().Add(-2 * time.Hour)
+	m.amu.Unlock()
+	if e := exit(); e != "dc1" {
+		t.Fatalf("failback after the hold: %s", e)
+	}
+	ex := m.Planner().Exits()
+	for _, e := range ex {
+		if e.Prefix == pfx("10.20.0.0/16") && (e.Mode != "failover" || len(e.Candidates) != 2 || e.Candidates[0].Name != "dc1") {
+			t.Fatalf("exits for the panel: %+v", e)
+		}
+	}
+	// A rule naming an unknown node is reported.
+	if p := m.Planner().RuleProblems(m.Rules()); len(p) != 0 {
+		t.Fatalf("no problems: %v", p)
+	}
+	rs, _ := policy.ParseRules("0.0.0.0/0 pin nowhere-node; 10.99.0.0/16 pin dc1")
+	if p := m.Planner().RuleProblems(rs); len(p) != 2 {
+		t.Fatalf("problems: %v", p)
 	}
 }

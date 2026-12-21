@@ -64,16 +64,6 @@ type Allowance struct {
 	Prefix netip.Prefix
 }
 
-// Route is a network reached through a node.
-type Route struct {
-	Prefix    netip.Prefix
-	Peer      string // the node exporting it
-	Dev       string
-	Reachable bool
-	Others    []string // other nodes exporting it too (not used now)
-	Overlay   bool     // the node's own overlay address
-}
-
 // Target is a node named as a gateway (vpnGateway, TUNNEL_TRANSIT_GATEWAY).
 type Target struct {
 	Name      string
@@ -94,6 +84,9 @@ type Manager struct {
 
 	// nodes replaces the running node's view in tests.
 	nodes func() []mesh.NodeStatus
+
+	amu   sync.Mutex
+	avail map[string]*availState // reachability history (failback hold)
 
 	mu      sync.Mutex
 	node    *mesh.Node
@@ -375,61 +368,6 @@ func (m *Manager) Exits() []string {
 			out = append(out, s.Name)
 		}
 	}
-	return out
-}
-
-// Routes returns the networks other nodes export to this one, each through
-// one node: a reachable one first (the cheapest), else the one known (its
-// traffic is dropped until it comes back), and the nodes' overlay
-// addresses. Networks this node exports itself, and 0.0.0.0/0 (exits are
-// chosen by vpnGateway), are left out.
-func (m *Manager) Routes() []Route {
-	own := map[netip.Prefix]bool{}
-	for _, p := range m.Exports() {
-		own[p] = true
-	}
-	type cand struct {
-		name, dev string
-		reach     bool
-		cost      int
-	}
-	by := map[netip.Prefix][]cand{}
-	for _, s := range m.Nodes() {
-		if s.Self || !s.AllowsUs {
-			continue
-		}
-		for _, p := range s.Exports {
-			if p.Bits() == 0 || own[p] {
-				continue
-			}
-			by[p] = append(by[p], cand{s.Name, s.Iface, s.Reachable, s.Cost})
-		}
-	}
-	var out []Route
-	for p, cs := range by {
-		sort.Slice(cs, func(i, j int) bool {
-			if cs[i].reach != cs[j].reach {
-				return cs[i].reach
-			}
-			if cs[i].cost != cs[j].cost {
-				return cs[i].cost < cs[j].cost
-			}
-			return cs[i].name < cs[j].name
-		})
-		r := Route{Prefix: p, Peer: cs[0].name, Dev: cs[0].dev, Reachable: cs[0].reach}
-		for _, c := range cs[1:] {
-			r.Others = append(r.Others, c.name)
-		}
-		out = append(out, r)
-	}
-	// Every node's overlay address: diagnostics, and what a node may reach
-	// at another one is decided there (its own services stay closed).
-	for _, s := range m.Nodes() {
-		if !s.Self && s.Addr.IsValid() && s.Iface != "" {
-			out = append(out, Route{Prefix: netip.PrefixFrom(s.Addr, 32), Peer: s.Name, Dev: s.Iface, Reachable: s.Reachable, Overlay: true})
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Prefix.String() < out[j].Prefix.String() })
 	return out
 }
 
@@ -900,7 +838,7 @@ type Status struct {
 	Info      mesh.Info
 	Peers     []PeerStatus
 	Nodes     []mesh.NodeStatus // this node first
-	Routes    []Route
+	Exits     []Exit            // where each network leaves under the gateway rules
 	Rejects   []mesh.Reject
 	Refused   map[string]uint64 // refused attempts by kind since the node started
 }
@@ -922,7 +860,7 @@ func (m *Manager) Status() Status {
 			live[ps.Name] = ps
 		}
 	}
-	st.Routes = m.Routes()
+	st.Exits = m.Planner().Exits()
 	for _, p := range m.Peers() {
 		ps := PeerStatus{Peer: p, Live: live[p.Name]}
 		switch {

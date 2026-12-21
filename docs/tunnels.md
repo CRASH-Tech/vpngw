@@ -36,13 +36,13 @@ Where this is heading is in [mesh.md](mesh.md).
 
 | What a client of this gateway sends | Where it goes |
 |---|---|
-| to a network another node exports | into that node's interface — for **every** client whose profile allows the destination (the firewall still decides); if several nodes export it, the cheapest reachable one |
-| anything else, no `vpnGateway` | the host's default gateway |
-| anything else, `vpnGateway: <node>` | that node's interface (the node must export `0.0.0.0/0` to us) |
-| a `vpnDomains` name (domain proxy) | `vpnGateway` as above; the gateway resolves the name with `vpnDNS` through it too |
+| to a network another node exports | into that node's interface — for **every** client whose profile allows the destination (the firewall still decides); several nodes exporting it: see *Exits* |
+| the internet, no rule | the host's default gateway |
+| the internet, `vpnGateway: <node>` or a rule | that node's interface (the node must export `0.0.0.0/0` to us) |
+| a `vpnDomains` name (domain proxy) | the login's internet exit as above; the gateway resolves the name with `vpnDNS` through it too |
 
-A node that is known but unreachable keeps its interface and routes: its
-traffic is dropped, not sent through the host's default route. Records of
+A node that is known but unreachable keeps its interface: traffic only it
+can carry is dropped, not sent through the host's default route. Records of
 nodes unreachable for an hour are forgotten (`RecordTTL`).
 
 **What other nodes reach here** is what this node exports, for the nodes
@@ -53,39 +53,103 @@ this host's own services included, are dropped (counter
 Private networks (10/8, 172.16/12, 192.168/16, 100.64/10, …) are reachable
 only where they are exported explicitly — an exit does not open its LANs.
 
-`vpnGateway` may still name a host interface or an IPv4 next hop. A
-`vpnGateway` (or `EMERGENCY_GATEWAY`, `TUNNEL_TRANSIT_GATEWAY`) equal to this
-node's own name means the host's default route. Several gateways can
-therefore share one IdP: a group with `vpnGateway: LV-EXIT` leaves through
-node LV-EXIT from every other gateway, and directly on LV-EXIT itself.
-
 This node's own networks always leave through the host's routes, also for
 logins whose internet goes through another node: its exports (except
 `0.0.0.0/0`), `TUNNEL_TRANSIT_SOURCES`, and `TUNNEL_LOCAL_NETWORKS` for any
 other network the host reaches through its own routers.
 
-Routing rules (installed by vpngw, priorities 15000–15999):
+## Exits
+
+The **candidates** for a destination are the nodes exporting a network that
+contains it and whose ACL admits this node (an exit's `0.0.0.0/0` contains
+public addresses only). Which one a client uses is decided per client:
+
+- **No rule**: one candidate is used; several are **balanced** — each user
+  (each routed host) gets one of them and keeps it while it is up. Nodes
+  exporting a more specific network come first, the others are backups.
+  The internet without a rule leaves through this host.
+- **Rules of this gateway** (*Tunnels → Exits*, or `TUNNEL_POLICY`, rules
+  separated by `;` or new lines):
+
+  | Rule | Effect |
+  |---|---|
+  | `192.168.1.0/24 pin office-a` | only office-a, even if others export it; nothing while it is down |
+  | `10.20.0.0/16 failover dc1 dc2` | dc1; dc2 only while dc1 is down |
+  | `0.0.0.0/0 balance lat nl` | clients spread over lat and nl, each stays on one |
+  | `* deny test-site` | never test-site (`*` = every network) |
+
+  The most specific network wins; `0.0.0.0/0` is the internet only, not
+  every network. A rule may name this node itself: the host's routes.
+- **Rules of groups** override the gateway's for the same network (deny
+  rules of both always apply). In the IdP:
+
+  ```json
+  { "vpnRoutes": ["10.6.0.0/16", "0.0.0.0/0"],
+    "vpnPolicy": { "0.0.0.0/0": "failover lat nl", "10.6.0.0/16": "pin lat" } }
+  ```
+
+  `vpnGateway: lat` is short for `"0.0.0.0/0": "pin lat"`, `vpnGateway:
+  lat,nl` for `"0.0.0.0/0": "balance lat nl"`. What a user may reach is
+  still only `vpnRoutes`: rules choose the way, never widen access. A login
+  without `@group` has no internet; it keeps the groups' other rules.
+
+**Failover.** When a client's exit (or every path to it) is down, the
+client moves to the next candidate at once: open connections break (the
+destination sees another address), new ones work. A node that comes back
+takes its clients back only after it has been up for `TUNNEL_FAILBACK_HOLD`
+(5 minutes), so a flapping node does not move them back and forth. With no
+candidate left the traffic is dropped, never sent through the host's
+default route. A changed rule moves clients at once, without reconnecting.
+
+**Balance.** Users are spread by rendezvous hashing of the user name:
+adding or losing a node moves only the clients of that node. Hosts routed
+through this node (`TUNNEL_TRANSIT_SOURCES`) are spread by their address
+over 64 buckets.
+
+`vpnGateway` (and a rule for `0.0.0.0/0`) may also name an interface of
+this host or an IPv4 next hop. A `vpnGateway` (or `EMERGENCY_GATEWAY`,
+`TUNNEL_TRANSIT_GATEWAY`) equal to this node's own name means the host's
+default route. Several gateways can therefore share one IdP: a group with
+`vpnGateway: LV-EXIT` leaves through node LV-EXIT from every other gateway,
+and directly on LV-EXIT itself.
+
+*Tunnels → Exits* shows every network with its rule, its exits in order
+(up, down, or holding after a failure) and how many clients use each;
+rules naming unknown nodes or networks nobody offers are flagged. A user's
+page shows where each of their logins leaves. Metrics:
+`vpngw_mesh_exit_clients{network,exit}`, `vpngw_mesh_failovers_total`.
+
+**Routing.** Clients whose traffic goes the same ways share a *route set*:
+a mark and two tables (networks of the mesh, internet exit). Sessions get
+their set's mark (nftables map `sessmark`), routed hosts their bucket's
+(`jhash` of the source address, map `transit_bucket`). Routing rules
+(installed by vpngw, priorities 15000–15999):
 
 ```
-15000  fwmark 0x76670000/0xffff0000  lookup 15100                      # networks of other nodes
-15001  fwmark 0x76670000/0xffff0000  lookup main suppress_prefixlength 0  # the host's specific routes
-15010+i fwmark 0x7667000i            lookup 15100+i                     # vpnGateway i: default dev gp-<node>
+15010+i fwmark 0x7667000i            lookup 15100+i                     # set i: networks of the mesh
+15250   fwmark 0x76670000/0xffff0000 lookup main suppress_prefixlength 0  # the host's specific routes
+15250+i fwmark 0x7667000i            lookup 15300+i                     # set i: internet exit
 ```
+
+A set is installed before any client moves to it and removed after the last
+one left. `0x76670000` alone means the host's routes (this site's own
+networks).
 
 ## Transit traffic
 
 Devices that use this host as their gateway (a LAN behind it) can reach the
 networks of other nodes too: list their networks in
 `TUNNEL_TRANSIT_SOURCES` (e.g. `192.168.10.0/24`). Forwarded packets from
-these sources to such a network are marked in the `steer` chain (sets
-`transit_src` and `tunnel_dst`) and follow rule 15000 into the node's
-interface; the other node sees them as this node. Other sources and the
-host's own traffic keep the host's normal routes.
+these sources are marked in the `steer` chain (their bucket's route set)
+and follow the exits like VPN clients; the other node sees them as this
+node. Other sources and the host's own traffic keep the host's normal
+routes.
 
 Their remaining traffic (the internet) leaves through the host's default
 gateway, or through a node that is an internet exit: choose it under
 *Tunnels → Internet for routed hosts*, or set
-`TUNNEL_TRANSIT_GATEWAY=<node>`. Destinations the host has specific routes
+`TUNNEL_TRANSIT_GATEWAY=<node>` (several, `lat,nl`, are balanced; empty:
+the rules for `0.0.0.0/0`). Destinations the host has specific routes
 for (its LANs) stay local; if the chosen node is unreachable, that traffic
 is dropped rather than sent through the host's default gateway.
 With Docker installed, vpngw adds `DOCKER-USER` rules (comment
@@ -118,7 +182,8 @@ The same image serves every node; `OIDC_ISSUER` empty means tunnels only.
 - **Site with a network** — exports its LAN (`TUNNEL_EXPORTS=10.6.0.0/16`):
   every node routes it here.
 - **Internet exit** — exports `0.0.0.0/0`; groups choose it with
-  `vpnGateway`, routed hosts with `TUNNEL_TRANSIT_GATEWAY`.
+  `vpnGateway` or `vpnPolicy`, routed hosts with `TUNNEL_TRANSIT_GATEWAY`,
+  everyone with a rule (`TUNNEL_POLICY`).
 - **Gateway for local hosts** — `TUNNEL_TRANSIT_SOURCES`: hosts of this site
   reach the networks of other nodes (they route them via this node, or use
   it as their default gateway).
@@ -132,7 +197,8 @@ Keys: every node generates its own key pair on first start and keeps it
 needs the new public key). To manage keys yourself, set `TUNNEL_PRIVATE_KEY`
 (`docker run --rm vpngw:latest keypair` prints a pair).
 `make e2e-sites` runs three nodes in containers (a site with a network and
-an exit, a gateway for its hosts, a transit node).
+an exit, a gateway for its hosts, a transit node; two of them offer the same
+networks: balance, pin, deny, failover and failback).
 
 ## Configuration
 
@@ -153,6 +219,8 @@ TUNNEL_PUBLIC_ENDPOINTS=...       # optional: how others reach us (default: VPN_
 TUNNEL_ADDRESS=                   # optional: overlay address (default 10.255.x.y from the key)
 TUNNEL_DEAD_AFTER=5s              # a link answering no probe this long is dropped and dialled again
 TUNNEL_TRANSIT_SOURCES=...        # optional: local hosts that use this node as gateway
+TUNNEL_POLICY="0.0.0.0/0 balance lat nl; 192.168.1.0/24 pin office-a"   # optional: exit rules (see "Exits")
+TUNNEL_FAILBACK_HOLD=5m           # a node back after a failure takes its clients back after this long
 
 # a neighbour we connect to: its addresses are tried in order
 TUNNEL_PEER_GW_PUBLIC_KEY=<public key of the node>
@@ -170,16 +238,16 @@ refused at startup with what replaced them: each node exports its networks
 itself.
 
 What a user may reach comes from the IdP (`vpnRoutes` of the group); where it
-goes comes from the mesh. The user's page in the admin panel shows, for each
-login, the allowed networks, the node each of them is reached through and
-where the rest goes. The emergency admin uses `EMERGENCY_ROUTES` and
-`EMERGENCY_GATEWAY`. A group whose internet should leave through node dc1
-gets `vpnGateway: dc1`.
+goes comes from the mesh and the exit rules. The user's page in the admin
+panel shows, for each login, the allowed networks, the node each of them
+leaves through (with its backups and the rule) and where the internet goes.
+The emergency admin uses `EMERGENCY_ROUTES` and `EMERGENCY_GATEWAY`. A
+group whose internet should leave through node dc1 gets `vpnGateway: dc1`.
 
 *Tunnels → Mesh* lists every node this one knows: path (direct, or hops and
 the neighbour it goes through), cost, overlay address and interface,
 exports (and whether its ACL admits this node), its links with round-trip
-times, traffic; and which node each network is reached through.
+times, traffic. *Tunnels → Exits* shows where each network leaves.
 
 ## Addresses and NAT
 

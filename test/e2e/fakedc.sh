@@ -16,7 +16,9 @@ up)
   STATE="$(dirname "$0")/.state"; mkdir -p "$STATE"
   [ -s "$STATE/fakedc.key" ] || docker run --rm vpngw:latest genkey > "$STATE/fakedc.key"
   KEY=$(cat "$STATE/fakedc.key")
-  docker network create --subnet 10.4.0.0/16 -o com.docker.network.bridge.inhibit_ipv4=true $LAN >/dev/null
+  # The bridge gateway address is reserved even without an address on the
+  # host: keep it off the addresses the hosts use.
+  docker network create --subnet 10.4.0.0/16 --gateway 10.4.255.254 -o com.docker.network.bridge.inhibit_ipv4=true $LAN >/dev/null
   docker create --rm --name $NAME --cap-add NET_ADMIN --device /dev/net/tun \
     --sysctl net.ipv4.ip_forward=1 --sysctl net.ipv4.conf.all.rp_filter=2 \
     -e PORTAL_HOSTNAME=fakedc.example.com -e NODE_NAME=FAKEDC -e EMERGENCY_USER=admin -e EMERGENCY_PASS=fakedc-admin -e DATA_DIR=/tmp/data \

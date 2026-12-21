@@ -1,5 +1,6 @@
 // Command fsrv serves 10 MB of random data at /10M (e2e MTU checks: a bulk
-// TCP transfer through the tunnels).
+// TCP transfer through the tunnels) and the address a request came from at
+// /ip (which exit node it passed).
 //
 //	fsrv ADDR                       HTTP on ADDR
 //	fsrv -dns ADDR NAME=IP...       DNS on ADDR (UDP): A records of the names and
@@ -24,6 +25,10 @@ func main() {
 	buf := make([]byte, 10_000_000)
 	_, _ = rand.Read(buf)
 	http.HandleFunc("/10M", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(buf) })
+	http.HandleFunc("/ip", func(w http.ResponseWriter, r *http.Request) {
+		host, _, _ := net.SplitHostPort(r.RemoteAddr)
+		_, _ = w.Write([]byte(host))
+	})
 	_ = http.ListenAndServe(os.Args[1], nil)
 }
 

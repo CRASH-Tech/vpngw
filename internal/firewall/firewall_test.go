@@ -6,21 +6,53 @@ import (
 	"testing"
 )
 
-func TestScripts(t *testing.T) {
-	m := New(Options{Pools: []netip.Prefix{netip.MustParsePrefix("10.250.0.0/20")}, EgressIface: "eth0", DryRun: true,
-		Resolve: func(gw string) Target {
-			if gw == "dc1" {
-				return Target{Dev: "gp-dc1", Tunnel: true}
-			}
-			return Target{}
-		},
-		PeerRoutes: func() []PeerRoute {
-			return []PeerRoute{{Prefix: netip.MustParsePrefix("10.6.0.0/16"), Dev: "gp-dc1"}}
-		},
-	})
+// fakePlanner routes 10.6.0.0/16 into gp-dc1 for everyone; the policy
+// names the internet exit: "" the host, "dc1"/"lat"/"nl" a node, "wan2" an
+// interface, "down" a node that is down; "balance" alternates lat and nl by
+// key.
+type fakePlanner struct{ down map[string]bool }
+
+func (f fakePlanner) Routes(key, policy string) []Route {
+	pfx := netip.MustParsePrefix
+	out := []Route{{Prefix: pfx("10.6.0.0/16"), Dev: "gp-dc1", Tunnel: true, Node: "dc1"}}
+	exit := policy
+	if policy == "balance" {
+		exit = "lat"
+		if strings.HasSuffix(key, "1") || strings.HasSuffix(key, "3") {
+			exit = "nl"
+		}
+	}
+	switch {
+	case exit == "":
+		out = append(out, Route{Prefix: pfx("0.0.0.0/0"), Host: true})
+	case exit == "wan2":
+		out = append(out, Route{Prefix: pfx("0.0.0.0/0"), Dev: "wan2"})
+	case exit == "down" || f.down[exit]:
+		out = append(out, Route{Prefix: pfx("0.0.0.0/0"), Drop: true, Node: exit})
+	default:
+		out = append(out, Route{Prefix: pfx("0.0.0.0/0"), Dev: "gp-" + exit, Tunnel: true, Node: exit})
+	}
+	return out
+}
+
+func newFW(t *testing.T, pl *fakePlanner, opt Options) *Manager {
+	t.Helper()
+	opt.Pools = []netip.Prefix{netip.MustParsePrefix("10.250.0.0/20")}
+	opt.DryRun = true
+	if pl != nil {
+		opt.Planner = func() Planner { return *pl }
+	}
+	m := New(opt)
 	if err := m.Init(); err != nil {
 		t.Fatal(err)
 	}
+	return m
+}
+
+func logSince(m *Manager, n int) string { return strings.Join(m.Log[n:], "\n") }
+
+func TestScripts(t *testing.T) {
+	m := newFW(t, &fakePlanner{}, Options{EgressIface: "eth0"})
 	base := m.Log[0]
 	for _, want := range []string{"delete table inet vpngw", "ip saddr @pools ip saddr vmap @sess", "ip saddr @pools counter name dropped drop",
 		"c2c_dropped drop", `oifname { "eth0" } counter masquerade`} {
@@ -28,66 +60,139 @@ func TestScripts(t *testing.T) {
 			t.Errorf("base script lacks %q:\n%s", want, base)
 		}
 	}
-	s := Session{IP: netip.MustParseAddr("10.250.0.2"), Profile: "rp-abc", Allow: []netip.Prefix{netip.MustParsePrefix("10.4.0.0/16")}, Gateway: "wan2"}
+	s := Session{IP: netip.MustParseAddr("10.250.0.2"), Profile: "rp-abc", Allow: []netip.Prefix{netip.MustParsePrefix("10.4.0.0/16")}, Key: "alice", Policy: "wan2"}
 	if err := m.AddSession(s); err != nil {
 		t.Fatal(err)
 	}
 	all := strings.Join(m.Log, "\n")
 	for _, want := range []string{"add set inet vpngw a_abc", "add element inet vpngw a_abc { 10.4.0.0/16 }", "10.250.0.2 : jump p_abc",
-		"sessmark { 10.250.0.2 : 0x76670001 }", "priority 15011 fwmark 0x76670001 lookup 15101", "default dev wan2 table 15101", `"wan2"`,
-		"priority 15000 fwmark 0x76670000/0xffff0000 lookup 15100", "lookup main suppress_prefixlength 0",
-		"route replace 10.6.0.0/16 dev gp-dc1 table 15100"} {
+		"sessmark { 10.250.0.2 : 0x76670001 }", "rule add priority 15011 fwmark 0x76670001 lookup 15101",
+		"rule add priority 15251 fwmark 0x76670001 lookup 15301", "route replace default dev wan2 table 15301", `"wan2"`,
+		"priority 15250 fwmark 0x76670000/0xffff0000 lookup main suppress_prefixlength 0",
+		"route replace 10.6.0.0/16 dev gp-dc1 table 15101"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("missing %q in:\n%s", want, all)
 		}
 	}
-	// A second session with the same profile reuses set and chain.
+	// A second session with the same profile and exits reuses everything.
 	n := len(m.Log)
-	_ = m.AddSession(Session{IP: netip.MustParseAddr("10.250.0.3"), Profile: "rp-abc", Allow: s.Allow, Gateway: "wan2"})
-	if strings.Contains(strings.Join(m.Log[n:], "\n"), "add set") {
-		t.Error("profile set must be created once")
+	_ = m.AddSession(Session{IP: netip.MustParseAddr("10.250.0.3"), Profile: "rp-abc", Allow: s.Allow, Key: "bob", Policy: "wan2"})
+	if l := logSince(m, n); strings.Contains(l, "add set") || strings.Contains(l, "rule add") {
+		t.Errorf("profile set and route set must be created once:\n%s", l)
 	}
 	if err := m.RemoveSession(s.IP); err != nil {
 		t.Fatal(err)
 	}
 	_ = m.RemoveSession(netip.MustParseAddr("10.250.0.3"))
-	if last := m.Log[len(m.Log)-1]; !strings.Contains(last, "delete chain inet vpngw p_abc") {
-		t.Errorf("unused profile must be removed, got:\n%s", last)
+	all = logSince(m, n)
+	for _, want := range []string{"delete chain inet vpngw p_abc", "rule del priority 15011", "route flush table 15301"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("unused profile and route set must be removed (%q):\n%s", want, all)
+		}
 	}
 }
 
-func TestTunnelGateway(t *testing.T) {
-	m := New(Options{Pools: []netip.Prefix{netip.MustParsePrefix("10.250.0.0/20")}, EgressIface: "eth0", DryRun: true,
-		Resolve: func(gw string) Target {
-			if gw == "dc1" {
-				return Target{Dev: "gp-dc1", Tunnel: true}
-			}
-			return Target{}
-		}})
-	_ = m.Init()
-	_ = m.AddSession(Session{IP: netip.MustParseAddr("10.250.0.9"), Profile: "rp-x", Allow: []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}, Gateway: "dc1"})
+func TestTunnelExit(t *testing.T) {
+	m := newFW(t, &fakePlanner{}, Options{EgressIface: "eth0"})
+	_ = m.AddSession(Session{IP: netip.MustParseAddr("10.250.0.9"), Profile: "rp-x", Allow: []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}, Key: "u", Policy: "dc1"})
 	all := strings.Join(m.Log, "\n")
-	if !strings.Contains(all, "default dev gp-dc1 table 15101") {
-		t.Fatalf("tunnel gateway route missing:\n%s", all)
+	if !strings.Contains(all, "route replace default dev gp-dc1 table 15301") {
+		t.Fatalf("tunnel exit route missing:\n%s", all)
 	}
 	if strings.Contains(all, `"gp-dc1"`) {
 		t.Fatal("tunnel interfaces must not be masqueraded by nftables (the mesh node NATs them)")
 	}
+	// The host as exit: no default route of the set, the host's.
+	n := len(m.Log)
+	_ = m.AddSession(Session{IP: netip.MustParseAddr("10.250.0.10"), Profile: "rp-x", Allow: []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}, Key: "v"})
+	if l := logSince(m, n); !strings.Contains(l, "10.6.0.0/16 dev gp-dc1 table 15102") || strings.Contains(l, "default") {
+		t.Fatalf("the host's internet:\n%s", l)
+	}
+	// An exit that is down: dropped, not the host's default gateway.
+	n = len(m.Log)
+	_ = m.AddSession(Session{IP: netip.MustParseAddr("10.250.0.11"), Profile: "rp-x", Allow: []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}, Key: "w", Policy: "down"})
+	if l := logSince(m, n); !strings.Contains(l, "route replace unreachable default table 15303") {
+		t.Fatalf("exit down:\n%s", l)
+	}
+}
+
+func TestFailover(t *testing.T) {
+	pl := &fakePlanner{down: map[string]bool{}}
+	m := newFW(t, pl, Options{})
+	for i, key := range []string{"u0", "u1", "u2", "u3"} {
+		_ = m.AddSession(Session{IP: netip.AddrFrom4([4]byte{10, 250, 0, byte(10 + i)}), Profile: "rp-x", Allow: []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}, Key: key, Policy: "balance"})
+	}
+	if c := m.ExitClients()[netip.MustParsePrefix("0.0.0.0/0")]; c["lat"] != 2 || c["nl"] != 2 {
+		t.Fatalf("balanced: %v", c)
+	}
+	// nl goes down: its two clients move (the planner drops it), in one
+	// transaction, after their new set is installed.
+	pl.down["nl"] = true
+	n := len(m.Log)
+	m.Reconcile()
+	l := logSince(m, n)
+	if !strings.Contains(l, "delete element inet vpngw sessmark { 10.250.0.11 }") || !strings.Contains(l, "unreachable default") {
+		t.Fatalf("failover:\n%s", l)
+	}
+	if strings.Contains(l, "sessmark { 10.250.0.10 }") {
+		t.Fatal("lat's clients stay")
+	}
+	if m.Moves() != 2 {
+		t.Fatalf("moves %d", m.Moves())
+	}
+	if ins, mv := strings.Index(l, "route replace unreachable default"), strings.Index(l, "delete element inet vpngw sessmark"); ins < 0 || mv < ins {
+		t.Fatal("the new set must be installed before clients are moved to it")
+	}
+	// Back: nl's set is created again, the dropped one removed.
+	pl.down["nl"] = false
+	n = len(m.Log)
+	m.Reconcile()
+	if l := logSince(m, n); !strings.Contains(l, "route replace default dev gp-nl") || !strings.Contains(l, "route flush table") {
+		t.Fatalf("failback:\n%s", l)
+	}
+	n = len(m.Log)
+	m.Reconcile()
+	if l := logSince(m, n); strings.Contains(l, "sessmark") || strings.Contains(l, "rule add") {
+		t.Fatalf("nothing changed, nothing moves:\n%s", l)
+	}
 }
 
 func TestTransit(t *testing.T) {
-	m := New(Options{Pools: []netip.Prefix{netip.MustParsePrefix("10.250.0.0/20")}, DryRun: true,
-		PeerRoutes:     func() []PeerRoute { return []PeerRoute{{Prefix: netip.MustParsePrefix("10.6.0.0/16"), Dev: "gp-lat"}} },
+	m := newFW(t, &fakePlanner{}, Options{
 		TransitSources: func() []netip.Prefix { return []netip.Prefix{netip.MustParsePrefix("192.168.10.0/24")} },
+		TransitPolicy:  func() string { return "dc2" },
 	})
-	_ = m.Init()
 	all := strings.Join(m.Log, "\n")
-	for _, want := range []string{"ip saddr @transit_src ip daddr @tunnel_dst meta mark set 0x76670000",
-		"add element inet vpngw transit_src { 192.168.10.0/24 }", "add element inet vpngw tunnel_dst { 10.6.0.0/16 }",
-		"route replace 10.6.0.0/16 dev gp-lat table 15100"} {
+	for _, want := range []string{
+		"ip saddr @transit_src meta mark set jhash ip saddr mod 64 seed 0x7667 map @transit_bucket",
+		"add element inet vpngw transit_src { 192.168.10.0/24 }",
+		"add element inet vpngw transit_bucket { 0 : 0x76670001, 1 : 0x76670001,",
+		"route replace 10.6.0.0/16 dev gp-dc1 table 15101", "route replace default dev gp-dc2 table 15301",
+	} {
 		if !strings.Contains(all, want) {
 			t.Errorf("missing %q in:\n%s", want, all)
 		}
+	}
+	if strings.Contains(all, "add element inet vpngw transit_dom_bucket") {
+		t.Error("no domain exit of their own: their domain connections keep the bucket's mark")
+	}
+}
+
+func TestTransitBalanced(t *testing.T) {
+	m := newFW(t, &fakePlanner{}, Options{
+		TransitSources:       func() []netip.Prefix { return []netip.Prefix{netip.MustParsePrefix("192.168.10.0/24")} },
+		TransitPolicy:        func() string { return "balance" },
+		TransitDomainsPolicy: func() string { return "lat" },
+		DomainPool:           netip.MustParsePrefix("198.18.0.0/24"),
+	})
+	all := strings.Join(m.Log, "\n")
+	for _, want := range []string{"default dev gp-lat", "default dev gp-nl", "add element inet vpngw transit_dom_bucket { 0 : 0x"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("missing %q in:\n%s", want, all)
+		}
+	}
+	if mark, exit := m.TransitDomainsMark(netip.MustParseAddr("192.168.10.7")); exit != "lat" || mark == markBase {
+		t.Errorf("domain exit of a routed host: %x %s", mark, exit)
 	}
 }
 
@@ -114,25 +219,6 @@ func TestSiteAllow(t *testing.T) {
 	} {
 		if !strings.Contains(all, want) {
 			t.Errorf("missing %q", want)
-		}
-	}
-}
-
-func TestTransitGateway(t *testing.T) {
-	m := New(Options{Pools: []netip.Prefix{netip.MustParsePrefix("10.250.0.0/20")}, DryRun: true,
-		Resolve:        func(gw string) Target { return Target{Dev: "gp-" + strings.ToLower(gw), Tunnel: true} },
-		TransitSources: func() []netip.Prefix { return []netip.Prefix{netip.MustParsePrefix("192.168.10.0/24")} },
-		TransitGateway: func() string { return "DC2" },
-	})
-	_ = m.Init()
-	all := strings.Join(m.Log, "\n")
-	for _, want := range []string{
-		"ip saddr @transit_src ip daddr != @tunnel_dst meta mark set ip saddr map @transit_gw",
-		"add element inet vpngw transit_gw { 192.168.10.0/24 : 0x76670001 }",
-		"rule add priority 15011 fwmark 0x76670001 lookup 15101", "route replace default dev gp-dc2 table 15101",
-	} {
-		if !strings.Contains(all, want) {
-			t.Errorf("missing %q in:\n%s", want, all)
 		}
 	}
 }

@@ -210,37 +210,29 @@ func run() error {
 		dnsPort = dnsproxy.Port
 	}
 	fw := firewall.New(firewall.Options{Pools: prefixes(cfg), EgressIface: cfg.Str("VPN_EGRESS_IFACE"),
-		DomainPool: domainPool, DNSServer: domainDNS, DNSPort: dnsPort, TransitDomainsGateway: cfg.TransitDomainsGateway,
+		DomainPool: domainPool, DNSServer: domainDNS, DNSPort: dnsPort,
 		ClientToClient: cfg.Bool("CLIENT_TO_CLIENT"), DockerCompat: cfg.Bool("DOCKER_COMPAT"),
-		Resolve: func(gw string) firewall.Target {
-			if p, ok := tun.Find(gw); ok && p.Exit {
-				return firewall.Target{Dev: p.Dev, Tunnel: true}
-			}
-			return firewall.Target{}
-		},
+		Planner:        func() firewall.Planner { return newExitPlanner(tun.Planner()) },
 		TransitSources: cfg.TransitSources,
 		// This site's own networks: TUNNEL_LOCAL_NETWORKS, the hosts routed
 		// through it and what it exports to the mesh.
 		LocalNetworks: func() []netip.Prefix {
 			return append(append(cfg.LocalNetworks(), cfg.TransitSources()...), tun.LocalNetworks()...)
 		},
-		TransitGateway: func() string {
-			if gw := cfg.Str("TUNNEL_TRANSIT_GATEWAY"); !cfg.IsSelf(gw) {
-				return gw
+		// Routed hosts: TUNNEL_TRANSIT_GATEWAY for the internet, else the
+		// gateway rules; their domain proxy connections may have an exit of
+		// their own.
+		TransitPolicy: func() string { return gatewayPolicy(cfg.Str("TUNNEL_TRANSIT_GATEWAY")) },
+		TransitDomainsPolicy: func() string {
+			if gw := cfg.Str("TUNNEL_TRANSIT_DOMAINS_GATEWAY"); gw != "" {
+				return gatewayPolicy(gw)
 			}
-			return "" // this node itself: the host's default route
+			return gatewayPolicy(cfg.Str("TUNNEL_TRANSIT_GATEWAY"))
 		},
 		Allowances: func() []firewall.Allowance {
 			var out []firewall.Allowance
 			for _, a := range tun.Allowances() {
 				out = append(out, firewall.Allowance{Dev: a.Dev, Prefix: a.Prefix})
-			}
-			return out
-		},
-		PeerRoutes: func() []firewall.PeerRoute {
-			var out []firewall.PeerRoute
-			for _, r := range tun.Routes() {
-				out = append(out, firewall.PeerRoute{Prefix: r.Prefix, Dev: r.Dev})
 			}
 			return out
 		},
@@ -301,13 +293,14 @@ func run() error {
 					if p == nil || len(p.Domains) == 0 {
 						return dnsproxy.Policy{}, false
 					}
-					return dnsproxy.Policy{Domains: profileDomains(p), Upstream: p.Upstream, Gateway: p.Gateway, Mark: fw.GatewayMark(p.Gateway)}, true
+					mark, exit := fw.SessionMark(ip)
+					return dnsproxy.Policy{Domains: profileDomains(p), Upstream: p.Upstream, Gateway: exit, Mark: mark}, true
 				}
 				// Hosts routed through this node (TUNNEL_TRANSIT_SOURCES).
 				for _, src := range cfg.TransitSources() {
 					if src.Contains(ip) {
-						gw := cfg.TransitDomainsGateway()
-						return dnsproxy.Policy{Domains: transitDomains(), Upstream: cfg.Addrs("TUNNEL_TRANSIT_DOMAINS_DNS"), Gateway: gw, Mark: fw.GatewayMark(gw)}, true
+						mark, exit := fw.TransitDomainsMark(ip)
+						return dnsproxy.Policy{Domains: transitDomains(), Upstream: cfg.Addrs("TUNNEL_TRANSIT_DOMAINS_DNS"), Gateway: exit, Mark: mark}, true
 					}
 				}
 				return dnsproxy.Policy{}, false
@@ -412,7 +405,8 @@ func run() error {
 			case "TUNNEL_TRANSIT_DOMAINS":
 				transitSet.Store(nil)
 				continue
-			case "TUNNEL_TRANSIT_SOURCES", "TUNNEL_TRANSIT_GATEWAY", "TUNNEL_LOCAL_NETWORKS", "TUNNEL_TRANSIT_DOMAINS_GATEWAY":
+			case "TUNNEL_TRANSIT_SOURCES", "TUNNEL_TRANSIT_GATEWAY", "TUNNEL_LOCAL_NETWORKS", "TUNNEL_TRANSIT_DOMAINS_GATEWAY",
+				"TUNNEL_POLICY", "TUNNEL_FAILBACK_HOLD":
 				fw.Reconcile()
 				continue
 			case "CLIENT_TO_CLIENT", "VPN_EGRESS_IFACE":
@@ -472,7 +466,7 @@ func run() error {
 			}
 			return dp.Mappings()
 		},
-		PeerRoutes: fw.PeerRoutesStatus,
+		ExitClients: fw.ExitClients,
 	})
 	health := &healthHandler{st: st, procs: procs, oc: oc, core: c, tls: tlsm, tun: tun}
 	srv.Mux.Handle("GET /healthz", health)

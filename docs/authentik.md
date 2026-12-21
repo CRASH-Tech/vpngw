@@ -15,7 +15,10 @@ vpngw reads routes from **group attributes**. Open
 vpnRoutes:            # list of CIDRs; "!" prefix excludes a network
   - 10.4.0.0/16
   - "!10.4.5.0/24"
-vpnGateway: lat       # optional: tunnel peer for the internet (see docs/tunnels.md)
+vpnGateway: lat       # optional: exit node for the internet; "lat,nl" balances (see docs/tunnels.md)
+vpnPolicy:            # optional: exit rules of the group, override the gateway's (see docs/tunnels.md, "Exits")
+  0.0.0.0/0: failover lat nl
+  10.6.0.0/16: pin lat
 vpnDNS:               # optional: DNS servers pushed to clients
   - 10.4.0.53
 vpnDomain: corp.lan   # optional: DNS search domain
@@ -61,8 +64,9 @@ or a comma separated string is accepted as well.
 Users pick the group when connecting: the VPN login is `username@group`
 (for example `alice@vpn-dc1`). Only groups that have `vpnRoutes` or
 `vpnDomains` can be used. The plain login (`alice`) gets the networks of all her groups
-together, but never `0.0.0.0/0` and no `vpnGateway`: internet access
-through the VPN needs the group in the login (`alice@vpn-internet`).
+together, but never `0.0.0.0/0` and no `vpnGateway` (`vpnPolicy` rules for
+other networks still apply): internet access through the VPN needs the
+group in the login (`alice@vpn-internet`).
 
 ## 2. Scope mapping `vpn`
 
@@ -102,6 +106,8 @@ for group in groups:
         entry["vpnDomains"] = domains
     if attrs.get("vpnGateway"):
         entry["vpnGateway"] = str(attrs.get("vpnGateway"))
+    if attrs.get("vpnPolicy"):
+        entry["vpnPolicy"] = attrs.get("vpnPolicy")
     if attrs.get("vpnDNS"):
         entry["vpnDNS"] = as_list(attrs.get("vpnDNS"))
     if attrs.get("vpnDomain"):

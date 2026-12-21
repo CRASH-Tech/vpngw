@@ -217,11 +217,11 @@ func (c *Core) ProfileFor(u *store.User, group string) (*policy.Profile, error) 
 	return c.finish(p)
 }
 
-// finish applies the gateway's own settings to a profile: a vpnGateway
-// naming this node, full-tunnel DNS and the domain proxy pool.
+// finish applies the gateway's own settings to a profile: full-tunnel DNS
+// and the domain proxy pool.
 func (c *Core) finish(p *policy.Profile) (*policy.Profile, error) {
 	pool, dnsServer := c.Cfg.DomainPool()
-	p = p.WithLocalGateway(c.Cfg.IsSelf).WithFullTunnelDNS(c.Cfg.Addrs("VPN_FULL_TUNNEL_DNS")).WithDomainProxy(pool, dnsServer)
+	p = p.WithFullTunnelDNS(c.Cfg.Addrs("VPN_FULL_TUNNEL_DNS")).WithDomainProxy(pool, dnsServer)
 	if len(p.Allow) == 0 {
 		return nil, errors.New("no routes")
 	}

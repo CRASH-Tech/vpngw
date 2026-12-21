@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"sort"
 	"strings"
 	"time"
 
@@ -159,7 +160,11 @@ func (h *healthHandler) metrics(w http.ResponseWriter, _ *http.Request) {
 	fmt.Fprintf(&b, "# HELP vpngw_blocked_keys Logins/IPs blocked after failures.\n# TYPE vpngw_blocked_keys gauge\nvpngw_blocked_keys %d\n", len(h.core.Limiter().BlockedKeys()))
 	writeUserMetrics(&b, h.core.UserStats(), h.core.Sessions())
 	if h.tun != nil {
-		writeTunnelMetrics(&b, h.tun.Status())
+		st := h.tun.Status()
+		writeTunnelMetrics(&b, st)
+		if st.Running {
+			writeExitMetrics(&b, h.core.FW.ExitClients(), h.core.FW.Moves())
+		}
 	}
 	_, _ = w.Write([]byte(b.String()))
 }
@@ -169,6 +174,28 @@ func bitInt(v bool) int {
 		return 1
 	}
 	return 0
+}
+
+// writeExitMetrics adds how many VPN clients leave through each exit node,
+// per network, and how often clients were moved to another exit.
+func writeExitMetrics(b *strings.Builder, clients map[netip.Prefix]map[string]int, moves uint64) {
+	b.WriteString("# HELP vpngw_mesh_exit_clients VPN sessions whose traffic to a network leaves through a node.\n# TYPE vpngw_mesh_exit_clients gauge\n")
+	nets := make([]netip.Prefix, 0, len(clients))
+	for p := range clients {
+		nets = append(nets, p)
+	}
+	sort.Slice(nets, func(i, j int) bool { return nets[i].String() < nets[j].String() })
+	for _, p := range nets {
+		nodes := make([]string, 0, len(clients[p]))
+		for n := range clients[p] {
+			nodes = append(nodes, n)
+		}
+		sort.Strings(nodes)
+		for _, n := range nodes {
+			fmt.Fprintf(b, "vpngw_mesh_exit_clients{network=%q,exit=%s} %d\n", p.String(), label(n), clients[p][n])
+		}
+	}
+	fmt.Fprintf(b, "# HELP vpngw_mesh_failovers_total VPN sessions moved to another exit (failover and failback).\n# TYPE vpngw_mesh_failovers_total counter\nvpngw_mesh_failovers_total %d\n", moves)
 }
 
 // writeTunnelMetrics adds the links to the neighbours and the mesh's nodes.

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"sort"
 	"strconv"
 	"strings"
@@ -34,10 +35,10 @@ type Hooks struct {
 	Gateways         func() map[string]bool
 	EgressIface      func() string
 	StrongswanConns  func() []string
-	// Tunnels manages links to remote sites; PeerRoutes returns the
-	// installed peer subnets (prefix → interface or "unreachable").
-	Tunnels    *tunnels.Manager
-	PeerRoutes func() map[string]string
+	// Tunnels manages the mesh node; ExitClients counts VPN sessions per
+	// network and exit node.
+	Tunnels     *tunnels.Manager
+	ExitClients func() map[netip.Prefix]map[string]int
 	// DomainMappings lists the names the domain proxy has resolved.
 	DomainMappings func() []dnsproxy.Mapping
 }
@@ -250,7 +251,7 @@ func (a *Admin) user(w http.ResponseWriter, r *http.Request) {
 	for _, o := range a.Core.AvailableLogins(u) {
 		lr := loginRouting{LoginOption: o}
 		if o.Profile != nil {
-			lr.Via, lr.Default = a.profileTunnels(o.Profile)
+			lr.Via, lr.Default = a.profileTunnels(u.Username, o.Profile)
 			if routes, widened := policy.WidenTo(o.Profile.Routes(), a.Cfg.Int("ANYCONNECT_ROUTE_LIMIT"), 3000); widened {
 				lr.Widened = len(routes)
 			}
