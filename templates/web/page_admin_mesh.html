@@ -4,10 +4,11 @@
   <div class="row mesh-controls">
     <label class="check"><input type="checkbox" id="mesh-nets" checked> Show networks</label>
     <label class="check"><input type="checkbox" id="mesh-users"> Show users</label>
+    <button type="button" class="btn small" id="mesh-trace">Trace</button>
     <a class="btn small" href="/admin/tunnels">Tunnels</a>
   </div>
 </div>
-<p class="muted">The mesh as node <b>{{$d.SiteName}}</b> sees it, live. Drag nodes to place them; click a node, a link, a network or a user for details.</p>
+<p class="muted">The mesh as node <b>{{$d.SiteName}}</b> sees it, live. Drag nodes to place them; click a node, a link, a network or a user for details; <b>Trace</b> shows where a client's traffic to a destination goes and why.</p>
 
 <div class="mesh-wrap section">
   <section class="card glass mesh-card">

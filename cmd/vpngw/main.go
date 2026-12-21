@@ -340,6 +340,56 @@ func run() error {
 		}
 		return u, true
 	}
+	// Traces: the logins of this gateway's users and the emergency admin,
+	// with the inputs the firewall gives their sessions.
+	tun.Logins = func() []string {
+		var out []string
+		if u := cfg.Str("EMERGENCY_USER"); u != "" {
+			out = append(out, u)
+		}
+		if users, err := st.UsersWithPassword(); err == nil {
+			for _, u := range users {
+				for _, o := range c.AvailableLogins(u) {
+					if o.Profile != nil {
+						out = append(out, o.Login)
+					}
+				}
+			}
+		}
+		return out
+	}
+	tun.LoginSubject = func(login string) (tunnels.Subject, error) {
+		user, group, _ := strings.Cut(login, "@")
+		var p *policy.Profile
+		var err error
+		if c.IsEmergency(user) {
+			p, err = c.ProfileFor(nil, group)
+		} else {
+			u, uerr := st.UserByUsername(user)
+			if uerr != nil || u == nil {
+				return tunnels.Subject{}, fmt.Errorf("no user %s at %s", user, cfg.SiteName())
+			}
+			user = u.Username
+			p, err = c.ProfileFor(u, group)
+		}
+		if err != nil {
+			return tunnels.Subject{}, fmt.Errorf("%s: %v", login, err)
+		}
+		s := tunnels.Subject{Label: login, Key: strings.ToLower(user), Rules: p.Exits, Allow: p.Networks(), Domains: p.Domains}
+		if p.Group != "" {
+			s.RulesFrom = "group " + p.Group
+		} else if c.IsEmergency(user) {
+			s.RulesFrom = "EMERGENCY_GATEWAY"
+		} else {
+			s.RulesFrom = "the user's groups"
+		}
+		return s, nil
+	}
+	tun.HostRoute = func(dst netip.Addr) tunnels.RouteInfo {
+		r := fw.HostRoute(dst)
+		return tunnels.RouteInfo{Prefix: r.Prefix, Dev: r.Dev, Via: r.Via, Error: r.Error}
+	}
+	tun.HostKey = firewall.HostKey
 	var dp *dnsproxy.Server
 	// Indexed vpnDomains: per profile, and TUNNEL_TRANSIT_DOMAINS until it
 	// changes.

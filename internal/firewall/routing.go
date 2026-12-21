@@ -322,10 +322,10 @@ func (m *Manager) sync() {
 	transitPol, domPol := m.policies()
 	if len(srcs) > 0 {
 		for b := 0; b < buckets; b++ {
-			hostSets[b] = m.setFor(pl, fmt.Sprintf("host-%d", b), transitPol)
+			hostSets[b] = m.setFor(pl, hostKey(b), transitPol)
 			use(hostSets[b])
 			if domPol != transitPol && m.opt.DomainPool.IsValid() {
-				domSets[b] = m.setFor(pl, fmt.Sprintf("host-%d", b), domPol)
+				domSets[b] = m.setFor(pl, hostKey(b), domPol)
 				use(domSets[b])
 			}
 		}

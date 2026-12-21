@@ -22,6 +22,8 @@ func (a *Admin) registerMesh() {
 	m.HandleFunc("GET /admin/mesh/sessions", a.RequireAdmin(a.meshSessions))
 	m.HandleFunc("GET /admin/mesh/links", a.RequireAdmin(a.meshLinks))
 	m.HandleFunc("GET /admin/mesh/user", a.RequireAdmin(a.meshUser))
+	m.HandleFunc("GET /admin/mesh/subjects", a.RequireAdmin(a.meshSubjects))
+	m.HandleFunc("GET /admin/mesh/trace", a.RequireAdmin(a.meshTrace))
 	m.HandleFunc("POST /admin/mesh/positions", a.RequireAdmin(a.meshPositions))
 }
 
@@ -102,6 +104,28 @@ func (a *Admin) meshUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, up)
+}
+
+// meshSubjects lists who can be traced at a node (?node=<key>).
+func (a *Admin) meshSubjects(w http.ResponseWriter, r *http.Request) {
+	s, err := a.Hooks.Tunnels.Subjects(r.Context(), r.URL.Query().Get("node"))
+	if err != nil {
+		writeJSONStatus(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, s)
+}
+
+// meshTrace traces a client's traffic from its ingress node
+// (?node=<key>&dst=<address or name>&login=<login>|host=<address>).
+func (a *Admin) meshTrace(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	t, err := a.Hooks.Tunnels.Trace(r.Context(), q.Get("node"), tunnels.TraceQuery{Dst: q.Get("dst"), Login: q.Get("login"), Host: q.Get("host")})
+	if err != nil {
+		writeJSONStatus(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, t)
 }
 
 // meshPositions saves where the operator put nodes: {"<key>": {"x":..,"y":..}}.

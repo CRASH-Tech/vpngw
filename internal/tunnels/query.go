@@ -53,6 +53,28 @@ func (m *Manager) handleQuery(from mesh.NodeRef, method string, body []byte) ([]
 			return nil, err
 		}
 		return json.Marshal(up)
+	case "subjects":
+		return json.Marshal(m.localSubjects())
+	case "trace":
+		var q TraceQuery
+		if err := json.Unmarshal(body, &q); err != nil {
+			return nil, fmt.Errorf("bad trace query: %v", err)
+		}
+		t, err := m.localTrace(context.Background(), q)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(t)
+	case "deliver":
+		var q deliverQuery
+		if err := json.Unmarshal(body, &q); err != nil {
+			return nil, fmt.Errorf("bad deliver query: %v", err)
+		}
+		d, err := m.localDeliver(q)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(d)
 	}
 	return nil, fmt.Errorf("unknown query %q (the node runs another version)", method)
 }

@@ -103,3 +103,57 @@ func (m *Manager) DiagnoseRoute(dst netip.Addr, mark string) RouteDiag {
 	}
 	return d
 }
+
+// HostRoute is how this host's own routes (the main table) send an
+// address: the most specific route containing it.
+type HostRoute struct {
+	Prefix string // "default" for the default route; "" when there is none
+	Dev    string
+	Via    string
+	Error  string // unreachable, blackhole, prohibit, or why it could not be told
+}
+
+// HostRoute looks dst up in the main table (no marks, no policy rules):
+// where the host sends traffic it does not steer elsewhere.
+func (m *Manager) HostRoute(dst netip.Addr) HostRoute {
+	out, err := m.run(context.Background(), "ip", "", "-j", "-4", "route", "show", "table", "main", "match", dst.String())
+	if err != nil {
+		return HostRoute{Error: err.Error()}
+	}
+	var rs []struct {
+		Type    string `json:"type"`
+		Dst     string `json:"dst"`
+		Gateway string `json:"gateway"`
+		Dev     string `json:"dev"`
+	}
+	if json.Unmarshal([]byte(out), &rs) != nil {
+		return HostRoute{Error: "unexpected output: " + strings.TrimSpace(out)}
+	}
+	best, bits := -1, -1
+	for i, r := range rs {
+		b := 0
+		if r.Dst != "default" {
+			p, err := netip.ParsePrefix(r.Dst)
+			if err != nil {
+				a, err := netip.ParseAddr(r.Dst)
+				if err != nil {
+					continue
+				}
+				p = netip.PrefixFrom(a, 32)
+			}
+			b = p.Bits()
+		}
+		if b > bits {
+			best, bits = i, b
+		}
+	}
+	if best < 0 {
+		return HostRoute{Error: "no route"}
+	}
+	r := rs[best]
+	h := HostRoute{Prefix: r.Dst, Dev: r.Dev, Via: r.Gateway}
+	if r.Type == "unreachable" || r.Type == "blackhole" || r.Type == "prohibit" {
+		h.Error = r.Type
+	}
+	return h
+}

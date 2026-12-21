@@ -7,6 +7,7 @@
   const usersBox = document.getElementById("mesh-users");
   const netsBox = document.getElementById("mesh-nets");
   const updated = document.getElementById("mesh-updated");
+  const traceBtn = document.getElementById("mesh-trace");
   const csrfMeta = document.querySelector('meta[name="csrf-token"]');
   const NS = "http://www.w3.org/2000/svg";
   const hint = "Select a node, a link, a network or a user.";
@@ -20,6 +21,9 @@
   let netBoxes = {};       // prefix → {x, y, w, h}: where networks are drawn now
   let userPos = {};        // user id → {x, y}: where users are drawn now
   const userPaths = {};    // user id → {data} or {error}: the paths their ingress node told
+  // The trace form and its last answer (kept while other things are selected).
+  const trace = { node: "", client: "", dst: "", result: null, error: null, busy: false };
+  const subjects = {};     // node key → {logins, sources} or {error}
   let drag = null;
 
   // --- helpers ---
@@ -390,8 +394,7 @@
     return prev;
   }
 
-  // The selected user's ways: to their node, then through the mesh to every
-  // exit (in use solid, backups dashed), and on to the networks.
+  // The selected user's ways: to their node, then on from it.
   function drawUserPaths(root) {
     const id = selected.id, s = sessions.find((x) => x.node + "|" + x.addr === id);
     const up = userPaths[id] && userPaths[id].data;
@@ -400,7 +403,11 @@
     const g = el("g", { class: "paths" }, root);
     const u = userPos[id], ip = placed[ingress.key];
     if (u) el("line", { x1: u.x, y1: u.y, x2: ip.x, y2: ip.y, class: "path" }, g);
-    if (!up) return;
+    if (up) drawWays(g, ingress, up);
+  }
+  // The ways of a client of node `ingress`: through the mesh to every exit
+  // (in use dotted, backups dashed), internet exits ringed, on to the networks.
+  function drawWays(g, ingress, up) {
     const pathOf = {};
     for (const e of up.exits || []) pathOf[e.node.toLowerCase()] = e.self ? [] : e.path || [];
     const drawn = {};
@@ -427,7 +434,9 @@
   // The selected node's or network's way through the mesh.
   function highlightPaths(root) {
     if (!selected) return;
-    if (selected.kind === "user") {
+    if (selected.kind === "trace") {
+      drawTrace(root);
+    } else if (selected.kind === "user") {
       drawUserPaths(root);
     } else if (selected.kind === "node") {
       drawPath(el("g", { class: "paths" }, root), nodeByKey(selected.id));
@@ -446,6 +455,10 @@
   // --- panel ---
   function renderPanel() {
     if (!selected) return;
+    if (selected.kind === "trace") {
+      if (!panel.querySelector("#trace-form")) { panel.replaceChildren(tracePanel()); showTraceResult(); loadSubjects(); }
+      return;
+    }
     let body = null;
     if (selected.kind === "node") body = nodePanel(nodeByKey(selected.id));
     else if (selected.kind === "link") body = linkPanel(map.links.find((l) => l.a + "|" + l.b === selected.id));
@@ -571,6 +584,7 @@
         pill(r[0], r[1], x.exp.rule ? "rule: " + x.exp.rule : ""),
         x.node.self ? null : h("span", { class: "faint small" }, " " + (x.node.reachable ? (x.node.hops === 1 ? "direct" : x.node.hops + " hops") : "unreachable"))));
     }
+    facts.appendChild(h("div", { class: "row mt-8" }, h("a", { href: "#", class: "small", "data-trace-net": prefix }, "Trace to it…")));
     wrap.appendChild(facts);
     return wrap;
   }
@@ -597,7 +611,23 @@
     if (!got) { facts.appendChild(h("p", { class: "faint" }, "asking " + s.node + "…")); return wrap; }
     if (got.error) { facts.appendChild(h("p", { class: "faint" }, "not available: " + got.error)); return wrap; }
     const up = got.data;
-    if (!up.routes.length) facts.appendChild(h("p", { class: "faint" }, "none: the user may reach nothing through the mesh"));
+    routeRows(up, facts);
+    facts.appendChild(h("div", { class: "row mt-8" }, h("a", { href: "#", class: "small", "data-trace-user": s.node + "|" + s.addr }, "Trace a destination for this user…")));
+    facts.appendChild(h("h3", { class: "mt-16" }, "Traffic by exit"));
+    if (up.usage_error) facts.appendChild(h("p", { class: "faint" }, "not counted: " + up.usage_error));
+    for (const e of up.exits) {
+      const n = nodeByName(e.node);
+      const name = n && !e.self ? h("a", { href: "#", "data-select-node": n.key }, e.node) : h("span", {}, e.node);
+      facts.appendChild(h("div", { class: "row mt-4" }, name,
+        h("span", { class: "faint small" }, (e.iface ? " " + e.iface : "") + " · ↓ " + bytes(e.in) + " · ↑ " + bytes(e.out))));
+    }
+    facts.appendChild(h("p", { class: "faint small mt-8" }, "counted at " + up.node + " since the session started (idle an hour: forgotten)"));
+    return wrap;
+  }
+
+  // The routes of a client's ways (a user's paths, a trace without a destination).
+  function routeRows(up, facts) {
+    if (!up.routes.length) facts.appendChild(h("p", { class: "faint" }, "none: nothing to reach through the mesh"));
     const exitOf = {};
     for (const e of up.exits) exitOf[e.node.toLowerCase()] = e;
     const way = (name) => {
@@ -621,16 +651,6 @@
       if (notes.length) row.appendChild(h("div", { class: "faint small" }, notes.join(" · ")));
       facts.appendChild(row);
     }
-    facts.appendChild(h("h3", { class: "mt-16" }, "Traffic by exit"));
-    if (up.usage_error) facts.appendChild(h("p", { class: "faint" }, "not counted: " + up.usage_error));
-    for (const e of up.exits) {
-      const n = nodeByName(e.node);
-      const name = n && !e.self ? h("a", { href: "#", "data-select-node": n.key }, e.node) : h("span", {}, e.node);
-      facts.appendChild(h("div", { class: "row mt-4" }, name,
-        h("span", { class: "faint small" }, (e.iface ? " " + e.iface : "") + " · ↓ " + bytes(e.in) + " · ↑ " + bytes(e.out))));
-    }
-    facts.appendChild(h("p", { class: "faint small mt-8" }, "counted at " + up.node + " since the session started (idle an hour: forgotten)"));
-    return wrap;
   }
 
   // A user's paths, from the node they are connected to.
@@ -699,6 +719,197 @@
       h("span", { class: "faint" }, "now " + fmt(last) + " · max " + fmt(max))), s);
   }
 
+  // --- trace ---
+  // What the ingress node decides for one client and destination, and what
+  // the exits say they do with it.
+  function drawTrace(root) {
+    const t = trace.result;
+    const ingress = t && nodeByName(t.node);
+    if (!ingress || !placed[ingress.key]) return;
+    const g = el("g", { class: "paths" }, root);
+    const p0 = placed[ingress.key];
+    el("circle", { cx: p0.x, cy: p0.y, r: R + 12, class: "exit-ring start" }, g);
+    if (t.ways) { drawWays(g, ingress, t.ways); return; }
+    const drawn = {};
+    const internet = t.prefix === "0.0.0.0/0";
+    for (const pass of ["backup", "path"]) {
+      for (const e of t.exits || []) {
+        const use = e.role === "in use" || e.role === "shares";
+        if (e.role === "bypassed" || (pass === "path") !== use) continue;
+        const cls = pass === "path" ? "path" : "path backup";
+        const end = e.self || e.hop ? ingress : drawHops(g, ingress, e.path || [], cls, drawn);
+        if (!end || !placed[end.key]) continue;
+        const p = placed[end.key];
+        if (internet) { el("circle", { cx: p.x, cy: p.y, r: R + 7, class: "exit-ring " + pass }, g); continue; }
+        const b = t.prefix && netBoxes[t.prefix];
+        if (b) el("line", { x1: p.x, y1: p.y, x2: b.x + b.w / 2, y2: b.y + b.h / 2, class: cls }, g);
+      }
+    }
+  }
+
+  function tracePanel() {
+    const wrap = h("div", {});
+    wrap.appendChild(h("h2", {}, "Trace"));
+    const nodeSel = h("select", { id: "trace-node" });
+    const nodes = map.nodes.filter((n) => n.self || n.reachable).sort((a, b) => (a.self ? -1 : b.self ? 1 : a.name.localeCompare(b.name)));
+    if (!trace.node || !nodes.some((n) => n.key === trace.node)) trace.node = nodes.length ? nodes[0].key : "";
+    for (const n of nodes) {
+      const o = h("option", { value: n.key }, n.name + (n.self ? " (this node)" : ""));
+      if (n.key === trace.node) o.selected = true;
+      nodeSel.appendChild(o);
+    }
+    const client = h("input", { id: "trace-client", list: "trace-clients", placeholder: "any client without group rules", autocomplete: "off", spellcheck: "false" });
+    client.value = trace.client;
+    const dst = h("input", { id: "trace-dst", placeholder: "address, network or host name", autocomplete: "off", spellcheck: "false" });
+    dst.value = trace.dst;
+    wrap.appendChild(h("form", { id: "trace-form" },
+      h("div", { class: "field" }, h("label", { for: "trace-node" }, "From node"), nodeSel,
+        h("div", { class: "faint small mt-4" }, "where the client is connected or routed to")),
+      h("div", { class: "field" }, h("label", { for: "trace-client" }, "Client"), client, h("datalist", { id: "trace-clients" }),
+        h("div", { class: "faint small mt-4", id: "trace-client-hint" }, "a VPN login of that node, or the address of a host routed through it")),
+      h("div", { class: "field" }, h("label", { for: "trace-dst" }, "Destination"), dst,
+        h("div", { class: "faint small mt-4" }, "empty: every way of the client")),
+      h("button", { type: "submit", class: "btn small primary" }, "Trace")));
+    wrap.appendChild(h("div", { id: "trace-result", class: "mt-16", "aria-live": "polite" }));
+    return wrap;
+  }
+
+  async function loadSubjects() {
+    const key = trace.node;
+    if (!key) return;
+    if (!subjects[key]) {
+      try {
+        const r = await fetch("/admin/mesh/subjects?node=" + encodeURIComponent(key), { credentials: "same-origin" });
+        const j = await r.json();
+        subjects[key] = r.ok ? j : { error: j.error || r.statusText };
+      } catch (e) {
+        subjects[key] = { error: e.message };
+      }
+    }
+    const list = document.getElementById("trace-clients"), hint = document.getElementById("trace-client-hint");
+    if (!list || trace.node !== key) return;
+    const s = subjects[key];
+    list.replaceChildren(...(s.logins || []).map((l) => h("option", { value: l })));
+    if (s.error) hint.textContent = "its logins are not available: " + s.error;
+    else hint.textContent = (s.logins.length ? s.logins.length + " VPN login" + (s.logins.length > 1 ? "s" : "") : "no VPN logins") +
+      (s.sources.length ? "; routed hosts: " + s.sources.join(", ") : "") + " · or empty: a client without group rules";
+  }
+
+  async function runTrace() {
+    const c = trace.client.trim();
+    const q = new URLSearchParams({ node: trace.node, dst: trace.dst.trim() });
+    if (/^\d+\.\d+\.\d+\.\d+$/.test(c)) q.set("host", c);
+    else if (c) q.set("login", c);
+    trace.busy = true;
+    trace.result = trace.error = null;
+    showTraceResult();
+    render();
+    try {
+      const r = await fetch("/admin/mesh/trace?" + q.toString(), { credentials: "same-origin" });
+      const j = await r.json();
+      if (r.ok) trace.result = j; else trace.error = j.error || r.statusText;
+    } catch (e) {
+      trace.error = e.message;
+    }
+    trace.busy = false;
+    showTraceResult();
+    render();
+  }
+
+  const traceRoles = { "in use": ["ok", "in use"], shares: ["ok", "shares the clients"], backup: ["", "backup"],
+    waiting: ["warn", "back, waiting out the failback hold"], down: ["bad", "down"], bypassed: ["", "not used: a host route wins"] };
+
+  function showTraceResult() {
+    const box = document.getElementById("trace-result");
+    if (!box) return;
+    if (trace.busy) { box.replaceChildren(h("p", { class: "faint" }, "asking " + ((nodeByKey(trace.node) || {}).name || "the node") + "…")); return; }
+    if (trace.error) { box.replaceChildren(h("p", { class: "faint" }, "not traced: " + trace.error)); return; }
+    const t = trace.result;
+    if (!t) { box.replaceChildren(); return; }
+    const out = h("div", {});
+    if (t.ways) {
+      out.appendChild(h("h3", {}, "Every way of " + t.subject + " from " + t.node));
+      routeRows(t.ways, out);
+      box.replaceChildren(out);
+      return;
+    }
+    let verdict;
+    if (t.kind === "drop") verdict = pill("bad", "dropped", "no usable exit");
+    else if (t.shared && t.shared.length) verdict = pill("ok", "shared: " + t.shared.join(", "));
+    else if (t.kind === "host") verdict = pill("ok", t.node + "'s own routes");
+    else if (t.kind === "node") verdict = pill("ok", "node " + t.exit);
+    else verdict = pill("ok", (t.via ? "via " + t.via : "exit " + t.exit));
+    out.appendChild(h("div", { class: "row" }, h("span", { class: "mono" }, t.dst), t.name ? h("span", { class: "faint small" }, " " + t.name) : null, " ",
+      t.access === "blocked" ? pill("bad", "blocked", "not in the client's vpnRoutes") : null, " ", verdict));
+    const inUse = (t.exits || []).find((e) => e.role === "in use");
+    const isNet = t.prefix && !isDefault(t.prefix) && netBoxes[t.prefix];
+    out.appendChild(dl([
+      ["Client", t.subject],
+      ["Access", t.access === "allowed" ? "allowed by " + t.network : t.access === "blocked" ? "blocked: in none of its networks" : null],
+      ["Network", !t.prefix ? (t.kind === "host" ? "none of the mesh" : null) : isDefault(t.prefix) ? "internet" :
+        isNet ? h("a", { href: "#", class: "mono", "data-select-net": t.prefix }, t.prefix) : h("span", { class: "mono" }, t.prefix)],
+      ["Rule", t.rule ? h("span", {}, h("span", { class: "mono" }, t.rule), h("span", { class: "faint small" }, " " + (t.rule_from === "gateway" ? "TUNNEL_POLICY" : t.rule_from))) :
+        t.kind === "mesh" || t.kind === "internet" || t.kind === "drop" ? "none (default)" : null],
+      ["Path", inUse && !inUse.self && !inUse.hop ? (inUse.reachable ? [t.node].concat(inUse.path || []).join(" → ") : "none now") : null],
+      ["Never", t.denied && t.denied.length ? t.denied.join(", ") : null],
+    ]));
+    if ((t.exits || []).length) {
+      out.appendChild(h("h3", { class: "mt-16" }, "Exits"));
+      for (const e of t.exits) {
+        const r = traceRoles[e.role] || ["", e.role];
+        const n = nodeByName(e.node);
+        const name = n && !e.self && !e.hop ? h("a", { href: "#", class: "nowrap", "data-select-node": n.key }, e.node) : h("span", { class: "nowrap" }, e.node);
+        const way = e.self ? "this node" : e.hop ? "of " + t.node + "'s host" : !e.reachable ? "unreachable" : (e.path || []).length > 1 ? (e.path.length) + " hops" : "direct";
+        out.appendChild(h("div", { class: "row mt-4" }, name, " ", pill(r[0], r[1]), h("span", { class: "faint small" }, " " + way)));
+      }
+    }
+    out.appendChild(h("h3", { class: "mt-16" }, "How " + t.node + " decides"));
+    const ol = h("ol", { class: "trace-steps small" });
+    for (const st of t.steps || []) ol.appendChild(h("li", {}, st));
+    out.appendChild(ol);
+    if ((t.delivery || []).length) {
+      out.appendChild(h("h3", { class: "mt-16" }, "At the exit"));
+      for (const d of t.delivery) {
+        const row = h("div", { class: "route mt-8" });
+        row.appendChild(h("div", { class: "row" }, h("span", {}, d.node), " ",
+          d.error ? pill("warn", "not asked") : d.accepts ? pill("ok", "takes it") : pill("bad", "refuses it")));
+        const r = d.route || {};
+        let note = d.error ? d.error : !d.accepts ? d.reason : d.export ? "offers " + (isDefault(d.export) ? "the internet" : d.export) : "";
+        if (!d.error) {
+          const where = r.error ? (r.prefix ? "route " + r.prefix + " is " + r.error : "no route: " + r.error) :
+            "sends it " + (r.via ? "via " + r.via + " " : "") + "on " + r.dev + " (" + r.prefix + ")";
+          note = (note ? note + " · " : "") + where;
+        }
+        row.appendChild(h("div", { class: "faint small" }, note));
+        out.appendChild(row);
+      }
+    }
+    box.replaceChildren(out);
+  }
+
+  function openTrace(opts) {
+    if (opts) Object.assign(trace, opts, { result: null, error: null });
+    selected = { kind: "trace", id: "" };
+    panel.replaceChildren();
+    render();
+    if (opts && opts.run) { delete trace.run; runTrace(); }
+  }
+  traceBtn.addEventListener("click", () => {
+    if (selected && selected.kind === "trace") { selected = null; render(); panel.replaceChildren(h("p", { class: "faint" }, hint)); return; }
+    if (map) openTrace();
+  });
+  panel.addEventListener("submit", (ev) => {
+    if (ev.target.id !== "trace-form") return;
+    ev.preventDefault();
+    trace.node = document.getElementById("trace-node").value;
+    trace.client = document.getElementById("trace-client").value;
+    trace.dst = document.getElementById("trace-dst").value;
+    runTrace();
+  });
+  panel.addEventListener("change", (ev) => {
+    if (ev.target.id === "trace-node") { trace.node = ev.target.value; loadSubjects(); }
+  });
+
   // --- interaction ---
   function toSVG(ev) {
     const pt = svg.createSVGPoint();
@@ -743,9 +954,18 @@
     if (u) { select("user", u.getAttribute("data-user")); return; }
     const nt = ev.target.closest("[data-net]");
     if (nt) { select("net", nt.getAttribute("data-net")); return; }
-    if (!ev.target.closest("[data-node]")) { selected = null; render(); panel.replaceChildren(h("p", { class: "faint" }, hint)); }
+    if (!ev.target.closest("[data-node]") && !(selected && selected.kind === "trace")) { selected = null; render(); panel.replaceChildren(h("p", { class: "faint" }, hint)); }
   });
   panel.addEventListener("click", (ev) => {
+    const tu = ev.target.closest("[data-trace-user]");
+    if (tu) {
+      ev.preventDefault();
+      const s = sessions.find((x) => x.node + "|" + x.addr === tu.getAttribute("data-trace-user")), n = s && nodeByName(s.node);
+      if (n) { openTrace({ node: n.key, client: s.login || s.user, dst: "" }); const d = document.getElementById("trace-dst"); if (d) d.focus(); }
+      return;
+    }
+    const tn = ev.target.closest("[data-trace-net]");
+    if (tn) { ev.preventDefault(); openTrace({ dst: tn.getAttribute("data-trace-net"), run: true }); return; }
     const l = ev.target.closest("[data-select-link]");
     if (l) { ev.preventDefault(); select("link", l.getAttribute("data-select-link")); return; }
     const u = ev.target.closest("[data-select-user]");

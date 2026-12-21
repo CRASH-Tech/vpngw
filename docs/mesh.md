@@ -1,10 +1,10 @@
 # Mesh of sites — design
 
-Status: stages 0–4 done — links (probes, failover, reasons, path MTU), mesh
+Status: stages 0–5 done — links (probes, failover, reasons, path MTU), mesh
 routing (records, transit, exports), exit policy (rules, group overrides,
-balance, failover and failback) and joining with a string; see
-[tunnels.md](tunnels.md). Stage 5 (map): the map, link history, networks,
-users of every node and their paths done; users' paths and trace next.
+balance, failover and failback), joining with a string and the mesh map
+(topology, link history, networks, users of every node, their paths, trace);
+see [tunnels.md](tunnels.md).
 
 ## Goals
 
@@ -273,21 +273,38 @@ Done:
   accepting one). Interfaces map to exits: `gp-<node>` is that node,
   anything else the ingress host. Idle elements expire after an hour, a
   session's are deleted when it ends.
+- **Trace:** *Trace* on the map asks a node (query `trace`, body: the
+  destination and the client) where the traffic of one client to one
+  destination goes. Clients: a VPN login of that node (the users with a
+  password and the emergency admin, with the profile their sessions get),
+  a host it routes (TUNNEL_TRANSIT_SOURCES; its key is its firewall
+  bucket: `HostBucket` computes the kernel's `jhash` of the address, checked
+  against a kernel), or none (gateway rules only). Destinations: an address,
+  a network (its first address) or a name the node resolves; a name of the
+  client's vpnDomains goes through the domain proxy, with the exit rules of
+  its domain connections. The answer follows the firewall: the access check
+  (vpnRoutes), the node's own networks (steer chain), overlay addresses, the
+  most specific network of the mesh, the internet only for public
+  addresses, the host's specific routes before the internet exit; then the
+  rule (the group's or the gateway's), the exits in this client's order with
+  their roles (in use, shares the clients, backup, waiting out the failback
+  hold, down, bypassed), denied nodes, the path to each, and the decision in
+  words. Without a particular client a balance names every exit that takes
+  some clients. The asking node then asks every exit in use (query
+  `deliver`) whether its exports and ACL take the traffic from the ingress
+  node and how its host routes it (`ip route show table main match`).
+  Without a destination the answer is every way of the client, as for a
+  user's paths. Query `subjects` lists a node's logins and routed networks.
 
 How other nodes are asked: **mesh RPC**, a control message (type 6) routed
 by overlay address like data, through transit nodes: `dst | src | id | kind
 | part/parts`, answers cut into 900-byte parts (at most ~1 MB), paced so a
 burst does not overflow UDP buffers, one retry. Methods: `sessions`, `links`,
-`user`.
+`user`, `subjects`, `trace`, `deliver`.
 The asker is the node whose overlay address is the source; a node answers
 only nodes it has a record of. Like data, this trusts every member of the
 mesh (only nodes with a link reach it): any node can list the users of any
 other. A query to an unreachable node fails at once.
-
-Next:
-
-- **Trace (5d):** enter a destination (or pick a group) → the exit and path,
-  with the rule that chose it.
 
 ## Configuration in the environment
 
@@ -324,7 +341,7 @@ Done: `vpngw_mesh_link_up`, `_degraded`, `_rtt_seconds`, `_loss_ratio`,
 | 2 | Mesh routing (done) | link-state records, forwarding by destination node, TUN per remote node, exports and ACL replace SUBNETS/EXIT/ALLOW |
 | 3 | Policy (done) | gateway rules, group overrides, per-client stickiness, failover/failback; panel pages and user page updated |
 | 4 | Join (done) | invitations, join strings in the handshake, `TUNNEL_JOIN`, `vpngw invite` / `vpngw join` |
-| 5 | Map (in progress) | done: mesh RPC, topology, load, node/link panels, link history, networks, users of every node, users' paths and traffic per exit; next: trace |
+| 5 | Map (done) | mesh RPC, topology, load, node/link panels, link history, networks, users of every node, users' paths and traffic per exit, trace |
 
 Each stage ships with e2e scenarios in containers (`make e2e-sites`, three
 nodes since stage 2, to grow): transit A→B→C, two sites with the same network (pin, deny,

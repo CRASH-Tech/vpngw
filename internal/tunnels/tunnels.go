@@ -89,6 +89,15 @@ type Manager struct {
 	// LocalUser, if set, finds this gateway's VPN session with a pool
 	// address, for its paths through the mesh.
 	LocalUser func(addr netip.Addr) (LocalUser, bool)
+	// Logins, if set, lists the VPN logins of this gateway (for traces);
+	// LoginSubject finds one.
+	Logins       func() []string
+	LoginSubject func(login string) (Subject, error)
+	// HostRoute, if set, looks an address up in the host's main table.
+	HostRoute func(dst netip.Addr) RouteInfo
+	// HostKey, if set, gives the planner's key of a routed host (its
+	// bucket in the firewall).
+	HostKey func(addr netip.Addr) string
 
 	history linkHistory
 	rates   rateMeter // link throughput for the map

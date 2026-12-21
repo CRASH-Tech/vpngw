@@ -471,6 +471,9 @@ table.sessions td.profile { max-width: 190px; overflow-wrap: anywhere; }
 .paths .path.backup { stroke: var(--text-2); stroke-width: 2.5; stroke-dasharray: 7 7; opacity: .75; }
 .paths .exit-ring { fill: none; stroke: var(--accent); stroke-width: 2.5; pointer-events: none; }
 .paths .exit-ring.backup { stroke: var(--text-2); stroke-dasharray: 4 5; }
+.paths .exit-ring.start { stroke: var(--warn); stroke-width: 2; stroke-dasharray: 3 4; }
+.trace-steps { margin: 0; padding-left: 20px; color: var(--text-2); }
+.trace-steps li { margin: 3px 0; }
 .mn { cursor: grab; }
 .mn .disc { fill: var(--bg-2); stroke: var(--ok); stroke-width: 3; }
 .mn.bad .disc { stroke: var(--bad); }

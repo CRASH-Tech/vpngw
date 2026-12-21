@@ -258,6 +258,24 @@ the exit in use, the backups and the rule, with the path through the mesh
 drawn on the map, and their traffic per exit (counted by the firewall per
 session and interface: sets `usage_out`, `usage_in`).
 
+*Trace* answers "where does this traffic go, and why?". Pick the node the
+client is connected or routed to, the client (a VPN login of that node, the
+address of a host routed through it, or nobody: a client without group
+rules) and a destination (an address, a network, or a name the node
+resolves). The node tells, with the inputs its firewall uses: whether the
+client may reach it (vpnRoutes), whether the name is one of its vpnDomains
+(domain proxy), the network of the mesh it falls in, the rule that decides
+(the group's or TUNNEL_POLICY) and the exit with its backups and the path
+to it; or that it stays on the node's own routes (its own networks, a
+private network nobody offers, a host route that wins over the internet
+exit) or is dropped. Without a particular client a balanced network names
+every exit that takes some clients; a login or a routed host gets its own
+share (a routed host by its firewall bucket). Every exit in use is then
+asked what it does with the traffic: whether its exports and ACL take it
+from that node, and where its host sends it. Without a destination the
+trace lists every way of the client, like a user's routes. A user's and a
+network's panel open the trace for them.
+
 ## Configuration
 
 Links can be added in the admin panel (*Tunnels*) or with environment
