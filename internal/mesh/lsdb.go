@@ -24,6 +24,7 @@ type Record struct {
 	Name    string         `json:"n"`             // NODE_NAME
 	Seq     int64          `json:"s"`             // origin's clock (ns) when made: newer wins
 	Addr    string         `json:"a"`             // overlay address
+	Fixed   bool           `json:"af,omitempty"`  // the address was set by hand: it never moves
 	Version string         `json:"v,omitempty"`   // application version
 	Links   []RecordLink   `json:"l,omitempty"`   // links that are up
 	Exports []string       `json:"e,omitempty"`   // networks it offers; 0.0.0.0/0 = internet exit

@@ -152,8 +152,11 @@ into `gp-X` goes to node X wherever it is; what X sends to us comes out of
 working unchanged.
 
 **Addresses.** Each node has an overlay address `10.255.x.y` derived from its
-key or set with `TUNNEL_ADDRESS` (a clash is logged; it is not resolved
-automatically). Every node's overlay address is routed into its interface. Traffic
+key once and kept, or set with `TUNNEL_ADDRESS`. A clash resolves itself:
+the record says whether the address was set by hand (`af`), and the node
+with the automatic address moves (of two automatic ones, the higher key);
+a joining node whose automatic address is taken gets a free one in the join
+answer. Every node's overlay address is routed into its interface. Traffic
 leaving the ingress node is masqueraded to its overlay address, as with
 `NAT=true` today; the exit node identifies the source node by it.
 

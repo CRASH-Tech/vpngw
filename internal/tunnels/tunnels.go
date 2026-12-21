@@ -8,7 +8,6 @@ package tunnels
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -118,6 +117,8 @@ type Manager struct {
 
 	amu   sync.Mutex
 	avail map[string]*availState // reachability history (failback hold)
+
+	addr addrCache // the automatic overlay address (address.go)
 
 	mu      sync.Mutex
 	node    *mesh.Node
@@ -362,14 +363,13 @@ func (m *Manager) Peers() []Peer {
 }
 
 // NodeAddress is this node's overlay address: TUNNEL_ADDRESS, or 10.255.x.y
-// derived from the node key (auto). It must be unique in the mesh; nodes
-// report a clash.
+// derived from the node key once and kept (auto), moved when another node
+// has it (address.go).
 func (m *Manager) NodeAddress() (pfx netip.Prefix, auto bool) {
 	if a, err := parseAddress(m.Cfg.Str("TUNNEL_ADDRESS")); err == nil {
 		return netip.PrefixFrom(a, 32), false
 	}
-	h := sha256.Sum256([]byte(m.PublicKey()))
-	return netip.PrefixFrom(netip.AddrFrom4([4]byte{10, 255, h[0], h[1]%254 + 1}), 32), true
+	return netip.PrefixFrom(m.autoAddress(), 32), true
 }
 
 // Nodes returns the nodes of the mesh as the running node knows them (this
@@ -666,25 +666,26 @@ func (m *Manager) nodeConfig() (mesh.Config, error) {
 		public = append(public, e.String())
 	}
 	return mesh.Config{
-		PrivateKey: k,
-		Name:       m.SiteName(),
-		Version:    Version,
-		Panel:      m.panelURL(),
-		Address:    addr,
-		Exports:    m.Exports(),
-		ACL:        m.ACL(),
-		Public:     public,
-		Sources:    m.Sources(),
-		MTU:        m.Cfg.Int("TUNNEL_MTU"),
-		FwMark:     fwMark,
-		Listen:     listen,
-		ListenSoft: m.listenDefault(),
-		TLSHost:    "www.microsoft.com",
-		MaxPad:     255,
-		Cover:      true,
-		DeadAfter:  m.Cfg.Dur("TUNNEL_DEAD_AFTER"),
-		LogConns:   m.Cfg.Bool("TUNNEL_LOG_CONNECTIONS"),
-		Logf:       func(f string, a ...any) { slog.Info(fmt.Sprintf(f, a...), "proc", "tunnels") },
+		PrivateKey:   k,
+		Name:         m.SiteName(),
+		Version:      Version,
+		Panel:        m.panelURL(),
+		Address:      addr,
+		AddressFixed: m.addressFixed(),
+		Exports:      m.Exports(),
+		ACL:          m.ACL(),
+		Public:       public,
+		Sources:      m.Sources(),
+		MTU:          m.Cfg.Int("TUNNEL_MTU"),
+		FwMark:       fwMark,
+		Listen:       listen,
+		ListenSoft:   m.listenDefault(),
+		TLSHost:      "www.microsoft.com",
+		MaxPad:       255,
+		Cover:        true,
+		DeadAfter:    m.Cfg.Dur("TUNNEL_DEAD_AFTER"),
+		LogConns:     m.Cfg.Bool("TUNNEL_LOG_CONNECTIONS"),
+		Logf:         func(f string, a ...any) { slog.Info(fmt.Sprintf(f, a...), "proc", "tunnels") },
 	}, nil
 }
 
@@ -870,6 +871,7 @@ func (m *Manager) sampler(n *mesh.Node, stop <-chan struct{}) {
 			return
 		case now := <-t.C:
 			m.sample(now)
+			m.checkAddress()
 		}
 	}
 }

@@ -268,8 +268,10 @@ announced in the mesh.
 - A join is refused, with the reason shown on the new node, when the
   invitation is used, expired or revoked, when the name (`NODE_NAME`) is
   taken in the mesh or too close to another (same interface name), when the
-  node is linked already, or when its overlay address is another node's.
-  Refusals and joins go to the journal of the inviting node.
+  node is linked already, or when its overlay address, set by hand there
+  (`TUNNEL_ADDRESS`), is another node's. An automatic address that is taken
+  is no refusal: the inviting node gives the new one a free address in the
+  answer, and it moves there. Refusals and joins go to the journal of the inviting node.
 - An unknown string key (a revoked invitation of a node that was reset, a
   wrong node) gets no answer, like any unknown key.
 - More links between nodes of the mesh, for redundancy, are made the same
@@ -335,7 +337,7 @@ TUNNEL_MTU=1320                   # see "MTU" below
 TUNNEL_LISTEN=0.0.0.0:444         # default; where neighbours connect to us; several: 0.0.0.0:444, tls://0.0.0.0:8444; off: connect out only
 TUNNEL_PUBLIC_ENDPOINTS=...       # optional: how others reach us (default: VPN_HOSTNAME with the TUNNEL_LISTEN ports); in join strings
 TUNNEL_JOIN=vpngw-join:...        # optional: join the mesh through another node on start (see "Joining")
-TUNNEL_ADDRESS=                   # optional: overlay address (default 10.255.x.y from the key)
+TUNNEL_ADDRESS=                   # optional: overlay address (default 10.255.x.y from the key, kept, moved on a clash)
 TUNNEL_DEAD_AFTER=5s              # a link answering no probe this long is dropped and dialled again
 TUNNEL_TRANSIT_SOURCES=...        # optional: local hosts that use this node as gateway
 ROUTED_SOURCES=...                # optional: sources that reach this node's networks untranslated (see "Routed sources")
@@ -404,9 +406,15 @@ Hover a hop for why it happens. Networks shows the routes each node's LAN
 needs; Problems names a node that keeps this node's sources but cannot
 route them back (another node announces the same addresses).
 
-- Every node has an **overlay address**, `10.255.x.y` derived from its key,
-  or `TUNNEL_ADDRESS`. It must be unique in the mesh (a clash is logged). Every
-  interface `gp-*` carries it.
+- Every node has an **overlay address**, unique in the mesh. By default
+  `10.255.x.y`, derived from its key on first start and kept in the
+  database (a new key keeps it). When two nodes announce the same address,
+  one moves to the next free candidate of its key by itself: the automatic
+  one if the other was set by hand, else the one whose key sorts higher
+  (journal: "overlay address … is also used by node …: this node moved
+  to …"). `TUNNEL_ADDRESS` sets it by hand; it then never moves, and two
+  nodes with the same address set by hand are a problem. Every interface
+  `gp-*` carries it.
 - Traffic of VPN clients and routed hosts reaches other nodes with this
   node's overlay address (NAT in the node); the other node passes it on to
   its networks with its own address. Replies return into the interface they

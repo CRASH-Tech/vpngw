@@ -64,6 +64,7 @@ type NodeStatus struct {
 	Name      string
 	Key       string
 	Addr      netip.Addr // overlay address (invalid until its record arrived)
+	AddrFixed bool       // set by hand there (it does not move on a clash)
 	Iface     string     // its TUN here ("" for this node)
 	Version   string
 	Self      bool // this node
@@ -170,7 +171,7 @@ func (n *Node) Nodes() []NodeStatus {
 	}
 	info := n.Info()
 	_, ownLinks := n.ownLinks(now)
-	self := NodeStatus{Name: n.cfg.Name, Key: info.PublicKey, Addr: n.cfg.Address.Addr(), Version: n.cfg.Version, Self: true,
+	self := NodeStatus{Name: n.cfg.Name, Key: info.PublicKey, Addr: n.cfg.Address.Addr(), AddrFixed: n.cfg.AddressFixed, Version: n.cfg.Version, Self: true,
 		Reachable: true, Exports: info.Exports, ACL: info.ACL, AllowsUs: true, Links: linksOf(ownLinks), Sessions: int(n.sessions.Load()),
 		Panel: n.cfg.Panel}
 	n.expMu.Lock()
@@ -199,7 +200,7 @@ func (n *Node) Nodes() []NodeStatus {
 		}
 		if e, ok := recs[k]; ok {
 			ns.Name, ns.Version, ns.Exports, ns.ACL, ns.Public = e.rec.Name, e.rec.Version, e.rec.exports(), e.rec.ACL, e.rec.Public
-			ns.Panel = e.rec.Panel
+			ns.Panel, ns.AddrFixed = e.rec.Panel, e.rec.Fixed
 			ns.Sources = e.rec.sources()
 			ns.Links, ns.Updated = linksOf(e.rec.Links), e.received
 			ns.AllowsUs = e.rec.allows(n.cfg.Name, n.PublicKey())

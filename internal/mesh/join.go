@@ -104,14 +104,20 @@ type JoinRequest struct {
 	Key     string `json:"key"`            // its own public key
 	Name    string `json:"name"`           // its node name
 	Address string `json:"addr,omitempty"` // its overlay address
+	// AddrAuto: the address is automatic, so the inviting node may give it
+	// another one (JoinAnswer.Address) when it is taken in the mesh.
+	AddrAuto bool `json:"aa,omitempty"`
 }
 
 // JoinAnswer is the inviting node's answer: its name and the PSK of the
 // link, or Error.
 type JoinAnswer struct {
-	Name  string `json:"name,omitempty"`
-	PSK   string `json:"psk,omitempty"`
-	Error string `json:"error,omitempty"`
+	Name string `json:"name,omitempty"`
+	PSK  string `json:"psk,omitempty"`
+	// Address: the joining node's address is taken in the mesh; it uses
+	// this one, free there, instead.
+	Address string `json:"addr,omitempty"`
+	Error   string `json:"error,omitempty"`
 }
 
 // JoinRefused is a join the inviting node turned down; trying again does

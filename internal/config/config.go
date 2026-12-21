@@ -110,7 +110,7 @@ var Defs = []Def{
 	{Key: "IKEV2_KERNEL_LIBIPSEC", Default: "false", Kind: Bool, Group: "Protocols", Restart: true, Help: "Userspace IPsec instead of kernel XFRM."},
 
 	{Key: "TUNNEL_PRIVATE_KEY", Kind: Secret, Group: "Tunnels", Restart: true, Help: "Node key. Empty: generated and stored."},
-	{Key: "TUNNEL_ADDRESS", Group: "Tunnels", Restart: true, Help: "This node's overlay address, unique in the mesh: clients' traffic reaches other nodes from it. Empty: 10.255.x.y derived from the node key."},
+	{Key: "TUNNEL_ADDRESS", Group: "Tunnels", Restart: true, Help: "This node's overlay address, unique in the mesh: clients' traffic reaches other nodes from it. Empty: 10.255.x.y derived from the node key once and kept; it moves by itself when another node has it. Set by hand it never moves."},
 	{Key: "TUNNEL_EXPORTS", Group: "Tunnels", Help: "Networks this node offers to the mesh (its LANs); 0.0.0.0/0 makes it an internet exit. Other nodes route them here."},
 	{Key: "TUNNEL_EXPORT_ACL", Group: "Tunnels", Help: "Nodes (names or public keys) that may use TUNNEL_EXPORTS. Empty: every node of the mesh."},
 	{Key: "ROUTED_SOURCES", Group: "Tunnels", Help: "Sources that reach this node's networks with their own addresses (no NAT): other nodes' VPN pools or routed hosts, this node's own pools. The LAN routes them back to this node. Everything else, and the internet always, is translated."},

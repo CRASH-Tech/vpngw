@@ -537,7 +537,7 @@ today, and what A does with it.
       `off` (or `none`) turns it off; the node runs without neighbours so
       it can be invited at once. Docs and the compose examples drop the
       setting.
-- [ ] A2 Overlay address: the derived address is kept in the database on
+- [x] A2 Overlay address: the derived address is kept in the database on
       first use (it no longer follows the key). A node that sees another
       node announce the same address moves itself when its key sorts higher
       (the next candidate of its key), keeps the new address, logs it and

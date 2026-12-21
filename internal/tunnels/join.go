@@ -175,8 +175,13 @@ func (m *Manager) answerJoin(invite keys.PublicKey, req mesh.JoinRequest, versio
 		return refuse(fmt.Sprintf("the node runs an older vpngw (protocol %d, here %d): update it", version, mesh.ProtocolVersion))
 	}
 	p := Peer{Name: req.Name, PublicKey: req.Key, PSK: randomPSK(), Source: "admin"}
-	if err := m.checkJoiner(p, req.Address); err != nil {
+	if err := m.checkJoiner(p); err != nil {
 		return refuse(err.Error())
+	}
+	addr, _ := netip.ParseAddr(req.Address)
+	moveTo, taker, ok := m.joinerAddress(req.Key, addr, req.AddrAuto)
+	if !ok {
+		return refuse(fmt.Sprintf("its overlay address %s, set by hand there (TUNNEL_ADDRESS), is used by node %s: change or clear it there", addr, taker))
 	}
 	if err := m.Save(p); err != nil {
 		slog.Error("mesh join: store the node", "err", err)
@@ -186,8 +191,14 @@ func (m *Manager) answerJoin(invite keys.PublicKey, req mesh.JoinRequest, versio
 		slog.Error("mesh join: mark the invitation used", "err", err)
 	}
 	slog.Info("node joined the mesh through an invitation", "node", req.Name, "key", req.Key)
-	m.audit("info", fmt.Sprintf("node %s (key %s) joined the mesh through an invitation created by %s", req.Name, req.Key, iv.CreatedBy))
-	return &mesh.JoinAnswer{Name: m.SiteName(), PSK: p.PSK}
+	msg := fmt.Sprintf("node %s (key %s) joined the mesh through an invitation created by %s", req.Name, req.Key, iv.CreatedBy)
+	ans := &mesh.JoinAnswer{Name: m.SiteName(), PSK: p.PSK}
+	if moveTo.IsValid() {
+		ans.Address = moveTo.String()
+		msg += fmt.Sprintf("; its overlay address %s is used by node %s, so it moves to %s", addr, taker, moveTo)
+	}
+	m.audit("info", msg)
+	return ans
 }
 
 func by(name string) string {
@@ -197,9 +208,9 @@ func by(name string) string {
 	return " (by " + name + ")"
 }
 
-// checkJoiner checks that a node asking to join fits in: a free name, a key
-// not linked yet, an overlay address no other node has.
-func (m *Manager) checkJoiner(p Peer, addr string) error {
+// checkJoiner checks that a node asking to join fits in: a free name and a
+// key not linked yet (its address: joinerAddress).
+func (m *Manager) checkJoiner(p Peer) error {
 	if !mesh.ValidPeerName(p.Name) {
 		return fmt.Errorf("the node name %q is not valid: letters, digits, '-' and '_' only, at most 32 characters (NODE_NAME there)", p.Name)
 	}
@@ -222,10 +233,6 @@ func (m *Manager) checkJoiner(p Peer, addr string) error {
 			return fmt.Errorf("the name %s is too close to %s (both get interface %s): set another NODE_NAME there", p.Name, o.Name, p.Interface())
 		}
 	}
-	var a netip.Addr
-	if addr != "" {
-		a, _ = netip.ParseAddr(addr)
-	}
 	for _, s := range m.Nodes() {
 		if s.Key == p.PublicKey {
 			continue // the node is in the mesh already: another link to it
@@ -235,8 +242,6 @@ func (m *Manager) checkJoiner(p Peer, addr string) error {
 			return fmt.Errorf("the name %s is taken in the mesh by another node: set another NODE_NAME there", p.Name)
 		case !s.Self && IfaceName(s.Name) == p.Interface():
 			return fmt.Errorf("the name %s is too close to node %s (both get interface %s): set another NODE_NAME there", p.Name, s.Name, p.Interface())
-		case a.IsValid() && s.Addr == a:
-			return fmt.Errorf("its overlay address %s is used by node %s: set TUNNEL_ADDRESS there", a, s.Name)
 		}
 	}
 	return nil
@@ -271,9 +276,9 @@ func (m *Manager) Join(ctx context.Context, s string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	addr, _ := m.NodeAddress()
+	addr, auto := m.NodeAddress()
 	ans, err := mesh.Join(ctx, inv, mesh.JoinOptions{
-		Request: mesh.JoinRequest{Key: k.Public().String(), Name: name, Address: addr.Addr().String()},
+		Request: mesh.JoinRequest{Key: k.Public().String(), Name: name, Address: addr.Addr().String(), AddrAuto: auto},
 		MTU:     m.Cfg.Int("TUNNEL_MTU"), FwMark: fwMark, TLSInsecure: m.Cfg.Bool("TUNNEL_TLS_INSECURE"),
 	})
 	if err != nil {
@@ -291,11 +296,23 @@ func (m *Manager) Join(ctx context.Context, s string) (string, error) {
 	if err := m.Validate(p); err != nil {
 		return "", fmt.Errorf("%s admitted this node, but the link cannot be stored here: %v", peerName, err)
 	}
+	moved := netip.Addr{}
+	if a, err := netip.ParseAddr(ans.Address); err == nil && a.Is4() && auto && a != addr.Addr() {
+		if err := m.setAutoAddress(a); err != nil {
+			return "", fmt.Errorf("keep the overlay address %s from %s: %w", a, peerName, err)
+		}
+		moved = a
+	}
 	if err := m.Save(p); err != nil {
 		return "", err
 	}
 	slog.Info("joined the mesh", "through", peerName, "key", p.PublicKey)
-	m.audit("info", fmt.Sprintf("joined the mesh through node %s (key %s)", peerName, p.PublicKey))
+	msg := fmt.Sprintf("joined the mesh through node %s (key %s)", peerName, p.PublicKey)
+	if moved.IsValid() {
+		msg += fmt.Sprintf("; overlay address %s is used in the mesh, this node moved to %s", addr.Addr(), moved)
+		m.Restart()
+	}
+	m.audit("info", msg)
 	return peerName, nil
 }
 
