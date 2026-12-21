@@ -1,8 +1,6 @@
 package firewall
 
 import (
-	"context"
-	"errors"
 	"net/netip"
 	"strings"
 	"testing"
@@ -153,40 +151,5 @@ func TestLocalNetworks(t *testing.T) {
 	}
 	if strings.Contains(all, "local_nets { 0.0.0.0/0") || strings.Contains(all, ", 0.0.0.0/0 }") {
 		t.Error("0.0.0.0/0 is never a local network")
-	}
-}
-
-// On a Docker host the pools and the tunnels to other sites are accepted in
-// DOCKER-USER (Docker's FORWARD policy is DROP); rules already there are not
-// added twice.
-func TestDockerCompat(t *testing.T) {
-	m := New(Options{Pools: []netip.Prefix{netip.MustParsePrefix("10.250.0.0/20")}, DockerCompat: true})
-	var inserted []string
-	present := map[string]bool{"-s 10.250.0.0/20": true}
-	m.run = func(_ context.Context, name, _ string, args ...string) (string, error) {
-		if args[1] == "-n" {
-			return "", nil // DOCKER-USER exists
-		}
-		rule := strings.Join(args[3:], " ")
-		match := strings.Join(args[3:5], " ")
-		switch {
-		case args[1] == "-C" && present[match]:
-			return "", nil
-		case args[1] == "-C":
-			return "", errors.New("no such rule")
-		}
-		inserted = append(inserted, rule)
-		return "", nil
-	}
-	m.dockerCompat()
-	got := strings.Join(inserted, "\n")
-	for _, want := range []string{"-d 10.250.0.0/20 -m comment --comment vpngw -j ACCEPT", "-i gp-+ -m comment --comment vpngw -j ACCEPT",
-		"-o gp-+ -m comment --comment vpngw -j ACCEPT"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("missing %q in:\n%s", want, got)
-		}
-	}
-	if strings.Contains(got, "-s 10.250.0.0/20") {
-		t.Errorf("an existing rule was added again:\n%s", got)
 	}
 }

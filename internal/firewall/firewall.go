@@ -621,33 +621,24 @@ func equalPrefixes(a, b []netip.Prefix) bool {
 	return true
 }
 
-// dockerCompat inserts ACCEPT rules into DOCKER-USER, which Docker evaluates
-// before its FORWARD chain with policy DROP: for the VPN pools, and for
-// traffic through the tunnels to other sites (gp-*). The latter is what a
-// site's own traffic needs to reach the networks it is allowed and the
-// internet of an exit, and to get replies; "inet vpngw" still decides what a
-// site may reach (site_allow).
+// dockerCompat inserts ACCEPT rules for VPN pools into DOCKER-USER, which
+// Docker evaluates before its FORWARD chain with policy DROP.
 func (m *Manager) dockerCompat() {
 	ctx := context.Background()
 	if _, err := m.run(ctx, "iptables", "", "-w", "-n", "-L", "DOCKER-USER"); err != nil {
 		return
 	}
-	var rules [][]string
 	for _, p := range m.opt.Pools {
 		for _, dir := range []string{"-s", "-d"} {
-			rules = append(rules, []string{dir, p.String()})
-		}
-	}
-	rules = append(rules, []string{"-i", "gp-+"}, []string{"-o", "gp-+"})
-	for _, r := range rules {
-		rule := append(r, "-m", "comment", "--comment", "vpngw", "-j", "ACCEPT")
-		if _, err := m.run(ctx, "iptables", "", append([]string{"-w", "-C", "DOCKER-USER"}, rule...)...); err == nil {
-			continue
-		}
-		if _, err := m.run(ctx, "iptables", "", append([]string{"-w", "-I", "DOCKER-USER", "1"}, rule...)...); err != nil {
-			slog.Warn("cannot add DOCKER-USER rule", "err", err)
-		} else {
-			slog.Info("added DOCKER-USER accept rule", "match", strings.Join(r, " "))
+			rule := []string{dir, p.String(), "-m", "comment", "--comment", "vpngw", "-j", "ACCEPT"}
+			if _, err := m.run(ctx, "iptables", "", append([]string{"-w", "-C", "DOCKER-USER"}, rule...)...); err == nil {
+				continue
+			}
+			if _, err := m.run(ctx, "iptables", "", append([]string{"-w", "-I", "DOCKER-USER", "1"}, rule...)...); err != nil {
+				slog.Warn("cannot add DOCKER-USER rule", "err", err)
+			} else {
+				slog.Info("added DOCKER-USER accept rule for VPN pool", "pool", p.String(), "dir", dir)
+			}
 		}
 	}
 }
