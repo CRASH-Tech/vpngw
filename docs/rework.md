@@ -67,7 +67,7 @@ there.
 ## Tasks
 
 Done so far (2026-12-21): the plan, [addressing.md](addressing.md); N1; N2; U0;
-U1;
+U1; U2;
 OpenVPN
 with an address outside its `server` subnet checked on Linux (works, see
 *Daemons*); the test cluster and the image registry checked (below).
@@ -246,12 +246,12 @@ Map, Nodes, Links, Networks and Trace move to `/ui/mesh/…`; the classic
 Tunnels and Mesh pages stay until U3. Nodes are addressed by name
 (`/ui/mesh/nodes/vpn-test3`). The API never returns a PSK or a private key.
 
-- [ ] API, map: `GET /api/mesh/map` and its stream, `PUT
+- [x] API, map: `GET /api/mesh/map` and its stream, `PUT
       /api/mesh/positions`; a link's last hour `GET
       /api/mesh/links/history?node=`; a session's ways `GET
       /api/mesh/paths?node=&addr=`; Trace `GET /api/mesh/subjects?node=`,
       `GET /api/mesh/trace?node=&dst=&login=|host=`.
-- [ ] API, nodes: `GET /api/mesh/nodes` (every node from the records: path,
+- [x] API, nodes: `GET /api/mesh/nodes` (every node from the records: path,
       cost, exports with what they mean here, pools, routed hosts, routed
       sources, ACL, links, endpoints, version, record age, traffic with it,
       its panel); `GET /api/mesh/self` (state, key and where it comes from,
@@ -260,43 +260,59 @@ Tunnels and Mesh pages stay until U3. Nodes are addressed by name
       exit, each value's origin: environment or panel); `PUT
       /api/mesh/self/exports`, `PUT /api/mesh/self/transit-gateway`, `POST
       /api/mesh/self/regenerate-key`, `POST /api/mesh/self/restart`.
-- [ ] Node records carry the node's panel address (`w`, `PORTAL_URL` of
+- [x] Node records carry the node's panel address (`w`, `PORTAL_URL` of
       that node), so a node page links to its panel.
-- [ ] API, links: `GET /api/mesh/links` (this node's neighbours with live
+- [x] API, links: `GET /api/mesh/links` (this node's neighbours with live
       state, endpoints, RTT/loss, path MTU, reconnects, traffic; refused
       connections; invitations; whether this node can invite; join error);
       `POST /api/mesh/invites`, `DELETE /api/mesh/invites/{key}`, `POST
       /api/mesh/join`; by hand: `PUT /api/mesh/links/{name}`, `DELETE
       /api/mesh/links/{name}`, `POST /api/mesh/links/{name}/toggle`, `GET
       /api/mesh/links/{name}/remote`.
-- [ ] API, networks: `GET /api/mesh/networks` (every network of the mesh:
+- [x] API, networks: `GET /api/mesh/networks` (every network of the mesh:
       who offers it and what each offer means here, exit order with clients
       per exit, the rule, the routed sources each exporter keeps and whether
       this node's clients arrive routed or translated); exit rules `PUT
       /api/mesh/policy`, rules of groups with their problems.
-- [ ] Problems: path MTU below the link MTU, the tunnel node's error, the
+- [x] Problems: path MTU below the link MTU, the tunnel node's error, the
       join error (Links); rule problems of the gateway and of groups, a
       transit exit that is missing (Networks).
-- [ ] Map page: the map (nodes, links with RTT and traffic, networks, users
+- [x] Map page: the map (nodes, links with RTT and traffic, networks, users
       around their node, drag to place), a side panel for a node, a link
       (last hour), a network, a user (ways, traffic by exit); toggles kept
       in the browser; the geometry in `web/src/lib/meshmap.ts` with tests.
-- [ ] Nodes page (table) and a node page with tabs overview, networks,
+- [x] Nodes page (table) and a node page with tabs overview, networks,
       links, sessions; for this node also its settings (exports, ACL,
       routed sources with the LAN hint, transit exit, key, restart).
-- [ ] Links page: neighbours, join (a join string first: invite, join),
+- [x] Links page: neighbours, join (a join string first: invite, join),
       refused connections with "add as link", add or edit by hand under
       Advanced, the other side's settings.
-- [ ] Networks page: tabs networks (every network, its offers, NAT or
+- [x] Networks page: tabs networks (every network, its offers, NAT or
       routed), exits (the order and clients per exit), rules (this
       gateway's rules, the groups' rules).
-- [ ] Trace page: from node, client, destination in the address; the
+- [x] Trace page: from node, client, destination in the address; the
       result (verdict, exits, the steps, delivery at the exit) with the way
       on the map; Trace from a session, a user, a network.
-- [ ] Search (Ctrl+K): nodes by name or overlay address, networks by
+- [x] Search (Ctrl+K): nodes by name or overlay address, networks by
       prefix or an address inside.
-- [ ] Tests: API (auth, CSRF, no secrets, validation), UI helpers (vitest).
-- [ ] Lab: on all four gateways.
+- [x] Tests: API (auth, CSRF, no secrets, validation), UI helpers (vitest).
+- [x] Lab, 2026-12-21: on all four gateways. Every node's record carries
+      its panel, node pages link to it. Networks on vpn-test: its pool
+      10.240.0.0/20 arrives routed at vpn-test3 and vpn-test4 (they list it),
+      NAT at vpn-test2; on vpn-test2 (pool 10.250.0.0/18, routed hosts
+      10.221.0.0/24) partly routed at vpn-test3 and vpn-test4. An AnyConnect
+      client of vpn-test (10.240.0.2) shows on the map of vpn-test, its ways
+      are asked from vpn-test3's panel through the mesh (10.210.0.0/24 via
+      vpn-test4, then vpn-test3), Exits count it per exit; a trace of
+      superadmin to 10.210.0.10 from vpn-test3's panel is delivered by
+      vpn-test4, one of the routed host 10.221.0.10 of vpn-test2 to the
+      internet leaves through vpn-test3 (TUNNEL_TRANSIT_GATEWAY). An
+      invitation made and revoked through the API, a damaged join string
+      refused with its reason; no PSK in any answer. Map, Nodes, a node page
+      and its settings, Links, Networks with its tabs and Trace render in
+      both themes ([test/e2e/uishot.py](../test/e2e/uishot.py)). The group
+      rule `0.0.0.0/0 pin LATPROXY4` (vpn-inet-lat, vpn-proxy) shows as a
+      problem of Networks: no such node in the lab.
 
 ### N3, U3
 

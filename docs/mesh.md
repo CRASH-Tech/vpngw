@@ -131,7 +131,9 @@ signed: the mesh is one trust domain, and only configured keys form links
 - its links: neighbour, state, RTT, loss, throughput;
 - its exports (networks; `0.0.0.0/0` = internet exit) and one ACL for all of
   them (all nodes, or listed nodes);
-- summary: number of sessions, pools (for conflict warnings).
+- summary: number of sessions, pools (for conflict warnings);
+- its admin panel (`w`, `https://PORTAL_HOSTNAME:port/ui/`), so the panels
+  of the other nodes link to it.
 
 Every node thus has the whole topology and computes shortest paths to every
 other node (cost from RTT and loss, with hysteresis so paths do not flap).
@@ -221,8 +223,10 @@ hold; until then everyone stays where they are.
 
 ## Mesh map (*Mesh*)
 
-One SVG page, no external scripts (`static/mesh.js`, strict CSP), updated
-over SSE every 3 s. Any node shows the whole mesh: its own links live, the
+One SVG page, no external scripts, updated over SSE every 3 s: Mesh → Map in
+the web UI (`web/src/components/MeshMap.vue`, the geometry in
+`web/src/lib/meshmap.ts`; the classic `static/mesh.js` until U3 of
+[rework.md](rework.md)). Any node shows the whole mesh: its own links live, the
 rest from the link-state records.
 
 Done:
