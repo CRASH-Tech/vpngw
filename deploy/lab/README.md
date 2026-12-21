@@ -1,19 +1,29 @@
 # Test lab
 
-Three hosts that play a gateway and two remote sites:
+Three full vpngw gateways that play three sites in three countries. A user
+connects with the VPN to the gateway of their own country and reaches the
+other sites through the mesh:
 
-| Host | Role | Network behind it |
-|---|---|---|
-| 10.171.161.200 | gateway `vpn-test` (vpn-test.rhost.io): user VPN, dials both sites | — |
-| 10.171.161.201 | site `SITE1`: tunnels only, listens on udp 444, internet exit | 10.201.0.0/24, host 10.201.0.10 |
-| 10.171.161.202 | site `SITE2`: the same | 10.202.0.0/24, host 10.202.0.10 |
+| Host | Node (name) | Portal and VPN | Network behind it |
+|---|---|---|---|
+| 10.171.161.200 | `vpn-test` | vpn-test.rhost.io | — |
+| 10.171.161.201 | `vpn-test2` | vpn-test2.rhost.io | 10.201.0.0/24, host 10.201.0.10 |
+| 10.171.161.202 | `vpn-test3` | vpn-test3.rhost.io | 10.202.0.0/24, host 10.202.0.10 |
 
-Each host runs from `/opt/vpngw`: `docker-compose.yml`, `.env` (settings
-and secrets, only on the host), `data/`, `src/` (the sources the image is
-built from). The gateway's compose file is the one in the repository root
-with `CLIENTS: "true"`; the sites use [site.compose.yml](site.compose.yml),
-which adds `lan-host` (traefik/whoami, answers HTTP on :80 with the site's
-name and address) in the network behind the site (`LAB_LAN_*` in `.env`).
+Each host runs from `/opt/vpngw`: `docker-compose.yml`, `.env` (only on the
+host), `data/`, `src/` (the sources the image is built from). The gateway
+without a network uses the repository's root compose file; the two others
+use [site.compose.yml](site.compose.yml), which adds `lan-host`
+(traefik/whoami, answers HTTP on :80 with `LAB_SITE_NAME` and its address)
+in the network behind the site (`LAB_LAN_SUBNET`, `LAB_LAN_HOST`).
+
+`.env` holds only what the gateway needs to start: hostnames, the OIDC
+client (the same Authentik application for all three), the emergency
+administrator and the `LAB_*` values. The certificate (`*.rhost.io`) is the
+uploaded one in `data/tls/`. Everything about the mesh is set in each
+panel: *Settings → Tunnels* (`TUNNEL_LISTEN=0.0.0.0:444`, `TUNNEL_EXPORTS`,
+`TUNNEL_MTU=1260`), links with join strings (*Tunnels → Join*); every node
+links with both others.
 
 Roll out the current commit (rebuilds and restarts; the previous image stays
 as `vpngw:prev`):

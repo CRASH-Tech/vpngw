@@ -1,14 +1,15 @@
-# A test site: vpngw in tunnels-only mode (no OIDC_ISSUER) and a host in the
-# site's network that answers HTTP with its name and address (traefik/whoami).
+# A lab site with a network behind it: a full vpngw (user VPN and the mesh
+# node, like the root docker-compose.yml) and a host in the site's network
+# that answers HTTP with its name and address (traefik/whoami).
 # Copied to /opt/vpngw/docker-compose.yml on the site; .env there holds the
-# settings and LAB_LAN_* (the network behind the site).
+# settings and LAB_* (the network behind the site and the host's name).
 services:
   vpngw:
     image: vpngw:latest
     build:
       context: ./src
       args:
-        CLIENTS: "false"
+        CLIENTS: "true"
     container_name: vpngw
     network_mode: host
     cap_add: [NET_ADMIN]
@@ -20,7 +21,7 @@ services:
     image: traefik/whoami:latest
     container_name: lan-host
     restart: unless-stopped
-    command: ["--name", "${NODE_NAME}"]
+    command: ["--name", "${LAB_SITE_NAME}"]
     networks:
       lan:
         ipv4_address: ${LAB_LAN_HOST}
