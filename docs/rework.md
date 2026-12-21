@@ -47,10 +47,19 @@ state chips, tabs inside an entity, cards.
 | U2 | Mesh | Map, Nodes, Links, Networks, Trace |
 | N3 | NAT in the UI | translations on every hop in Trace and checks, "seen as" and return routes on Networks, Groups and what-if |
 | U3 | The rest | Services, Firewall, Settings, Configs, user portal, sign-in; templates and htmx removed |
+| A | Automatic by default | no keys, certificates or daemon configs to make or copy by hand: the mesh and the VPN protocols set themselves up; manual and declarative settings stay as an override |
 | K | Kubernetes | manifest example in `deploy/k8s` (Deployment with and without `hostNetwork`, LoadBalancer Service for the VPN, Ingress for the portal), checked on a cluster with Cilium and its BGP control plane against [addressing.md](addressing.md#kubernetes) |
 
 vpngw runs both on plain hosts (Docker, host network) and in Kubernetes, with
 the limits listed in [addressing.md](addressing.md#kubernetes).
+
+**Automatic by default, manual as a fallback.** The operator does not deal
+with tunnel keys, PSKs, VPN protocol configs, their keys and certificates:
+vpngw generates, derives, distributes and renews them itself. Every such
+value can still be set by hand (environment, panel) — in case something
+goes wrong, and for declarative deployments (compose `.env`, Kubernetes
+Secrets) — and a value set by hand wins over the automatic one. This holds
+for every stage: a new setting comes with a working automatic default.
 
 Each stage: tests, docs in the same commit, rollout to the lab and a check
 there.
@@ -159,6 +168,33 @@ with an address outside its `server` subnet checked on Linux (works, see
 ### U1, U2, N3, U3
 
 As in the table above; break them into tasks when U0 is done.
+
+### A — Automatic by default
+
+- [ ] Inventory: every key, secret, certificate, address and daemon config
+      an operator has to make, copy or keep in step today (node key,
+      `TUNNEL_PSK`, per-link PSKs, `TUNNEL_ADDRESS`, `TUNNEL_MTU`,
+      `TUNNEL_LISTEN`, OpenVPN CA, server key, tls-crypt, strongswan and
+      ocserv keys and configs, `MASTER_KEY`, …); for each: generated,
+      derived, negotiated, or dropped.
+- [ ] Mesh: links only through join strings (key and PSK per link
+      generated and exchanged, as now); `TUNNEL_PSK` and `TUNNEL_PEER_*`
+      only as overrides; overlay address clashes resolved automatically;
+      link MTU from path MTU discovery instead of `TUNNEL_MTU`; a listening
+      port by default; key rotation without touching the other nodes.
+- [ ] VPN protocols: CA, server and client keys, tls-crypt and the daemon
+      configs generated from the settings and renewed before they expire;
+      nothing to edit by hand. The Configs editor moves under Advanced as an
+      override of the generated config, with a way back to the generated
+      one.
+- [ ] Manual and declarative fallback: each automatic value can be set in
+      the environment (or a file, e.g. a Kubernetes Secret) and in the
+      panel, and then wins; the panel shows where each value comes from
+      (automatic, environment, panel) and warns when an override differs
+      from what would be generated; an export of the current settings as
+      `.env` for declarative deployments.
+- [ ] Tests for every automatic path and every override; docs say what is
+      automatic and how to override it.
 
 ### K — Kubernetes
 
