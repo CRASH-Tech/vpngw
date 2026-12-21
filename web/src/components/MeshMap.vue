@@ -237,24 +237,29 @@ function background(ev: MouseEvent) {
   </svg>
 </template>
 
-<style scoped>
+<style>
+/* The map's colours, in both themes (global: the theme class is on <html>). */
 .mesh-map {
   --ok: var(--color-emerald-500);
   --warn: var(--color-amber-500);
   --bad: var(--color-red-600);
   --off: var(--color-slate-400);
-  --way: var(--color-accent);
+  --way: var(--color-sky-500);
   --fg: var(--color-slate-900);
   --fg2: var(--color-slate-500);
-  --bg: var(--color-white);
+  --bg: #fff;
   --bg2: var(--color-slate-50);
 }
-:global(.dark) .mesh-map {
+.dark .mesh-map {
+  --off: var(--color-slate-500);
+  --way: var(--color-sky-400);
   --fg: var(--color-slate-100);
   --bg: var(--color-slate-900);
   --bg2: var(--color-slate-800);
-  --off: var(--color-slate-500);
 }
+</style>
+
+<style scoped>
 .ml .wire {
   stroke: var(--ok);
   stroke-linecap: round;
