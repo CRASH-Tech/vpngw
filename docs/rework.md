@@ -57,7 +57,8 @@ there.
 
 ## Tasks
 
-Done so far (2026-12-21): the plan, [addressing.md](addressing.md); OpenVPN
+Done so far (2026-12-21): the plan, [addressing.md](addressing.md); N1
+except the group pool on the lab; OpenVPN
 with an address outside its `server` subnet checked on Linux (works, see
 *Daemons*); the test cluster and the image registry checked (below).
 
@@ -83,8 +84,18 @@ with an address outside its `server` subnet checked on Linux (works, see
       `push "route-gateway <first host>"` outside `server`, a `/32` route
       per session.
 - [x] Firewall: `@pools` dynamic (site pools + group pools in use).
-- [ ] Unit tests; e2e on the lab with all three protocols, a group pool and
-      a full pool.
+- [x] Unit tests (config, ipam, policy, core, radius).
+- [x] Lab, 2026-12-21: on vpn-test and vpn-test3 all three protocols at
+      once get addresses from the shared `10.250.0.0/18` and reach the other
+      sites through the mesh; OpenVPN's `/32` comes and goes with the
+      session. On vpn-test with `VPN_POOLS="10.250.0.0/20,
+      openvpn=10.250.16.0/29 10.250.17.0/24, anyconnect=10.250.18.0/29"`
+      the sixth OpenVPN session gets 10.250.17.2 (outside `server`, next hop
+      10.250.17.1) with traffic both ways, the sixth AnyConnect session is
+      refused ("address pool exhausted: 10.250.18.0/29" in the journal and
+      in the client).
+- [ ] Lab: a group pool (`vpnPool` needs the Authentik scope mapping from
+      [authentik.md](authentik.md) and the attribute on a test group).
 - [ ] Later, with the user: OpenVPN on Windows and macOS with an address
       outside `server`; DCO.
 
