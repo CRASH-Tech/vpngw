@@ -3,6 +3,11 @@
 # that answers HTTP with its name and address (traefik/whoami).
 # Copied to /opt/vpngw/docker-compose.yml on the site; .env there holds the
 # settings and LAB_* (the network behind the site and the host's name).
+# Profiles (COMPOSE_PROFILES in .env) add test networks some sites have:
+#   dc      a network several sites offer (LAB_DC_SUBNET), with a whoami
+#           host at LAB_DC_HOST answering "<site>-dc": which site answered
+#   branch  hosts the site routes (TUNNEL_TRANSIT_SOURCES = LAB_BRANCH_SUBNET):
+#           a client at LAB_BRANCH_HOST whose traffic goes through the gateway
 services:
   vpngw:
     image: vpngw:latest
@@ -25,6 +30,24 @@ services:
     networks:
       lan:
         ipv4_address: ${LAB_LAN_HOST}
+  dc-host:
+    image: traefik/whoami:latest
+    container_name: dc-host
+    profiles: [dc]
+    restart: unless-stopped
+    command: ["--name", "${LAB_SITE_NAME}-dc"]
+    networks:
+      dc:
+        ipv4_address: ${LAB_DC_HOST:-10.210.0.10}
+  branch-host:
+    image: curlimages/curl:latest
+    container_name: branch-host
+    profiles: [branch]
+    restart: unless-stopped
+    entrypoint: ["sleep", "infinity"]
+    networks:
+      branch:
+        ipv4_address: ${LAB_BRANCH_HOST:-10.221.0.10}
 networks:
   lan:
     driver: bridge
@@ -34,3 +57,18 @@ networks:
     ipam:
       config:
         - subnet: ${LAB_LAN_SUBNET}
+  dc:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: routed
+    ipam:
+      config:
+        - subnet: ${LAB_DC_SUBNET:-10.210.0.0/24}
+  branch:
+    driver: bridge
+    driver_opts:
+      # Its hosts' traffic is routed (and translated) by the gateway, not by Docker.
+      com.docker.network.bridge.gateway_mode_ipv4: routed
+    ipam:
+      config:
+        - subnet: ${LAB_BRANCH_SUBNET:-10.221.0.0/24}

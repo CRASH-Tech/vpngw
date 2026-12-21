@@ -415,7 +415,7 @@ func (m *Manager) localTrace(ctx context.Context, q TraceQuery) (Trace, error) {
 				same++
 			}
 		}
-		if t.Mode == policy.Balance || t.Mode == "" && !internet && same > 1 {
+		if sub.Key != "" && (t.Mode == policy.Balance || t.Mode == "" && !internet && same > 1) {
 			if sub.Note != "" {
 				step("This client's share: %s (%s).", hop.Node, sub.Note)
 			} else {
@@ -437,6 +437,13 @@ func (m *Manager) localTrace(ctx context.Context, q TraceQuery) (Trace, error) {
 			}
 			step("But %s's host has a route of its own for %s (%s): the host's specific routes come before the internet exit, so it takes it.", p.self, addr, r.Prefix)
 			step("%s", describeHostRoute(p.self, r))
+		}
+	}
+	if t.Kind != "host" {
+		for _, e := range t.Exits {
+			if e.Role == "waiting" {
+				step("%s came back less than TUNNEL_FAILBACK_HOLD (%s) ago: it takes clients again after that, so a flapping node does not move them back and forth.", e.Node, m.Cfg.Dur("TUNNEL_FAILBACK_HOLD"))
+			}
 		}
 	}
 	var backups []string

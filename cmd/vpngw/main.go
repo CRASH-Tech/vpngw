@@ -533,6 +533,12 @@ func run() error {
 			case "TUNNEL_TRANSIT_DOMAINS":
 				transitSet.Store(nil)
 				continue
+			case "TUNNEL_EXPORTS", "TUNNEL_EXPORT_ACL", "TUNNEL_TRANSIT_DOMAINS_DNS":
+				// Applied without restarting the node (the tunnels manager
+				// gives the running node its exports; the DNS is read per
+				// lookup): a restart drops every link, and the other nodes
+				// then hold their clients off this one for the failback hold.
+				continue
 			case "TUNNEL_TRANSIT_SOURCES", "TUNNEL_TRANSIT_GATEWAY", "TUNNEL_LOCAL_NETWORKS", "TUNNEL_TRANSIT_DOMAINS_GATEWAY",
 				"TUNNEL_POLICY", "TUNNEL_FAILBACK_HOLD":
 				fw.Reconcile()

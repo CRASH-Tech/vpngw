@@ -195,3 +195,25 @@ func TestDeliver(t *testing.T) {
 		t.Errorf("ACL: %+v", d)
 	}
 }
+
+func TestTraceWaiting(t *testing.T) {
+	m := traceManager(t)
+	all, down := m.nodes, false
+	m.nodes = func() []mesh.NodeStatus {
+		ns := all()
+		if down {
+			ns[4].Reachable = false // SITE4
+		}
+		return ns
+	}
+	m.Planner()
+	down = true
+	m.Planner()
+	down = false // back: held off for TUNNEL_FAILBACK_HOLD
+	tr := trace(t, m, TraceQuery{Dst: "10.77.1.1"})
+	steps := strings.Join(tr.Steps, " ")
+	if tr.Exit != "SITE3" || len(tr.Shared) != 0 || !strings.Contains(roles(tr), "SITE4=waiting") ||
+		!strings.Contains(steps, "SITE4 came back") || strings.Contains(steps, "This client's share") {
+		t.Errorf("waiting %+v", tr)
+	}
+}
