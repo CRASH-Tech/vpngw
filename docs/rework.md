@@ -46,7 +46,7 @@ state chips, tabs inside an entity, cards.
 | U1 | Access | Home, Problems, Sessions, Users, Journal |
 | U2 | Mesh | Map, Nodes, Links, Networks, Trace |
 | N3 | NAT in the UI | translations on every hop in Trace and checks, "seen as" and return routes on Networks, Groups and what-if |
-| U3 | The rest | Services, Firewall, Settings, Configs, user portal, sign-in; templates and htmx removed |
+| U3 | The rest | Services, Firewall, Settings, Configs, user portal, sign-in; templates and htmx removed (tasks below) |
 | A | Automatic by default | no keys, certificates or daemon configs to make or copy by hand: the mesh and the VPN protocols set themselves up; manual and declarative settings stay as an override |
 | K | Kubernetes | manifest example in `deploy/k8s` (Deployment with and without `hostNetwork`, LoadBalancer Service for the VPN, Ingress for the portal), checked on a cluster with Cilium and its BGP control plane against [addressing.md](addressing.md#kubernetes) |
 
@@ -417,9 +417,86 @@ translations, as in [addressing.md](addressing.md#why):
       internet is dropped (no node LATPROXY4). Trace, the session page,
       Networks and the group pages render in both themes.
 
-### U3
+### U3 — The rest
 
-As in the table above; break it into tasks (N3 is done).
+Services, Firewall, Settings and Configs move to the new UI, then the user
+portal and the sign-in pages; the Go templates, htmx and every classic
+`/admin` handler go. Nothing is deployed outside the lab: no redirects or
+old URLs are kept.
+
+- [ ] URL layout, decided first: the panel's base moves from `/ui/` to
+      `/admin/` (the SPA), the user portal is the SPA's own layout at `/`
+      (`/`, `/login`), downloads stay Go handlers (`/download/{kind}`,
+      `/clients/…`, `/dl/{token}`), the OIDC callback and back-channel
+      logout stay as they are. Router, `createWebHistory`, embedding,
+      `PORTAL_URL` links in node records (`w`), docs.
+- [ ] API, services: `GET /api/services` (every daemon: running, pid,
+      uptime, restarts, last exit, recent output; the IdP: issuer, last good
+      check, error; the database; the certificate: subject, names, issuer,
+      expiry, the endpoints it does not cover; `VPN_ENDPOINTS`), `POST
+      /api/services/{name}/restart`, `POST /api/certificate` (upload a
+      certificate and key, multipart, re-auth like other changes).
+- [ ] API, firewall: `GET /api/firewall` (counters with their labels,
+      addresses blocked after failed logins with when they are free again,
+      sessions in the firewall vs the core, the exits' gateways), `GET
+      /api/firewall/ruleset` (the nft ruleset as text), `POST
+      /api/firewall/unblock`.
+- [ ] API, settings: `GET /api/settings` (every setting by meaning:
+      identity, protocols, addresses, mesh, identity provider, security,
+      certificates, admin; per key: value — secrets only as set or not —,
+      default, origin env / panel / default, the environment's value when
+      the panel's differs, kind, help, needs a restart, problems), `PUT
+      /api/settings` (changes and resets in one request, validated as a
+      whole, refused for keys set in the environment; says which need a
+      restart), `POST /api/restart` (restart the gateway when a setting
+      needs it).
+- [ ] API, configs: `GET /api/configs` (each daemon config: backend, path,
+      overridden, by whom and when, secret), `GET /api/configs/{name}`
+      (generated, override, diff), `PUT /api/configs/{name}` (save the
+      override and restart its daemon), `DELETE /api/configs/{name}` (back
+      to the generated one).
+- [ ] Services page: daemons with state and restart, recent output (per
+      daemon, collapsed), IdP, database, certificate with upload and the
+      uncovered names; problems of the page linked from Problems.
+- [ ] Firewall page: tabs counters, blocks (unblock), ruleset (loaded on
+      demand, searchable).
+- [ ] Settings page: forms by meaning (tabs or sections), the variable
+      name in small print with its origin chip, env-set keys read-only with
+      the environment's value, secrets write-only, a "needs a restart" bar
+      with a restart button; Configs under Advanced (list, editor with the
+      diff from the generated config, back to generated). Search (Ctrl+K)
+      finds settings by key and title.
+- [ ] User portal (no sidebar): credentials (login, password, reissue),
+      connect (per protocol and OS: profile downloads, client installers,
+      instructions now in `instructions.html`, as components per platform),
+      active connections with disconnect, my networks per login (networks,
+      exit, domains). API `GET /api/me`, `POST /api/me/password`, `POST
+      /api/me/sessions/{ip}/disconnect`; download links as today.
+- [ ] Sign-in: the login page (identity provider first, the local admin
+      under it), errors (`?error=` from the callback: refused, IdP down,
+      not in a group), denied, signed out; the callback and local login
+      redirect into the SPA with the right page (`return`).
+- [ ] Removal: `templates/web` (pages, partials, `static/` with htmx and
+      `app.js`), `portal.Render` and the page types, the classic handlers
+      in `internal/admin` (`admin.go` pages, `tunnels.go`, `mesh.go`,
+      `settings.go` forms, the classic session check), `MovingView` and the
+      `classic` links in `nav.ts`; their tests replaced by API tests
+      (`mesh_page_test.go`, `tunnels_page_test.go`). `templates/config`
+      stays (daemon configs).
+- [ ] e2e: `test/e2e/e2e.py`, `portal.py`, `portal_login.py` and
+      `sites.sh` on the JSON API (settings, unblock, disconnect, the
+      portal's password from `/api/me`); `uishot.py` covers the new pages;
+      the lab helpers (settings and links by API) written down.
+- [ ] Tests: API (auth, CSRF, re-auth, env-set keys refused, secrets never
+      returned, config override and reset, certificate upload rejected
+      when key and certificate do not match), UI helpers (vitest).
+- [ ] Docs: README and the docs that name classic pages (`/admin/…`,
+      Tunnels page, Mesh page) point to the new pages.
+- [ ] Lab: every page in both themes on all four gateways; settings
+      changed and reset, a daemon restarted, a config overridden and reset,
+      an address unblocked; a user signs in through Authentik, gets a
+      password, downloads profiles and connects with all three protocols;
+      no `/admin` template left in the binary.
 
 ### A — Automatic by default
 
