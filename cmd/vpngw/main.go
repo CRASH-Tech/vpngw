@@ -52,6 +52,15 @@ var version = "dev"
 
 const runDir = "/run/vpngw"
 
+const usage = `usage: vpngw              run the gateway
+       vpngw version      print the version
+       vpngw healthcheck  check the running gateway
+       vpngw genkey       print a new tunnel node private key
+       vpngw keypair      print a new private key and its public key
+       vpngw pubkey       print the public key of the private key on stdin
+       vpngw invite|join  mesh join strings (see docs/tunnels.md)
+`
+
 func main() {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
@@ -86,6 +95,11 @@ func main() {
 			}
 			fmt.Println(k.Public())
 			return
+		default:
+			// Anything else would start a second gateway beside the
+			// running one: refuse it.
+			fmt.Fprintf(os.Stderr, "vpngw: unknown command %q\n%s", os.Args[1], usage)
+			os.Exit(2)
 		}
 	}
 	if err := run(); err != nil {
@@ -216,6 +230,16 @@ func run() error {
 		return err
 	}
 	_ = os.Chmod(dataDir, 0o700)
+	// One gateway per data directory: a second one would take over the
+	// firewall and the daemons, and remove them when it exits.
+	lock, err := os.OpenFile(filepath.Join(dataDir, "vpngw.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return fmt.Errorf("another vpngw is running with DATA_DIR %s", dataDir)
+	}
 	if err := os.MkdirAll(runDir, 0o755); err != nil {
 		return err
 	}
