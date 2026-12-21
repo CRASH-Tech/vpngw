@@ -176,6 +176,18 @@ with an address outside its `server` subnet checked on Linux (works, see
       `PORTAL_HTTP_LISTEN` (plain HTTP portal; the portal's address is then
       `https://PORTAL_HOSTNAME`). Without SSO `/login` leads to the local
       sign-in, which returns to the page asked for.
+- [x] Lab, 2026-12-21: on all four gateways `/ui/` sends to sign-in, the
+      local sign-in returns to the page asked for, the assets are cached for
+      good, `/api/summary` and its stream show 4/4 nodes, 3 links up, the
+      pools and the problems (vpn-test: an endpoint the certificate does not
+      cover); Home, Problems with its tabs and a page not moved yet render in
+      both themes ([test/e2e/uishot.py](../test/e2e/uishot.py)). On
+      vpn-test4 with `PORTAL_HTTP_LISTEN=:8080` and `TRUSTED_PROXIES` = the
+      build host: plain HTTP answers (`/api/session`, `/healthz`), the
+      portal's address becomes `https://vpn-test4.rhost.io`, a failed sign-in
+      through the build host with `X-Forwarded-For: 198.51.100.1,
+      203.0.113.77` is journaled from 203.0.113.77, one from vpn-test (not
+      trusted) from 10.171.161.200; both settings reset afterwards.
 
 ### U1, U2, N3, U3
 
