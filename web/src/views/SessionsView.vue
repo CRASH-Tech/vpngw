@@ -116,7 +116,7 @@ const revoke = (s: LiveSession) =>
             <td class="font-mono text-xs">
               <RouterLink :to="{ name: 'session', params: { ip: s.addr } }" class="hover:underline">{{ s.addr }}</RouterLink>
             </td>
-            <td>
+            <td class="whitespace-nowrap">
               <template v-if="s.since">
                 <span :title="utc(s.since)">{{ when(s.since) }}</span>
                 <p class="text-xs text-slate-500">{{ ago(s.since) }}</p>
@@ -132,7 +132,7 @@ const revoke = (s: LiveSession) =>
               <p class="text-xs text-slate-500">{{ rate(s.rate_out) }}</p>
             </td>
             <td>
-              <span class="chip" :title="s.full_tunnel ? 'all traffic' : s.networks.join(', ')">{{ s.profile }}</span>
+              <span class="chip !inline-block max-w-36 truncate font-mono" :title="`${s.profile}: ${s.full_tunnel ? 'all traffic' : s.networks.join(', ')}`">{{ s.profile }}</span>
               <p v-if="s.group" class="text-xs text-slate-500">{{ s.group }}</p>
               <p v-if="s.gateway" class="text-xs text-slate-500">via {{ s.gateway }}</p>
             </td>

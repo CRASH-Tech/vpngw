@@ -114,7 +114,7 @@ const levelClass = (l: string) => (l === 'error' ? '!bg-red-100 dark:!bg-red-900
         <tbody>
           <tr v-for="e in page.entries" :key="e.id">
             <td class="whitespace-nowrap" :title="utc(e.time)">{{ when(e.time) }}</td>
-            <td><span class="chip font-mono" :class="levelClass(e.level)">{{ e.event }}</span></td>
+            <td><span class="chip font-mono whitespace-nowrap" :class="levelClass(e.level)">{{ e.event }}</span></td>
             <td>
               <span v-if="e.user" class="inline-flex items-center gap-1 whitespace-nowrap">
                 <RouterLink :to="{ name: 'user', params: { name: e.user } }" class="hover:underline">{{ e.user }}</RouterLink>

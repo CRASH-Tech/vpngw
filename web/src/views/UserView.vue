@@ -279,7 +279,7 @@ const levelClass = (l: string) => (l === 'error' ? '!bg-red-100 dark:!bg-red-900
         <ul class="card divide-y divide-slate-200 overflow-hidden dark:divide-slate-800">
           <li v-for="e in journal" :key="e.id" class="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-4 py-2 text-sm">
             <span class="w-36 shrink-0 text-slate-500" :title="utc(e.time)">{{ when(e.time) }}</span>
-            <span class="chip font-mono" :class="levelClass(e.level)">{{ e.event }}</span>
+            <span class="chip font-mono whitespace-nowrap" :class="levelClass(e.level)">{{ e.event }}</span>
             <span class="min-w-0 flex-1 wrap-anywhere">{{ e.message }}</span>
           </li>
           <li v-if="!journal.length" class="px-4 py-8 text-center text-sm text-slate-500">Nothing in the journal.</li>

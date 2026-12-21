@@ -274,7 +274,7 @@ func (a *Admin) userByName(w http.ResponseWriter, r *http.Request) *store.User {
 	u, err := a.Store.UserByUsername(r.PathValue("name"))
 	if err != nil {
 		if store.IsNotFound(err) {
-			apiError(w, http.StatusNotFound, "no user "+r.PathValue("name"))
+			apiError(w, http.StatusNotFound, "nobody named "+r.PathValue("name")+" has signed in to the portal of this node")
 		} else {
 			apiError(w, http.StatusInternalServerError, err.Error())
 		}
