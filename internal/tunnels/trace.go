@@ -72,8 +72,8 @@ type Trace struct {
 	Node    string `json:"node"` // the ingress node
 	Subject string `json:"subject"`
 	About   string `json:"about,omitempty"` // where the subject's settings come from
-	Dst     string `json:"dst,omitempty"`  // the address traced
-	Name    string `json:"name,omitempty"` // the name it was resolved from
+	Dst     string `json:"dst,omitempty"`   // the address traced
+	Name    string `json:"name,omitempty"`  // the name it was resolved from
 	// Domain: the name is one of the client's vpnDomains (domain proxy).
 	Domain bool `json:"domain,omitempty"`
 	// Access is "allowed" or "blocked" ("" = not limited by this node);

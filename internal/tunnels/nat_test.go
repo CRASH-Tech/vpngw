@@ -62,10 +62,19 @@ func natLab(t *testing.T, vpnKV, dcRouted []string) (*Manager, *Manager, *Manage
 		return RouteInfo{Prefix: "default", Dev: dev}
 	}
 	dc.HostSource = func(dst netip.Addr) (string, netip.Addr) {
+		if dst == netip.MustParseAddr("10.210.0.1") {
+			return "lo", dst // its own address
+		}
 		if pfx("10.210.0.0/24").Contains(dst) {
 			return "eth1", netip.MustParseAddr("10.210.0.1")
 		}
 		return "eth0", netip.MustParseAddr("192.0.2.2")
+	}
+	dc.HostRoute = func(dst netip.Addr) RouteInfo {
+		if pfx("10.210.0.0/24").Contains(dst) {
+			return RouteInfo{Prefix: "10.210.0.0/24", Dev: "eth1"}
+		}
+		return RouteInfo{Prefix: "default", Dev: "eth0"}
 	}
 	br.HostSource = func(dst netip.Addr) (string, netip.Addr) {
 		if pfx("10.201.0.0/24").Contains(dst) {
@@ -268,6 +277,13 @@ func TestExportSeenAsked(t *testing.T) {
 			t.Fatalf("%s: %s", infos[i].Node, infos[i].Error)
 		}
 		by[infos[i].Node] = &infos[i]
+	}
+	for _, x := range by["dc"].Exports {
+		for _, sd := range x.Sources {
+			if sd.Kept && sd.LAN != "10.240.0.0/20 via 10.210.0.1 (dc's address on eth1)" {
+				t.Errorf("dc's LAN route for its own address: %q", sd.LAN)
+			}
+		}
 	}
 	if got := by["dc"].Routed; len(got) != 1 || got[0] != "10.240.0.0/20" {
 		t.Errorf("dc routed %v", got)

@@ -220,6 +220,13 @@ func (m *Manager) deliverSource(src netip.Prefix, dst netip.Addr, from string, l
 	if m.HostSource != nil {
 		dev, addr = m.HostSource(dst)
 	}
+	if dev == "lo" && m.HostRoute != nil {
+		// dst is this host's own address (an export's first host): the
+		// interface of its network.
+		if r := m.HostRoute(dst); r.Dev != "" && r.Dev != "lo" {
+			dev = r.Dev
+		}
+	}
 	if strings.HasPrefix(dev, "gp-") {
 		next := dev
 		for _, n := range m.Nodes() {
