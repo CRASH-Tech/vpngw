@@ -144,18 +144,39 @@ the same as Docker's host mode today. Multus and macvlan are not used.
 With `hostNetwork`:
 
 - The LAN router routes the listed sources and the routed hosts' replies to
-  the address of the node the pod runs on: pin the pod to that node
-  (`nodeSelector`). Moving it to another node needs the router changed — or
-  a load balancer address that follows the pod on the LAN's segment (MetalLB
-  in L2 mode with `externalTrafficPolicy: Local` answers ARP for it on the
-  pod's node only), and the router routes to that address.
+  the VPN Service's load balancer address (a recursive static route). With
+  Cilium's BGP control plane and `externalTrafficPolicy: Local` that address
+  is announced only by the node the pod runs on, so it follows the pod and
+  the pod needs no pinning. Without such an announcement: route to the node's
+  address and pin the pod there (`nodeSelector`).
 - The node's ports 80, 443, 8443, 500, 4500, 1194 and the mesh port must be
   free: no ingress controller on the host network there, no CNI IPsec on
   500/4500.
 - The pools must not overlap the cluster's pod and Service ranges.
 - vpngw's table `inet vpngw`, its policy routing rules (15010–15999) and
-  packet marks share the node with kube-proxy and the CNI: check the CNI's
-  marks and `FORWARD` policy (as with Docker's `DOCKER-USER`) on the cluster.
+  packet marks (`0x7667xxxx`, `0x7668xxxx`, mask `0xffff0000`, only on VPN
+  and routed traffic) share the node with Cilium (its magic bits `0x0f00`,
+  rules 9 and 100, BPF masquerading of pod addresses): no overlap on paper;
+  check on a cluster, with the `FORWARD` policy (as with Docker's
+  `DOCKER-USER`).
+
+The portal and the admin panel go through an Ingress; the load balancer
+carries only the VPN protocols and the mesh port. vpngw must then:
+
+- take the client's address from `X-Forwarded-For` only from trusted proxies
+  (`TRUSTED_PROXIES`): failed-login blocks, the journal and sessions use it;
+- serve the portal over plain HTTP when the Ingress terminates TLS (or keep
+  HTTPS for a re-encrypting Ingress);
+- run with `PORTAL_HOSTNAME` different from `VPN_HOSTNAME` (already supported:
+  the portal leaves 443 to AnyConnect).
+
+The certificate from a Kubernetes Secret volume works as a file: the
+certificate file is polled, and the Secret's symlink swap changes its
+modification time.
+
+The same image and settings run on plain hosts with Docker and in
+Kubernetes; nothing switches modes. Docker's `DOCKER-USER` rules are added
+only where Docker is installed.
 - The namespace must allow privileged pods (Pod Security `privileged`).
 
 A manifest example goes to `deploy/k8s` (stage K).

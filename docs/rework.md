@@ -42,12 +42,15 @@ state chips, tabs inside an entity, cards.
 |---|---|---|
 | N1 | Pools | site pools for all protocols or per protocol with several ranges, `vpnPool` in groups, per-session routes, refusals with reasons ([addressing.md](addressing.md)) |
 | N2 | Routed sources | `ROUTED_SOURCES`, pools and sources in node records, NAT skipped both ways, problems for overlaps; e2e on the lab: branch ↔ dc with real addresses |
-| U0 | UI frame | `web/`, omni theme, shell, JSON API and auth, embedding, Dockerfile and Makefile |
+| U0 | UI frame | `web/`, omni theme, shell, JSON API and auth, embedding, Dockerfile and Makefile; behind an Ingress: `TRUSTED_PROXIES`, plain HTTP portal |
 | U1 | Access | Home, Problems, Sessions, Users, Journal |
 | U2 | Mesh | Map, Nodes, Links, Networks, Trace |
 | N3 | NAT in the UI | translations on every hop in Trace and checks, "seen as" and return routes on Networks, Groups and what-if |
 | U3 | The rest | Services, Firewall, Settings, Configs, user portal, sign-in; templates and htmx removed |
-| K | Kubernetes | manifest example in `deploy/k8s`, checks of the requirements in [addressing.md](addressing.md#kubernetes) |
+| K | Kubernetes | manifest example in `deploy/k8s` (Deployment with and without `hostNetwork`, LoadBalancer Service for the VPN, Ingress for the portal), checked on a cluster with Cilium and its BGP control plane against [addressing.md](addressing.md#kubernetes) |
+
+vpngw runs both on plain hosts (Docker, host network) and in Kubernetes, with
+the limits listed in [addressing.md](addressing.md#kubernetes).
 
 Each stage: tests, docs in the same commit, rollout to the lab and a check
 there.
