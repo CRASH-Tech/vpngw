@@ -97,7 +97,7 @@ func (m *Manager) query(ctx context.Context, key, method string, body []byte, ou
 	n := m.node
 	m.mu.Unlock()
 	var raw []byte
-	if key == m.PublicKey() || n == nil {
+	if key == "" || key == m.PublicKey() || n == nil { // "": this node
 		var err error
 		if raw, err = m.handleQuery(mesh.NodeRef{Name: m.SiteName()}, method, body); err != nil {
 			return err

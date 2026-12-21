@@ -127,8 +127,17 @@ func TestTraceLogin(t *testing.T) {
 	if tr.Kind != "host" || tr.Host == nil || tr.Host.Prefix != "203.0.113.0/24" || roles(tr) != "SITE1=bypassed" || len(tr.Delivery) != 0 {
 		t.Errorf("host route wins %+v", tr)
 	}
-	if _, err := m.Trace(context.Background(), m.PublicKey(), TraceQuery{Dst: "8.8.8.8", Login: "bob"}); err == nil {
+	if _, err := m.Trace(context.Background(), "", TraceQuery{Dst: "8.8.8.8", Login: "bob"}); err == nil {
 		t.Error("an unknown login")
+	}
+	// A vpnGateway naming nothing there is.
+	m.LoginSubject = func(string) (Subject, error) {
+		r, _ := policy.ParseRule("0.0.0.0/0 pin LATPROXY")
+		return Subject{Label: "carol", Key: "carol", Rules: []policy.Rule{r}}, nil
+	}
+	tr = trace(t, m, TraceQuery{Dst: "8.8.8.8", Login: "carol"})
+	if tr.Kind != "drop" || roles(tr) != "LATPROXY=down" || !strings.Contains(strings.Join(tr.Steps, " "), "LATPROXY is no node") {
+		t.Errorf("drop %+v", tr)
 	}
 }
 

@@ -166,6 +166,7 @@
       el("title", {}, g).textContent = n.name + (n.sessions ? " · " + n.sessions + " session(s)" : "") + (n.exit ? " · internet exit" : "");
     }
     if (map.time) updated.textContent = "updated " + new Date(map.time).toLocaleTimeString();
+    traceBtn.classList.toggle("primary", !!selected && selected.kind === "trace");
     renderPanel();
   }
 

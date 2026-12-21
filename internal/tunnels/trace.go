@@ -360,6 +360,9 @@ func (m *Manager) localTrace(ctx context.Context, q TraceQuery) (Trace, error) {
 	for _, n := range hop.Order {
 		c := byName[strings.ToLower(n)]
 		e := TraceExit{Node: n, Self: c.Self, Hop: nextHops[strings.ToLower(n)], Reachable: c.Up}
+		if e.Hop {
+			e.Node = ruleSpelling(rules, n)
+		}
 		switch {
 		case inUse[strings.ToLower(n)] && len(t.Shared) > 0:
 			e.Role = "shares"
@@ -382,6 +385,11 @@ func (m *Manager) localTrace(ctx context.Context, q TraceQuery) (Trace, error) {
 	switch {
 	case hop.Drop:
 		t.Kind = "drop"
+		for _, e := range t.Exits {
+			if e.Hop && !e.Reachable {
+				step("%s is no node of the mesh, and no interface or next hop of %s's host.", e.Node, p.self)
+			}
+		}
 		step("No exit is usable now: the traffic is dropped, never sent through %s's default route instead.", p.self)
 	case len(t.Shared) > 0:
 		step("Shared by %s: each client stays on one of them (by its user name, or a routed host by its address). Pick a login to see one client's.", strings.Join(t.Shared, ", "))
@@ -492,6 +500,19 @@ func (p *Planner) shared(h *Hop, byName map[string]policy.Candidate, key string)
 		return nil
 	}
 	return out
+}
+
+// ruleSpelling returns a name as the rules write it (candidates have it
+// lower-cased).
+func ruleSpelling(rules []policy.Rule, name string) string {
+	for _, r := range rules {
+		for _, n := range r.Nodes {
+			if strings.EqualFold(n, name) {
+				return n
+			}
+		}
+	}
+	return name
 }
 
 func listOr(names []string, none string) string {
