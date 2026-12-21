@@ -67,7 +67,7 @@ there.
 ## Tasks
 
 Done so far (2026-12-21): the plan, [addressing.md](addressing.md); N1; N2; U0;
-U1; U2;
+U1; U2; N3;
 OpenVPN
 with an address outside its `server` subnet checked on Linux (works, see
 *Daemons*); the test cluster and the image registry checked (below).
@@ -335,14 +335,14 @@ translations, as in [addressing.md](addressing.md#why):
    the host's default gateway: not translated by vpngw (the host or an
    upstream router must).
 
-- [ ] Model (`internal/tunnels`): `Translation{Node, Kind (dnat, overlay,
+- [x] Model (`internal/tunnels`): `Translation{Node, Kind (dnat, overlay,
       masquerade, routed, none), From, To, Why}` and `SeenAs` (the address
       the destination sees, or the range for a client without a session).
       The source of a trace: the live session's address when the login has
       one at the ingress node, else the pool it would get (group pool, else
       site pool, per protocol when they differ: one line per protocol); a
       routed host: its own address.
-- [ ] The deliver query carries the source as it arrives (`src`) and
+- [x] The deliver query carries the source as it arrives (`src`) and
       answers with the masquerade address (the host's address towards the
       destination: interface and `prefsrc` of the route, a `HostSource`
       hook in `tunnels.Manager` like `HostRoute`), whether the source is
@@ -350,16 +350,16 @@ translations, as in [addressing.md](addressing.md#why):
       routes the source back into the ingress node's interface (its source
       routes) and what the LAN routers need ("10.240.0.0/20 via
       10.210.0.1").
-- [ ] Trace (`localTrace` and the API): `translations` and `seen_as` for a
+- [x] Trace (`localTrace` and the API): `translations` and `seen_as` for a
       destination; for every way of a client (`ways`, no destination) a
       `seen_as` per route. Unit tests for each row of the table above
       (listed and not listed, own LAN, another node's network, internet,
       routed host to the internet via the host, domain proxy).
-- [ ] Session check (`check.go`, `/api/sessions/{ip}`): each destination
+- [x] Session check (`check.go`, `/api/sessions/{ip}`): each destination
       row gets `seen_as` and its translations from the same code (the
       session's real address; another node's delivery asked through the
       mesh with a short timeout, "not asked: …" when it does not answer).
-- [ ] Networks: a mesh query `nat` that a node answers with, per export,
+- [x] Networks: a mesh query `nat` that a node answers with, per export,
       the outgoing interface and the address it masquerades to, its
       `ROUTED_SOURCES`, the LAN routes they need and whether its return
       routes exist; `GET /api/mesh/networks?nat=1` asks every node in
@@ -368,29 +368,32 @@ translations, as in [addressing.md](addressing.md#why):
       "as 10.201.0.1 (masquerade at vpn-test2)" and, for routed offers, the
       return route the exporter's LAN needs; the internet notes that an
       upstream router may translate again.
-- [ ] Groups page (Access → Groups, `/ui/access/groups/{name}`), from the
+- [x] Groups page (Access → Groups, `/ui/access/groups/{name}`), from the
       groups of users with a VPN password (`AvailableLogins`): per group its
       networks (`vpnRoutes`), pool (`vpnPool`, else the site pools), DNS,
       `vpnGateway`/`vpnPolicy`, domains, members, problems (the users'
       login problems and rule problems of that group); a Networks tab: for
       each network the exit and how its clients are seen there. API `GET
       /api/groups`, `GET /api/groups/{name}`.
-- [ ] What-if (on a group page and on Trace): `user@group` or a group alone
+- [x] What-if (on a group page and on Trace): `user@group` or a group alone
       and a destination: allowed or not (which `vpnRoutes` entry), the
       exit, the translations, seen as. A group without a member here is
       traced from its claims as last seen (stored with the users); none
       known: say so.
-- [ ] UI: a translation chain component ("10.240.0.2 → 10.255.74.37 NAT at
+- [x] UI: a translation chain component ("10.240.0.2 → 10.255.74.37 NAT at
       vpn-test → 10.201.0.1 masquerade at vpn-test2", a routed hop marked as
       kept) used by Trace, the session page, Networks and the group pages;
       on the Map, a selected user's or trace's way labels the address on
       each hop. vitest for the chain text.
-- [ ] Problems (Networks): a routed offer whose delivering node has no
-      return route into the ingress node's interface for the source (the
-      replies would leave by the default route).
-- [ ] Docs: [addressing.md](addressing.md) (Trace and pages, done),
+- [x] Problems (Networks): a routed offer whose delivering node has no
+      route back into the ingress node's interface for the source. Replies
+      to the client's own connections follow the conntrack mark anyway; the
+      route matters for connections from the LAN to the sources. From the
+      records (another node announces the same addresses) on Problems, and
+      from the nodes' answers on Networks.
+- [x] Docs: [addressing.md](addressing.md) (Trace and pages, done),
       [tunnels.md](tunnels.md) (how to read "seen as").
-- [ ] Lab: the address each page claims equals what the server sees —
+- [x] Lab: the address each page claims equals what the server sees —
       whoami's `RemoteAddr` at 10.201.0.10, 10.202.0.10, 10.203.0.10 and dc
       10.210.0.10, from: an AnyConnect client of vpn-test (pool
       10.240.0.0/20: routed at vpn-test3/vpn-test4, masquerade at
@@ -399,10 +402,24 @@ translations, as in [addressing.md](addressing.md#why):
       (routed at vpn-test3/vpn-test4; its internet via vpn-test3,
       translated); Trace, the session page, Networks and a group page all
       agree with it. A group what-if for testuser@vpn-lat.
+      Done 2026-12-21: whoami agreed with the session page, Trace and
+      Networks everywhere — the AnyConnect client 10.240.0.2 of vpn-test is
+      seen as itself at 10.202.0.10, 10.203.0.10 and dc 10.210.0.10 and as
+      10.201.0.1 at vpn-test2 (NAT to 10.255.74.37 into the mesh); a client
+      10.250.0.2 of vpn-test3 as 10.202.0.1 and 10.210.0.1 (its own LANs)
+      and 10.201.0.1 / 10.203.0.1 (NAT at vpn-test3, then masquerade); the
+      branch host 10.221.0.31 as itself at vpn-test3/vpn-test4 and the dc,
+      its internet masqueraded at vpn-test3 (10.171.161.202). Networks
+      `?nat=1` names the LAN routes ("10.240.0.0/20 via 10.210.0.1"); no
+      false return problems. The group pages list vpn-lat, vpn-proxy and
+      the rest from the users' claims; the what-if testuser@vpn-lat to
+      10.201.0.10 is blocked (not in its vpnRoutes), @vpn-inet-lat to the
+      internet is dropped (no node LATPROXY4). Trace, the session page,
+      Networks and the group pages render in both themes.
 
 ### U3
 
-As in the table above; break it into tasks when N3 is done.
+As in the table above; break it into tasks (N3 is done).
 
 ### A — Automatic by default
 
