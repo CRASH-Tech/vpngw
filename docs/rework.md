@@ -592,13 +592,59 @@ today, and what A does with it.
 
 ### K — Kubernetes
 
-- [ ] Manifests in `deploy/k8s`: Deployment without and with `hostNetwork`,
-      LoadBalancer Service for the VPN ports (`externalTrafficPolicy:
-      Local`, Cilium LB IPAM pool label), Ingress for the portal, `/data` on a
-      host path (the test cluster has no StorageClass), privileged namespace.
-- [ ] Images for the cluster: Docker Hub `crashntech/vpngw` (public), test
-      tags `dev-<commit>`; never overwrite the `v*` tags.
-- [ ] Check on the test cluster: VPN through the load balancer with client
-      addresses kept, IKEv2 over NAT-T, the portal through the Ingress,
-      routed sources with `hostNetwork` and a return route to the load
-      balancer address, vpngw's marks and rules beside Cilium.
+The test cluster (2026-12-21): Talos 1.14, Kubernetes 1.37, Cilium with
+kube-proxy replacement, VXLAN (pod MTU 1450 between nodes), iptables
+masquerading of pod addresses, BGP control plane announcing `LoadBalancer`
+addresses of the `int` pool (10.172.161.16/28) to a router on each node.
+ingress-nginx (class `int`, 10.172.161.17) runs in the pod network, so the
+nodes' ports 80, 443, 500, 4500, 1194 and 444 are free for `hostNetwork`.
+The kernel has nftables, NAT, XFRM, ESP and TUN built in; `/dev/net/tun`
+exists; `ip_forward=1`, FORWARD policy ACCEPT, the Talos table `inet talos`
+is empty. Policy rules on the nodes: 9 (fwmark 0x200/0xf00), 100, 1000,
+32766. There is no DNS for new names under the lab's domain: the lab uses
+the load balancer's address (endpoints) and pinned names in the clients.
+
+- [ ] K1 Manifests in `deploy/k8s` (kustomize, `kubectl apply -k`):
+      `base/` — Namespace with Pod Security `privileged`; Deployment with
+      one replica, `strategy: Recreate`, privileged container, settings from
+      a ConfigMap and secrets as files (`<KEY>_FILE` from a Secret volume),
+      the certificate from a TLS Secret (`TLS_CERT_FILE`, `TLS_KEY_FILE`),
+      `/data` on a PersistentVolumeClaim, liveness and readiness by
+      `vpngw healthcheck`; one `LoadBalancer` Service with TCP and UDP
+      (443/tcp, 443/udp, 500/udp, 4500/udp, 1194/udp, 444/udp),
+      `externalTrafficPolicy: Local`; a ClusterIP Service for the plain HTTP
+      portal (`PORTAL_HTTP_LISTEN`) and an Ingress for the portal and the
+      panel, `TRUSTED_PROXIES` the pod range. `hostnetwork/` — the same
+      with `hostNetwork: true` and `dnsPolicy: ClusterFirstWithHostNet`.
+      `deploy/k8s/README.md`: what to edit, what each overlay is for, the
+      limits from [addressing.md](addressing.md#kubernetes).
+- [ ] K2 Lab: `deploy/k8s/lab/` — an overlay for the test cluster (the
+      pool label and a fixed address from the `int` pool, `/data` on a host
+      path with the pod pinned to a worker: no StorageClass there) and
+      `deploy.sh`: builds the image, pushes `crashntech/vpngw:dev-<commit>`
+      (never the `v*` tags), makes the Secrets from the lab's emergency
+      credentials and certificate without printing them, applies, waits.
+      The gateway `vpn-k8s` joins the lab mesh in its panel, like the
+      others.
+- [ ] K3 Pod network on the cluster: AnyConnect, OpenVPN and IKEv2 (NAT-T)
+      through the load balancer from a lab client container, sessions and
+      the journal show the client's own address; the portal and the panel
+      through the Ingress (journal: the client's address from
+      `X-Forwarded-For`); mesh links to the lab both ways (the outgoing one
+      leaves through the node's masquerading); the gateway as a source of
+      routed traffic: vpn-test3 and vpn-test4 list its pool and the dc sees
+      its clients' own addresses; a restart keeps the node key, overlay
+      address and pools (`/data`).
+- [ ] K4 `hostNetwork` on the cluster: the same checks; vpngw's table,
+      rules 15010–15999 and marks beside Cilium's (pods on the node keep
+      working, Cilium's health stays green, vpngw's stop leaves Cilium's
+      rules alone); as a destination of routed sources: a LAN host on the
+      lab network (a macvlan container) exported by `vpn-k8s` with
+      vpn-test's pool listed in `ROUTED_SOURCES`, its route back to the
+      node the pod is pinned to (the lab router is not ours, so the route
+      to the load balancer address announced by BGP is described, not
+      checked); the portal through the Ingress from the host network
+      (`TRUSTED_PROXIES` covers what the gateway sees then).
+- [ ] K5 What the checks find is fixed in vpngw (tests), and
+      [addressing.md](addressing.md#kubernetes) says what was checked and
+      how; the lab notes say how to roll out and check `vpn-k8s`.
