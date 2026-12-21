@@ -1,40 +1,32 @@
 package mesh
 
 import (
-	"errors"
 	"math/rand/v2"
-	"net/netip"
-	"os"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"vpngw/internal/mesh/ipx"
 	"vpngw/internal/mesh/keys"
-	"vpngw/internal/mesh/nat"
 	"vpngw/internal/mesh/noise"
 )
 
-// peer is a site and its current sessions: at most one it opened to us
-// (inbound) and one we opened to it (outbound). Both may be up when each side
-// dials the other; the outbound one is then used for sending.
+// peer is a neighbour: a node this one has a link with (configured), and its
+// current sessions: at most one it opened to us (inbound) and one we opened
+// to it (outbound). Both may be up when each side dials the other; the
+// outbound one is then used for sending.
 type peer struct {
 	// Fixed for the peer's lifetime: what its sessions are built on.
 	name string
 	pub  keys.PublicKey
 	psk  [32]byte
 
-	// Replaced in place when only settings sessions do not depend on change.
-	cfg  atomic.Pointer[PeerConfig]
-	natp atomic.Pointer[nat.Table] // source NAT of clients' traffic to the site; nil = off
+	cfg atomic.Pointer[PeerConfig] // replaced in place when only the interval changes
 
-	dev atomic.Pointer[devRef] // its TUN while open
-	mtu atomic.Int32           // the TUN's MTU now
-
-	rx, tx atomic.Uint64 // bytes over all its sessions so far
+	rx, tx atomic.Uint64 // bytes over all its sessions so far (transit included)
 
 	stop     chan struct{} // closed when the peer is removed or the node stops
 	stopOnce sync.Once
+	onDown   func() // called when one of its sessions closes
 
 	mu         sync.Mutex
 	in, out    *link
@@ -46,46 +38,20 @@ type peer struct {
 	created    time.Time
 }
 
-type devRef struct{ d Device }
-
 type endpointState struct {
 	lastTry, lastOK time.Time
 	err             *Reason
 	logged          time.Time // when its failure was last logged
 }
 
-func newPeer(pc *PeerConfig, tunIP [4]byte, logf func(string, ...any)) *peer {
+func newPeer(pc *PeerConfig) *peer {
 	p := &peer{name: pc.Name, pub: pc.PublicKey, psk: pc.PSK, stop: make(chan struct{}),
 		eps: make([]endpointState, len(pc.Endpoints)), created: time.Now()}
-	p.update(pc, tunIP, logf)
+	p.cfg.Store(pc)
 	return p
 }
 
 func (p *peer) conf() *PeerConfig { return p.cfg.Load() }
-
-func (p *peer) natTable() *nat.Table { return p.natp.Load() }
-
-// update applies a configuration that differs from the current one at most in
-// settings sessions do not depend on. A NAT table is kept while NAT stays on.
-func (p *peer) update(pc *PeerConfig, tunIP [4]byte, logf func(string, ...any)) {
-	switch {
-	case !pc.NAT:
-		p.natp.Store(nil)
-	case p.natp.Load() == nil:
-		t := nat.New(tunIP)
-		name := pc.Name
-		t.Warn = func(msg string) { logf("[%s] warning: %s", name, msg) }
-		p.natp.Store(t)
-	}
-	p.cfg.Store(pc)
-}
-
-func (p *peer) device() Device {
-	if r := p.dev.Load(); r != nil {
-		return r.d
-	}
-	return nil
-}
 
 // active returns the session to send through, preferring the outbound one.
 func (p *peer) active() *link {
@@ -162,8 +128,7 @@ func (p *peer) attempt(i int, why *Reason) bool {
 	return log
 }
 
-// shutdown stops the peer for good: its dial loop ends, its sessions close
-// and its TUN is removed.
+// shutdown stops the peer for good: its dial loop ends and its sessions close.
 func (p *peer) shutdown() {
 	p.stopOnce.Do(func() { close(p.stop) })
 	p.mu.Lock()
@@ -173,9 +138,6 @@ func (p *peer) shutdown() {
 		if l != nil {
 			l.closeWith(nil)
 		}
-	}
-	if r := p.dev.Swap(nil); r != nil {
-		r.d.Close()
 	}
 }
 
@@ -188,33 +150,11 @@ func (p *peer) stopped() bool {
 	}
 }
 
-// send queues a packet read from the site's TUN. Packets are dropped while no
-// session is up.
-func (p *peer) send(pkt []byte, tunIP [4]byte) {
-	l := p.active()
-	if l == nil {
-		return
-	}
-	// Clients' traffic first takes the node address (NAT), which is then
-	// translated to the address the site assigned to us, like the node's own.
-	if nt := p.natTable(); nt != nil && !nt.Out(pkt) {
-		return
-	}
-	if l.localIP != 0 {
-		ipx.RewriteSrc4(pkt, tunIP, ip4(l.localIP))
-	}
-	ipx.ClampMSS(pkt, uint16(l.mss.Load()))
-	select {
-	case l.queue <- pkt:
-	default:
-		// Backpressure: drop rather than stall the TUN reader.
-	}
-}
-
 // session is what a link needs from a stream Session, a dialed PacketConn or
 // an accepted PacketSession.
 type session interface {
 	WritePacket(pkt []byte) error
+	WriteFrame(hdr [noise.FrameHeader]byte, pkt []byte) error
 	WriteControl(msg []byte, size int) error
 	WriteKeepalive() error
 	RunCover(maxInterval time.Duration, maxJunk int, stop <-chan struct{})
@@ -222,41 +162,48 @@ type session interface {
 	SetMaxPayload(n int)
 }
 
-// link is one established session with a site.
+// outPkt is a packet queued on a link: a plain one for the neighbour itself,
+// or a frame for a node behind it (hdr set).
+type outPkt struct {
+	pkt   []byte
+	frame bool
+	hdr   [noise.FrameHeader]byte
+}
+
+// link is one established session with a neighbour.
 type link struct {
 	p         *peer
 	outbound  bool
 	endpoint  int // index of the endpoint dialled (outbound links)
 	transport string
-	version   int // the site's protocol version
+	version   int // the neighbour's protocol version
 	mtu       int // negotiated in the handshake
 	sess      session
 	closeFn   func() // releases the transport; may be nil
 
-	// localIP is the tunnel address the site assigned to us (outbound links;
-	// 0 = none): our node address is translated to it and back.
-	localIP uint32
+	// eff is the largest packet the link carries now: mtu, or less when the
+	// path MTU search found less.
+	eff atomic.Int32
 
-	// mss caps the MSS of TCP handshakes through the link so segments fit.
-	mss atomic.Uint32
+	probe *prober
 
-	probe *prober // nil: the site has no control messages (version 1)
-
-	queue chan []byte
+	queue chan outPkt
 	done  chan struct{}
 	once  sync.Once
 	why   atomic.Pointer[Reason] // why it was closed
 
 	lastSeen atomic.Int64 // unix nanos of the last datagram (accepted udp links)
 
-	remote string    // the site's address
+	remote string    // the neighbour's address
 	since  time.Time // when the session was established
 	rx, tx atomic.Uint64
-	lastRx atomic.Int64 // unix nanos of the last packet from the site
+	lastRx atomic.Int64 // unix nanos of the last packet from the neighbour
 }
 
 func (n *Node) newLink(p *peer, outbound bool, sess session, transport string, ver, mtu int) *link {
 	sess.SetMaxPad(n.cfg.MaxPad)
+	// Padding never takes a record past the link MTU: frames fit too, as
+	// the nodes behind a neighbour get an MTU smaller by the frame header.
 	sess.SetMaxPayload(mtu)
 	l := &link{
 		p:         p,
@@ -265,33 +212,38 @@ func (n *Node) newLink(p *peer, outbound bool, sess session, transport string, v
 		version:   ver,
 		mtu:       mtu,
 		sess:      sess,
-		queue:     make(chan []byte, 512),
+		queue:     make(chan outPkt, 512),
 		done:      make(chan struct{}),
 		since:     time.Now(),
 	}
-	l.mss.Store(uint32(mtu - 40))
-	if ver >= 2 {
-		l.probe = newProber(l.since, n.cfg.ProbeInterval, mtu, transport == UDP)
-	}
+	l.eff.Store(int32(mtu))
+	l.probe = newProber(l.since, n.cfg.ProbeInterval, mtu, transport == UDP)
 	return l
 }
 
 // startLink runs the link's writer, its cover traffic (which also keeps NAT
-// bindings alive) and its prober until it is closed, and sizes the site's
-// TUN for it.
+// bindings alive) and its prober until it is closed, and starts the
+// exchange of records with the neighbour.
 func (n *Node) startLink(l *link) {
 	go func() {
 		for {
 			select {
 			case <-l.done:
 				return
-			case pkt := <-l.queue:
-				if err := l.sess.WritePacket(pkt); err != nil {
+			case o := <-l.queue:
+				var err error
+				if o.frame {
+					err = l.sess.WriteFrame(o.hdr, o.pkt)
+				} else {
+					err = l.sess.WritePacket(o.pkt)
+				}
+				if err != nil {
 					l.closeWith(&Reason{Kind: "error", Text: "send failed: " + err.Error()})
 					return
 				}
-				l.tx.Add(uint64(len(pkt)))
-				l.p.tx.Add(uint64(len(pkt)))
+				size := uint64(len(o.pkt))
+				l.tx.Add(size)
+				l.p.tx.Add(size)
 			}
 		}
 	}()
@@ -304,10 +256,17 @@ func (n *Node) startLink(l *link) {
 	} else {
 		go plainKeepalive(l.sess, interval, l.done)
 	}
-	if l.probe != nil {
-		go n.runProber(l)
+	go n.runProber(l)
+	n.linkUp(l)
+}
+
+// enqueue queues a packet on the link; dropped when the queue is full
+// (backpressure: the TUN reader must not stall).
+func (l *link) enqueue(o outPkt) {
+	select {
+	case l.queue <- o:
+	default:
 	}
-	n.sizeDevice(l.p, l.mtu)
 }
 
 func (l *link) closeWith(why *Reason) {
@@ -319,6 +278,9 @@ func (l *link) closeWith(why *Reason) {
 		l.p.detach(l, why)
 		if l.closeFn != nil {
 			l.closeFn()
+		}
+		if l.p.onDown != nil {
+			l.p.onDown()
 		}
 	})
 }
@@ -348,57 +310,42 @@ func plainKeepalive(sess session, interval time.Duration, stop <-chan struct{}) 
 	}
 }
 
-// receive handles a record from the site: an IP packet goes to its TUN, a
-// control message is answered or recorded.
+// receive handles a record from a neighbour: a packet from it, a frame from
+// or for another node, or a control message.
 func (n *Node) receive(l *link, kind noise.Kind, data []byte) {
 	switch kind {
 	case noise.KindIP:
-		n.deliver(l, data)
+		l.rx.Add(uint64(len(data)))
+		l.p.rx.Add(uint64(len(data)))
+		l.lastRx.Store(time.Now().UnixNano())
+		if r := n.remotes.Load().byKey[l.p.pub]; r != nil {
+			n.deliver(r, data)
+		}
+	case noise.KindFrame:
+		l.rx.Add(uint64(len(data)))
+		l.p.rx.Add(uint64(len(data)))
+		l.lastRx.Store(time.Now().UnixNano())
+		n.frame(data)
 	case noise.KindControl:
 		n.control(l, data)
 	}
 }
 
-// deliver writes a packet from the site to its TUN. Which sources a site may
-// use and what it may reach is up to the host's firewall (per interface).
-func (n *Node) deliver(l *link, pkt []byte) {
-	if ipx.Version(pkt) != 4 || len(pkt) < 20 {
+// control answers a probe or records the answer to ours, and handles the
+// exchange of records.
+func (n *Node) control(l *link, msg []byte) {
+	if len(msg) == 0 {
 		return
 	}
-	l.rx.Add(uint64(len(pkt)))
-	l.p.rx.Add(uint64(len(pkt)))
-	l.lastRx.Store(time.Now().UnixNano())
-	if l.localIP != 0 {
-		ipx.RewriteDst4(pkt, ip4(l.localIP), n.tunIP)
-	}
-	if nt := l.p.natTable(); nt != nil {
-		nt.In(pkt)
-	}
-	dev := l.p.device()
-	if dev == nil {
-		return // the interface could not be created (logged)
-	}
-	ipx.ClampMSS(pkt, uint16(l.mss.Load()))
-	if n.flows != nil {
-		n.flows.Seen(pkt, "from "+l.p.name)
-	}
-	if _, err := dev.Write(pkt); err != nil && !errors.Is(err, os.ErrClosed) {
-		n.cfg.Logf("[%s] tun write: %v", l.p.name, err)
-	}
-}
-
-// control answers a probe or records the answer to ours.
-func (n *Node) control(l *link, msg []byte) {
-	m, ok := decodeProbe(msg)
-	if !ok {
-		return // a message of a newer version
-	}
-	switch m.typ {
-	case msgPing:
-		m.typ = msgPong
-		_ = l.sess.WriteControl(m.encode(), 0)
-	case msgPong:
-		if l.probe == nil {
+	switch msg[0] {
+	case msgPing, msgPong:
+		m, ok := decodeProbe(msg)
+		if !ok {
+			return
+		}
+		if m.typ == msgPing {
+			m.typ = msgPong
+			_ = l.sess.WriteControl(m.encode(), 0)
 			return
 		}
 		now := time.Now()
@@ -407,11 +354,19 @@ func (n *Node) control(l *link, msg []byte) {
 		} else {
 			l.probe.pong(m.seq, time.Unix(0, m.sent), now)
 		}
+	case msgRecord:
+		n.gotRecord(l, msg[1:])
+	case msgSummary:
+		n.gotSummary(l, msg[1:])
+	case msgRequest:
+		n.gotRequest(l, msg[1:])
+	default:
+		// A message of a newer version.
 	}
 }
 
 // runProber probes the link until it closes: it drops a link that stopped
-// answering and lowers the TUN's MTU when the path carries less.
+// answering and shrinks what the link carries when the path carries less.
 func (n *Node) runProber(l *link) {
 	t := time.NewTimer(jitter(n.cfg.ProbeInterval))
 	defer t.Stop()
@@ -437,18 +392,16 @@ func (n *Node) runProber(l *link) {
 			_ = l.sess.WriteControl(probeMsg{typ: msgPing, seq: seq, sent: now.UnixNano(), size: uint16(size)}.encode(), size)
 		}
 		if pm := l.probe.pathMTU(); pm != 0 {
-			mtu := min(pm, l.mtu)
-			if uint32(mtu-40) != l.mss.Load() {
-				if mtu < l.mtu {
-					n.cfg.Logf("[%s] the path carries %d-byte packets, less than the MTU %d: lowering the tunnel MTU", l.p.name, mtu, l.mtu)
+			eff := min(pm, l.mtu)
+			if int32(eff) != l.eff.Load() {
+				if eff < l.mtu {
+					n.cfg.Logf("[%s] the path carries %d-byte packets, less than the MTU %d: lowering the tunnel MTU", l.p.name, eff, l.mtu)
 				} else {
-					n.cfg.Logf("[%s] the path carries the full MTU %d again", l.p.name, mtu)
+					n.cfg.Logf("[%s] the path carries the full MTU %d again", l.p.name, eff)
 				}
-				l.mss.Store(uint32(mtu - 40))
-				l.sess.SetMaxPayload(mtu)
-				if l.p.active() == l {
-					n.sizeDevice(l.p, mtu)
-				}
+				l.eff.Store(int32(eff))
+				l.sess.SetMaxPayload(eff)
+				n.kick()
 			}
 		}
 	}
@@ -459,28 +412,8 @@ func jitter(d time.Duration) time.Duration {
 	return d*3/4 + time.Duration(rand.Int64N(int64(d)/2+1))
 }
 
-// sizeDevice sets the site's TUN MTU, if it differs.
-func (n *Node) sizeDevice(p *peer, mtu int) {
-	dev := p.device()
-	if dev == nil || int(p.mtu.Load()) == mtu {
-		return
-	}
-	if err := dev.SetMTU(mtu); err != nil {
-		n.cfg.Logf("[%s] interface MTU: %v", p.name, err)
-		return
-	}
-	p.mtu.Store(int32(mtu))
-}
-
 func ip4(v uint32) [4]byte { return [4]byte{byte(v >> 24), byte(v >> 16), byte(v >> 8), byte(v)} }
 
 func u32(a [4]byte) uint32 {
 	return uint32(a[0])<<24 | uint32(a[1])<<16 | uint32(a[2])<<8 | uint32(a[3])
-}
-
-func addrU32(a netip.Addr) uint32 {
-	if !a.Is4() {
-		return 0
-	}
-	return u32(a.As4())
 }

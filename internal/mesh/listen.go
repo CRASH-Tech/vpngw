@@ -14,9 +14,9 @@ import (
 	"vpngw/internal/mesh/transport"
 )
 
-// authorizer admits configured sites by public key; the site is stored in
-// *matched. The response tells it the tunnel address it is handed (if any),
-// this node's address, MTU and protocol version.
+// authorizer admits configured neighbours by public key; the neighbour is
+// stored in *matched. The response tells it this node's name, MTU and
+// protocol version.
 func (n *Node) authorizer(matched **peer) noise.Authorizer {
 	return func(pub keys.PublicKey) (psk [32]byte, response []byte, ok bool) {
 		p := n.set.Load().byKey[pub]
@@ -24,12 +24,7 @@ func (n *Node) authorizer(matched **peer) noise.Authorizer {
 			return psk, nil, false
 		}
 		*matched = p
-		clientIP := ""
-		if ip := p.conf().IP; ip.IsValid() {
-			clientIP = ip.String()
-		}
-		return p.psk, marshal(serverHello{ClientIP: clientIP, ServerIP: n.cfg.Address.Addr().String(), Subnet: n.tunNet,
-			MTU: n.cfg.MTU, Version: ProtocolVersion, Name: n.cfg.Name, Pad: randBytes(200)}), true
+		return p.psk, marshal(serverHello{MTU: n.cfg.MTU, Version: ProtocolVersion, Name: n.cfg.Name, Pad: randBytes(200)}), true
 	}
 }
 
@@ -40,6 +35,10 @@ func (n *Node) accepted(p *peer, sess session, ep Endpoint, remote string, paylo
 	h, err := parseClientHello(payload)
 	if err != nil {
 		n.rejects.add(n.cfg.Logf, remote, ep.Transport, "hello", "hello refused: "+err.Error(), p.pub)
+		return nil
+	}
+	if v := version(h.Version); v < ProtocolVersion {
+		n.rejects.add(n.cfg.Logf, remote, ep.Transport, "version", versionError(v).Text, p.pub)
 		return nil
 	}
 	l := n.newLink(p, false, sess, ep.Transport, version(h.Version), linkMTU(n.cfg.MTU, h.MTU))
@@ -276,7 +275,7 @@ type Reject struct {
 	First, Last time.Time
 	From        string // host
 	Transport   string
-	Kind        string // unknown_key, wrong_node_key, hello
+	Kind        string // unknown_key, wrong_node_key, hello, version
 	Reason      string
 	Key         string // the site's public key, when known
 	Count       int

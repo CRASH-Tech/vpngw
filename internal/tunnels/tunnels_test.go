@@ -14,21 +14,26 @@ import (
 	"vpngw/internal/store"
 )
 
-func newManager(t *testing.T) *Manager {
+func newManager(t *testing.T, settings ...string) *Manager {
 	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
 	box, _ := secret.NewBox(secret.RandomBytes(32))
-	cfg := config.NewFromMap(map[string]string{"VPN_HOSTNAME": "vpn.example.com", "TUNNEL_ADDRESS": "10.255.250.1/32"})
-	return &Manager{Cfg: cfg, Store: st, Box: box}
+	env := map[string]string{"VPN_HOSTNAME": "vpn.example.com", "TUNNEL_ADDRESS": "10.255.250.1"}
+	for i := 0; i+1 < len(settings); i += 2 {
+		env[settings[i]] = settings[i+1]
+	}
+	return &Manager{Cfg: config.NewFromMap(env), Store: st, Box: box}
 }
 
 func pub(t *testing.T) string {
 	k, _ := keys.GeneratePrivateKey()
 	return k.Public().String()
 }
+
+func pfx(s string) netip.Prefix { return netip.MustParsePrefix(s) }
 
 func TestIfaceName(t *testing.T) {
 	for in, want := range map[string]string{"lat": "gp-lat", "DC_Riga": "gp-dc-riga", "very-long-site-name": "gp-very-long-si"} {
@@ -38,155 +43,166 @@ func TestIfaceName(t *testing.T) {
 	}
 }
 
-func TestPeersAndRoutes(t *testing.T) {
-	m := newManager(t)
+func TestPeers(t *testing.T) {
+	m := newManager(t, "TUNNEL_PSK", "default-psk")
 	t.Setenv("TUNNEL_PEER_ENVDC_PUBLIC_KEY", pub(t))
-	t.Setenv("TUNNEL_PEER_ENVDC_SUBNETS", "10.7.0.0/16, 10.8.0.0/24")
-	t.Setenv("TUNNEL_PEER_ENVDC_EXIT", "true")
-	pools := []netip.Prefix{netip.MustParsePrefix("10.250.0.0/16")}
-	p := Peer{Name: "lat", PublicKey: pub(t), Endpoint: "203.0.113.10:444", PSK: "secret", NAT: true,
-		Subnets: []netip.Prefix{netip.MustParsePrefix("10.6.0.0/16")}, Source: "admin"}
-	if err := m.Validate(p, pools); err != nil {
+	p := Peer{Name: "lat", PublicKey: pub(t), Endpoint: "203.0.113.10:444", PSK: "secret", Source: "admin"}
+	if err := m.Validate(p); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.Save(p); err != nil {
 		t.Fatal(err)
 	}
 	peers := m.Peers()
-	if len(peers) != 2 || peers[0].Source != "env" || !peers[0].NAT || !peers[0].Exit || peers[1].PSK != "secret" {
+	if len(peers) != 2 || peers[0].Source != "env" || peers[1].PSK != "secret" {
 		t.Fatalf("peers %+v", peers)
 	}
-	// ENVDC connects to us: it gets an automatic address, routed back to it.
-	if a := peers[0].Address.String(); a != "10.255.250.2" || !peers[0].AutoAddress || peers[1].Address.IsValid() {
-		t.Fatalf("addresses %v %v", peers[0].Address, peers[1].Address)
-	}
-	routes := m.Routes()
-	if len(routes) != 4 || routes[0].Prefix.String() != "10.255.250.2/32" || routes[1].Prefix.String() != "10.6.0.0/16" || routes[1].Dev != "gp-lat" {
-		t.Fatalf("routes %+v", routes)
-	}
-	if f, ok := m.Find("LAT"); !ok || f.Interface() != "gp-lat" {
-		t.Fatal("find by name is case-insensitive")
-	}
-	if f, ok := m.Find("GP-LAT"); !ok || f.Name != "lat" {
-		t.Fatal("vpnGateway may name the interface too")
-	}
-	// Conversion for the node: own interface, handed-out address, PSK
-	// (TUNNEL_PSK by default), endpoints with the default transport.
+	// For the node: interface, PSK (TUNNEL_PSK by default), endpoints with
+	// the default transport.
 	mp := m.meshPeers(peers)
-	if mp[0].Interface != "gp-envdc" || mp[0].IP.String() != "10.255.250.2" || mp[1].IP.IsValid() ||
-		mp[1].PSK != mesh.DerivePSK("secret") || mp[0].PSK != mesh.DerivePSK("") ||
+	if mp[0].Interface != "gp-envdc" || mp[0].PSK != mesh.DerivePSK("default-psk") || mp[1].PSK != mesh.DerivePSK("secret") ||
 		len(mp[1].Endpoints) != 1 || mp[1].Endpoints[0] != (mesh.Endpoint{Transport: "udp", Addr: "203.0.113.10:444"}) {
 		t.Fatalf("mesh peers %+v", mp)
 	}
-	// Several endpoints, each with its transport or the site's default.
 	multi := Peer{Name: "multi", PublicKey: pub(t), Endpoint: "dc.example.com:444, tls://dc2.example.com:8444", Transport: "aead"}
-	if err := m.Validate(multi, pools); err != nil {
+	if err := m.Validate(multi); err != nil {
 		t.Fatal(err)
 	}
 	if eps, _ := multi.Endpoints("udp"); len(eps) != 2 || eps[0].Transport != "aead" || eps[1] != (mesh.Endpoint{Transport: "tls", Addr: "dc2.example.com:8444"}) {
 		t.Fatalf("endpoints %+v", eps)
 	}
-	// Disabled sites are not given to the node.
 	if len(m.meshPeers([]Peer{{Name: "off", PublicKey: pub(t), Disabled: true}})) != 0 {
 		t.Fatal("disabled site given to the node")
 	}
-
-	bad := []Peer{
-		{Name: "x y", PublicKey: pub(t), Subnets: p.Subnets},
-		{Name: "dup", PublicKey: pub(t), Subnets: []netip.Prefix{netip.MustParsePrefix("10.6.0.0/16")}},
-		{Name: "pool", PublicKey: pub(t), Subnets: []netip.Prefix{netip.MustParsePrefix("10.250.1.0/24")}},
-		{Name: "envdc", PublicKey: pub(t), Exit: true},
-		{Name: "own", PublicKey: pub(t), Address: netip.MustParseAddr("10.255.250.1")},
-		{Name: "out", PublicKey: pub(t), Endpoint: "203.0.113.11:444", Address: netip.MustParseAddr("10.255.250.9")},
-		{Name: "all", PublicKey: pub(t), Subnets: []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}},
-		{Name: "key", PublicKey: "bad", Exit: true},
+	for _, b := range []Peer{
+		{Name: "x y", PublicKey: pub(t)},
+		{Name: "envdc", PublicKey: pub(t)},
+		{Name: "dup", PublicKey: p.PublicKey},
+		{Name: "key", PublicKey: "bad"},
+		{Name: "self", PublicKey: m.PublicKey()},
 		{Name: "ep", PublicKey: pub(t), Endpoint: "dc.example.com"},
 		{Name: "ep2", PublicKey: pub(t), Endpoint: "quic://dc.example.com:444"},
 		{Name: "ep3", PublicKey: pub(t), Endpoint: ":444"},
-	}
-	for _, b := range bad {
-		if err := m.Validate(b, pools); err == nil {
-			t.Errorf("peer %q must be rejected", b.Name)
+	} {
+		if err := m.Validate(b); err == nil {
+			t.Errorf("site %q must be rejected", b.Name)
 		}
-	}
-	// A plain incoming site needs nothing but a key.
-	if err := m.Validate(Peer{Name: "plain", PublicKey: pub(t)}, pools); err != nil {
-		t.Fatal(err)
 	}
 }
 
-func TestAddressesAndAllowances(t *testing.T) {
-	m := newManager(t)
-	for _, p := range []Peer{
-		{Name: "a", PublicKey: pub(t), Allow: []netip.Prefix{netip.MustParsePrefix("10.6.0.0/16")}},
-		{Name: "b", PublicKey: pub(t), Address: netip.MustParseAddr("10.255.250.2")},
-		{Name: "c", PublicKey: pub(t), Endpoint: "203.0.113.12:444", Allow: []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}},
-	} {
-		if err := m.Save(p); err != nil {
-			t.Fatal(err)
+// Routes, exits and allowances come from the mesh's nodes.
+func TestRoutingFromNodes(t *testing.T) {
+	m := newManager(t, "TUNNEL_EXPORTS", "10.1.0.0/16 0.0.0.0/0", "TUNNEL_EXPORT_ACL", "SITE1 SITE3")
+	m.nodes = func() []mesh.NodeStatus {
+		return []mesh.NodeStatus{
+			{Name: "vpn", Self: true, Exports: []netip.Prefix{pfx("10.1.0.0/16"), pfx("0.0.0.0/0")}},
+			{Name: "SITE1", Iface: "gp-site1", Reachable: true, Cost: 30, AllowsUs: true, Exit: true, Addr: netip.MustParseAddr("10.255.7.1"),
+				Exports: []netip.Prefix{pfx("10.201.0.0/24"), pfx("10.200.0.0/24"), pfx("0.0.0.0/0")}},
+			{Name: "SITE2", Iface: "gp-site2", Reachable: true, Cost: 20, AllowsUs: true,
+				Exports: []netip.Prefix{pfx("10.202.0.0/24"), pfx("10.200.0.0/24"), pfx("10.1.0.0/16")}},
+			{Name: "SITE3", Iface: "gp-site3", Reachable: false, AllowsUs: true, Exports: []netip.Prefix{pfx("10.203.0.0/24")}},
+			{Name: "SITE4", Iface: "gp-site4", Reachable: true, AllowsUs: false, Exit: true, Exports: []netip.Prefix{pfx("10.204.0.0/24")}},
 		}
 	}
-	addr := func() map[string]string {
-		out := map[string]string{}
-		for _, p := range m.Peers() {
-			out[p.Name] = p.Address.String()
+	got := map[string]string{}
+	for _, r := range m.Routes() {
+		if r.Overlay {
+			if r.Prefix != pfx("10.255.7.1/32") || r.Dev != "gp-site1" {
+				t.Errorf("overlay route %+v", r)
+			}
+			continue
 		}
-		return out
+		got[r.Prefix.String()] = r.Peer + "/" + r.Dev + "/" + strings.Join(r.Others, ",")
+		if r.Prefix.String() == "10.203.0.0/24" && r.Reachable {
+			t.Error("SITE3 is unreachable")
+		}
 	}
-	got := addr()
-	if got["a"] != "10.255.250.3" || got["b"] != "10.255.250.2" || got["c"] != "invalid IP" {
-		t.Fatalf("addresses %v", got)
+	want := map[string]string{
+		"10.201.0.0/24": "SITE1/gp-site1/",
+		"10.202.0.0/24": "SITE2/gp-site2/",
+		"10.200.0.0/24": "SITE2/gp-site2/SITE1", // the cheaper one
+		"10.203.0.0/24": "SITE3/gp-site3/",      // unreachable: kept, its traffic is dropped
 	}
-	if again := addr(); again["a"] != got["a"] {
-		t.Fatal("automatic addresses must be stable")
+	if len(got) != len(want) {
+		t.Fatalf("routes %v", got)
 	}
-	al := m.Allowances()
-	if len(al) != 2 || al[0].Dev != "gp-a" || al[1].Prefix.Bits() != 0 {
-		t.Fatalf("allowances %+v", al)
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("route %s = %q, want %q", k, got[k], v)
+		}
+	}
+	if e := m.Exits(); len(e) != 1 || e[0] != "SITE1" {
+		t.Fatalf("exits %v (SITE4 does not admit us)", e)
+	}
+	if f, ok := m.Find("gp-site1"); !ok || f.Name != "SITE1" || !f.Exit || !f.Reachable {
+		t.Fatalf("find by interface: %+v", f)
+	}
+	if f, ok := m.Find("site2"); !ok || f.Exit {
+		t.Fatalf("SITE2 is no exit: %+v", f)
+	}
+	if _, ok := m.Find("vpn"); ok {
+		t.Fatal("this node is not a gateway target")
+	}
+	// Our exports, for the nodes our ACL admits; the exit gives the
+	// internet, not the private networks we did not export.
+	allow := map[string]bool{}
+	for _, a := range m.Allowances() {
+		allow[a.Dev+" "+a.Prefix.String()] = true
+	}
+	for _, want := range []string{"gp-site1 10.1.0.0/16", "gp-site1 8.0.0.0/7", "gp-site1 11.0.0.0/8", "gp-site1 192.0.0.0/9", "gp-site3 10.1.0.0/16"} {
+		if !allow[want] {
+			t.Errorf("allowances lack %s: %v", want, allow)
+		}
+	}
+	for _, not := range []string{"gp-site2 10.1.0.0/16", "gp-site1 0.0.0.0/0", "gp-site1 10.0.0.0/8", "gp-site1 192.168.0.0/16", "gp-site1 172.16.0.0/12"} {
+		if allow[not] {
+			t.Errorf("allowances have %s", not)
+		}
+	}
+	for _, a := range m.Allowances() {
+		for _, p := range privateNets {
+			if a.Prefix.Overlaps(p) && a.Prefix != pfx("10.1.0.0/16") {
+				t.Errorf("%s overlaps the private %s", a.Prefix, p)
+			}
+		}
+	}
+	if ln := m.LocalNetworks(); len(ln) != 1 || ln[0] != pfx("10.1.0.0/16") {
+		t.Fatalf("local networks %v", ln)
 	}
 }
 
 func TestNodeAddress(t *testing.T) {
 	m := newManager(t)
-	if a, auto := m.NodeAddress(); a.String() != "10.255.250.1/32" || auto {
-		t.Fatalf("explicit address %v %v", a, auto)
-	}
 	m.Cfg = config.NewFromMap(map[string]string{})
-	if a, auto := m.NodeAddress(); a.String() != "10.255.250.1/32" || !auto {
-		t.Fatalf("connect-only default %v", a)
-	}
-	m.Cfg = config.NewFromMap(map[string]string{"TUNNEL_LISTEN": "0.0.0.0:444"})
 	a, auto := m.NodeAddress()
-	if !auto || a.Bits() != 32 || a.Addr().As4()[0] != 10 || a.Addr().As4()[1] != 255 || a.Addr().As4()[3] != 1 {
+	if !auto || a.Bits() != 32 || a.Addr().As4()[0] != 10 || a.Addr().As4()[1] != 255 || a.Addr().As4()[3] == 0 || a.Addr().As4()[3] == 255 {
 		t.Fatalf("automatic address %v", a)
 	}
 	if b, _ := m.NodeAddress(); b != a {
 		t.Fatal("automatic address must be stable")
 	}
+	m.Cfg = config.NewFromMap(map[string]string{"TUNNEL_ADDRESS": "10.255.9.9/32"})
+	if a, auto := m.NodeAddress(); auto || a.String() != "10.255.9.9/32" {
+		t.Fatalf("set address %v", a)
+	}
 }
 
-func TestNodeKeyPersisted(t *testing.T) {
-	m := newManager(t)
-	k1 := m.PublicKey()
-	if k1 == "" || m.PublicKey() != k1 {
-		t.Fatal("generated key must persist")
-	}
+func TestNodeConfig(t *testing.T) {
+	m := newManager(t, "TUNNEL_LISTEN", "0.0.0.0:444, tls://:8444", "TUNNEL_EXPORTS", "10.1.0.0/16", "NODE_NAME", "GW-1")
 	cfg, err := m.nodeConfig()
-	if err != nil || cfg.Address.String() != "10.255.250.1/32" || len(cfg.Listen) != 0 || cfg.DeadAfter != 5*time.Second {
+	if err != nil || cfg.Address.String() != "10.255.250.1/32" || len(cfg.Listen) != 2 || cfg.DeadAfter != 5*time.Second ||
+		cfg.Name != "GW-1" || len(cfg.Exports) != 1 || len(cfg.Public) != 2 || cfg.Public[1] != "tls://vpn.example.com:8444" {
 		t.Fatalf("node config %+v %v", cfg, err)
 	}
-	m.Cfg = config.NewFromMap(map[string]string{"VPN_HOSTNAME": "vpn.example.com", "TUNNEL_ADDRESS": "10.255.250.1/32",
-		"TUNNEL_LISTEN": "0.0.0.0:444, tls://:8444"})
-	if cfg, err := m.nodeConfig(); err != nil || len(cfg.Listen) != 2 || cfg.Listen[1] != (mesh.Endpoint{Transport: "tls", Addr: "0.0.0.0:8444"}) {
-		t.Fatalf("listeners %+v %v", cfg.Listen, err)
-	}
-	rc := m.RemoteConfig(Peer{Name: "lat", NAT: true, Subnets: []netip.Prefix{netip.MustParsePrefix("10.20.0.0/16")},
-		Allow: []netip.Prefix{netip.MustParsePrefix("10.6.0.0/16"), netip.MustParsePrefix("0.0.0.0/0")}})
-	for _, want := range []string{"TUNNEL_PEER_VPN_ENDPOINT: \"udp://vpn.example.com:444, tls://vpn.example.com:8444\"\n", "TUNNEL_PEER_VPN_SUBNETS: 10.6.0.0/16\n",
-		"TUNNEL_PEER_VPN_EXIT: true", "TUNNEL_PEER_VPN_ALLOW: 10.20.0.0/16\n", "TUNNEL_PSK: \"<the shared PSK>\"\n"} {
+	rc := m.RemoteConfig(Peer{Name: "lat"})
+	for _, want := range []string{`TUNNEL_PEER_GW_1_PUBLIC_KEY: ` + m.PublicKey(), `TUNNEL_PEER_GW_1_ENDPOINT: "udp://vpn.example.com:444, tls://vpn.example.com:8444"`,
+		"TUNNEL_PSK: \"<the shared PSK>\"\n", "TUNNEL_EXPORTS"} {
 		if !strings.Contains(rc, want) {
 			t.Errorf("remote config lacks %q:\n%s", want, rc)
 		}
+	}
+	if strings.Contains(rc, "SUBNETS") || strings.Contains(rc, "ALLOW") {
+		t.Errorf("remote config mirrors networks:\n%s", rc)
 	}
 }
 
@@ -208,36 +224,34 @@ func TestRegenerateKey(t *testing.T) {
 }
 
 func TestCheckEnv(t *testing.T) {
-	m := newManager(t)
-	pools := []netip.Prefix{netip.MustParsePrefix("10.250.0.0/16")}
+	pools := []netip.Prefix{pfx("10.250.0.0/16")}
 	key := pub(t)
 	t.Setenv("TUNNEL_PEER_GOOD_PUBLIC_KEY", key)
-	t.Setenv("TUNNEL_PEER_GOOD_SUBNETS", "10.4.0.0/16")
-	t.Setenv("TUNNEL_PEER_GOOD_EXIT", "true")
-	if p := append(CheckEnv(m.Cfg, pools), m.CheckTransitGateway()...); len(p) != 0 {
+	t.Setenv("TUNNEL_PEER_GOOD_ENDPOINT", "dc.example.com:444")
+	cfg := config.NewFromMap(map[string]string{"TUNNEL_EXPORTS": "10.1.0.0/16 0.0.0.0/0"})
+	if p := CheckEnv(cfg, pools); len(p) != 0 {
 		t.Fatalf("valid environment: %v", p)
 	}
-	t.Setenv("TUNNEL_PEER_ALL_PUBLIC_KEY", pub(t))
-	t.Setenv("TUNNEL_PEER_ALL_SUBNETS", "10.6.0.0/16 0.0.0.0/0")
 	t.Setenv("TUNNEL_PEER_DUP_PUBLIC_KEY", key)
 	t.Setenv("TUNNEL_PEER_BAD_PUBLIC_KEY", "nope")
-	t.Setenv("TUNNEL_PEER_BAD_EXIT", "yes")
+	t.Setenv("TUNNEL_PEER_BAD_DISABLED", "yes")
 	t.Setenv("TUNNEL_PEER_BAD_KEEPALIVE", "-1")
-	t.Setenv("TUNNEL_PEER_POOL_PUBLIC_KEY", pub(t))
-	t.Setenv("TUNNEL_PEER_POOL_SUBNETS", "10.250.1.0/24")
-	t.Setenv("TUNNEL_PEER_GOOD_SUBNET", "10.5.0.0/16")
+	t.Setenv("TUNNEL_PEER_GOOD_ENDPONT", "x:1")
+	t.Setenv("TUNNEL_PEER_GOOD_SUBNETS", "10.4.0.0/16")
+	t.Setenv("TUNNEL_PEER_GOOD_EXIT", "true")
 	t.Setenv("TUNNEL_PEER_NOKEY_ENDPOINT", "dc.example.com:444")
-	m.Cfg = config.NewFromMap(map[string]string{"TUNNEL_ADDRESS": "10.255.250.1/32", "TUNNEL_TRANSIT_GATEWAY": "NOPE", "TUNNEL_LISTEN": "0.0.0.0"})
-	all := strings.Join(append(CheckEnv(m.Cfg, pools), m.CheckTransitGateway()...), "\n")
+	cfg = config.NewFromMap(map[string]string{"TUNNEL_LISTEN": "0.0.0.0", "TUNNEL_EXPORTS": "10.250.1.0/24", "TUNNEL_ADDRESS": "nope"})
+	all := strings.Join(CheckEnv(cfg, pools), "\n")
 	for _, w := range []string{
-		"TUNNEL_PEER_ALL: networks behind the site: 0.0.0.0/0",
-		"TUNNEL_PEER_GOOD: public key already used by peer DUP",
-		"TUNNEL_PEER_BAD_EXIT: true or false", "TUNNEL_PEER_BAD_KEEPALIVE: seconds",
-		"TUNNEL_PEER_POOL: subnet 10.250.1.0/24 overlaps the VPN pool",
-		"unknown setting TUNNEL_PEER_GOOD_SUBNET (did you mean TUNNEL_PEER_GOOD_SUBNETS?)",
+		"TUNNEL_PEER_GOOD: public key already used by site DUP",
+		"TUNNEL_PEER_BAD_DISABLED: true or false", "TUNNEL_PEER_BAD_KEEPALIVE: seconds",
+		"unknown setting TUNNEL_PEER_GOOD_ENDPONT (did you mean TUNNEL_PEER_GOOD_ENDPOINT?)",
+		"TUNNEL_PEER_GOOD_SUBNETS: no longer used: each site announces its networks itself",
+		"TUNNEL_PEER_GOOD_EXIT: no longer used: an internet exit exports 0.0.0.0/0",
 		"TUNNEL_PEER_NOKEY_PUBLIC_KEY: required",
-		"TUNNEL_TRANSIT_GATEWAY: no site NOPE",
 		"TUNNEL_LISTEN: 0.0.0.0: need host:port",
+		"TUNNEL_EXPORTS: 10.250.1.0/24 overlaps the VPN pool",
+		"TUNNEL_ADDRESS: an IPv4 address",
 	} {
 		if !strings.Contains(all, w) {
 			t.Errorf("missing %q in:\n%s", w, all)

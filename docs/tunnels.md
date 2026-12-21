@@ -1,88 +1,97 @@
-# Tunnels to remote sites
+# Tunnels to remote sites: the mesh
 
-vpngw links the gateway with remote sites (data centers) through its mesh
-node (`internal/mesh`): encrypted, obfuscated tunnels (Noise IKpsk2 over
-UDP, TCP or TLS). VPN clients connected with AnyConnect, OpenVPN or IKEv2
-reach the sites' networks through these tunnels. Where this is heading is in
-[mesh.md](mesh.md).
+vpngw links gateways and sites (data centers, offices) into a mesh through
+its node (`internal/mesh`): encrypted, obfuscated tunnels (Noise IKpsk2 over
+UDP, TCP or TLS). VPN clients connected with AnyConnect, OpenVPN or IKEv2,
+and hosts routed through a gateway, reach the networks of every node.
+Where this is heading is in [mesh.md](mesh.md).
 
 ## Model
 
-A **site** (peer) is another gateway — a data center or an office. Each one
-answers three questions:
+- A **node** is one vpngw. Its name is `NODE_NAME` (or the first label of
+  `VPN_HOSTNAME`) and must be unique in the mesh; its identity is its public
+  key.
+- A **link** is a tunnel between two neighbours. Only links are configured:
+  the neighbour's public key and either its addresses (we connect to it;
+  several are tried in order, see *Link health*) or nothing (it connects to
+  us; needs `TUNNEL_LISTEN`).
+- Every node **exports** what it offers to the mesh: `TUNNEL_EXPORTS`, its
+  networks, and `0.0.0.0/0` if it is an internet exit;
+  `TUNNEL_EXPORT_ACL` names the nodes that may use them (empty: all).
+- Every node floods a **record** of itself over its links: its links (with
+  round-trip time, loss, MTU), exports, ACL, overlay address, version.
+  Neighbours compare what they know every 10 s, so a lost message is
+  repaired; a node renews its record every 30 s and at once when its links
+  or exports change.
+- From all records each node computes the **cheapest path** to every other
+  node (a link costs a base, its round-trip time and its loss; a slightly
+  better path does not replace the current one, so paths do not flap).
+  Traffic to a neighbour goes over the link; to a node further away it goes
+  in a frame (destination and source node) through the nodes between, which
+  pass it on by destination node, not by IP address.
+- Every other node gets an interface of its own here, `gp-<name>`
+  (neighbours: the name of the link). What the host routes into it goes to
+  that node wherever it is; what that node sends comes out of it. You never
+  point routes at interfaces by hand.
 
-1. **Connection** — its public key and either its addresses (`host:port`, we
-   connect to it; several are tried in order, see *Link health*) or nothing
-   (it connects to us; needs `TUNNEL_LISTEN`). Tunnel addresses are
-   automatic on both sides (see *Addresses and NAT*); there is nothing to
-   enter.
-2. **Behind the site** (`SUBNETS`, `EXIT`) — networks we reach through it, and
-   whether it may carry our users' internet (internet exit).
-3. **May reach here** (`ALLOW`) — our networks the site may use through this
-   gateway; `0.0.0.0/0` = our internet. Its traffic is masqueraded with this
-   gateway's address and replies return into its tunnel. New connections from
-   a site to anything else are dropped (counter `tunnel_in_dropped`).
-
-Every site gets an interface of its own, `gp-<name>`. You never point routes
-at interfaces by hand. Routing applies to VPN clients and
-`TUNNEL_TRANSIT_SOURCES` only; the host's own traffic is unchanged.
-
-| What the client sends | Where it goes |
+| What a client of this gateway sends | Where it goes |
 |---|---|
-| to a network behind a site | into that site's tunnel — for **every** client whose profile allows the destination (the firewall still decides) |
+| to a network another node exports | into that node's interface — for **every** client whose profile allows the destination (the firewall still decides); if several nodes export it, the cheapest reachable one |
 | anything else, no `vpnGateway` | the host's default gateway |
-| anything else, `vpnGateway: <site name>` | that site's tunnel (the site must be an internet exit) |
+| anything else, `vpnGateway: <node>` | that node's interface (the node must export `0.0.0.0/0` to us) |
 | a `vpnDomains` name (domain proxy) | `vpnGateway` as above; the gateway resolves the name with `vpnDNS` through it too |
 
-The two sides mirror each other: what is *behind* site B for A is what B
-*allows* A, and vice versa. *Tunnels → Other side* prints the environment for
-the other gateway accordingly.
+A node that is known but unreachable keeps its interface and routes: its
+traffic is dropped, not sent through the host's default route. Records of
+nodes unreachable for an hour are forgotten (`RecordTTL`).
 
-`vpnGateway` may still name a host interface or an IPv4 next hop. If the named
-peer or interface is missing, that traffic is dropped rather than leaked
-through the host's default route.
+**What other nodes reach here** is what this node exports, for the nodes
+its ACL admits: their traffic arrives from their overlay address and leaves
+with this node's address (masquerade); new connections to anything else,
+this host's own services included, are dropped (counter
+`tunnel_in_dropped`). `0.0.0.0/0` means **the internet**: public addresses.
+Private networks (10/8, 172.16/12, 192.168/16, 100.64/10, …) are reachable
+only where they are exported explicitly — an exit does not open its LANs.
 
-This site's own networks always leave through the host's routes, also for
-logins whose internet goes through another site: everything the node opens
-to other sites (`ALLOW`, except `0.0.0.0/0`), `TUNNEL_TRANSIT_SOURCES`, and
-`TUNNEL_LOCAL_NETWORKS` for any other network the host reaches through its
-own routers. Without that, a network reached via the host's default router
-(not directly connected) would follow `vpnGateway` into the exit site.
+`vpnGateway` may still name a host interface or an IPv4 next hop. A
+`vpnGateway` (or `EMERGENCY_GATEWAY`, `TUNNEL_TRANSIT_GATEWAY`) equal to this
+node's own name means the host's default route. Several gateways can
+therefore share one IdP: a group with `vpnGateway: LV-EXIT` leaves through
+node LV-EXIT from every other gateway, and directly on LV-EXIT itself.
 
-A `vpnGateway` (or `EMERGENCY_GATEWAY`, `TUNNEL_TRANSIT_GATEWAY`) equal to this
-node's own name (`NODE_NAME`, else the first label of `VPN_HOSTNAME`) means the
-host's default route. Several gateways can therefore share one IdP: a group
-with `vpnGateway: LV-EXIT` leaves through site LV-EXIT from every other
-gateway, and directly on LV-EXIT itself.
+This node's own networks always leave through the host's routes, also for
+logins whose internet goes through another node: its exports (except
+`0.0.0.0/0`), `TUNNEL_TRANSIT_SOURCES`, and `TUNNEL_LOCAL_NETWORKS` for any
+other network the host reaches through its own routers.
 
 Routing rules (installed by vpngw, priorities 15000–15999):
 
 ```
-15000  fwmark 0x76670000/0xffff0000  lookup 15100                      # peer subnets
+15000  fwmark 0x76670000/0xffff0000  lookup 15100                      # networks of other nodes
 15001  fwmark 0x76670000/0xffff0000  lookup main suppress_prefixlength 0  # the host's specific routes
-15010+i fwmark 0x7667000i            lookup 15100+i                     # vpnGateway i: default dev gp-<peer>
+15010+i fwmark 0x7667000i            lookup 15100+i                     # vpnGateway i: default dev gp-<node>
 ```
 
 ## Transit traffic
 
 Devices that use this host as their gateway (a LAN behind it) can reach the
-peers' subnets too: list their networks in `TUNNEL_TRANSIT_SOURCES`
-(e.g. `192.168.10.0/24`). Forwarded packets from these sources to a peer
-subnet are marked in the `steer` chain (sets `transit_src` and `tunnel_dst`)
-and follow rule 15000 into the tunnel; with `NAT` the site sees them as this
-node. Other sources and the host's own traffic keep the host's normal routes.
+networks of other nodes too: list their networks in
+`TUNNEL_TRANSIT_SOURCES` (e.g. `192.168.10.0/24`). Forwarded packets from
+these sources to such a network are marked in the `steer` chain (sets
+`transit_src` and `tunnel_dst`) and follow rule 15000 into the node's
+interface; the other node sees them as this node. Other sources and the
+host's own traffic keep the host's normal routes.
 
 Their remaining traffic (the internet) leaves through the host's default
-gateway, or through a site marked as internet exit: choose it under
-*Tunnels → This node → Internet for routed hosts*, or set
-`TUNNEL_TRANSIT_GATEWAY=<site>`. The exit site must allow `0.0.0.0/0` for
-this node. Destinations the host has specific routes for (its LANs) stay
-local; if the chosen site is down, that traffic is dropped rather than sent
-through the host's default gateway.
+gateway, or through a node that is an internet exit: choose it under
+*Tunnels → Internet for routed hosts*, or set
+`TUNNEL_TRANSIT_GATEWAY=<node>`. Destinations the host has specific routes
+for (its LANs) stay local; if the chosen node is unreachable, that traffic
+is dropped rather than sent through the host's default gateway.
 With Docker installed, vpngw adds `DOCKER-USER` rules (comment
 `vpngw-transit`) so these packets pass Docker's `FORWARD` policy.
 
-Chosen **sites** can leave through an exit while the rest of the internet
+Chosen **web sites** can leave through an exit while the rest of the internet
 does not (domain proxy, like `vpnDomains` for VPN groups):
 
 ```sh
@@ -102,88 +111,87 @@ without `OIDC_ISSUER`.
 Without `OIDC_ISSUER` the gateway runs only the tunnels (no AnyConnect,
 OpenVPN or IKEv2); transit is then the way traffic uses them.
 
-## Site roles
+## Roles
 
-The same image serves every site; `OIDC_ISSUER` empty means tunnels only.
+The same image serves every node; `OIDC_ISSUER` empty means tunnels only.
 
-- **Exit into a network** — other sites reach this site's network through it:
-  `TUNNEL_LISTEN`, and each connecting site as a peer with `ALLOW` = what it
-  may reach (e.g. `10.6.0.0/16`, or also `0.0.0.0/0` for the internet).
-- **Gateway for local hosts** — hosts of this site reach the networks behind
-  the peers: `TUNNEL_TRANSIT_SOURCES` and a peer per remote site with its
-  `SUBNETS`. The hosts route the remote networks via this node (or use it as
-  their default gateway).
+- **Site with a network** — exports its LAN (`TUNNEL_EXPORTS=10.6.0.0/16`):
+  every node routes it here.
+- **Internet exit** — exports `0.0.0.0/0`; groups choose it with
+  `vpnGateway`, routed hosts with `TUNNEL_TRANSIT_GATEWAY`.
+- **Gateway for local hosts** — `TUNNEL_TRANSIT_SOURCES`: hosts of this site
+  reach the networks of other nodes (they route them via this node, or use
+  it as their default gateway).
+- **Transit** — a node with links to others passes their traffic on; nothing
+  to configure. A mesh needs no link between every two nodes.
 - **VPN gateway** — the above plus users (OIDC).
 
 Keys: every node generates its own key pair on first start and keeps it
-(encrypted) in its database; give each site the other's public key from
-*Tunnels → This node*. *Regenerate* there replaces it (every site then needs
-the new public key). To manage keys yourself, set `TUNNEL_PRIVATE_KEY`
+(encrypted) in its database; give each neighbour the other's public key from
+*Tunnels → This node*. *Regenerate* there replaces it (every neighbour then
+needs the new public key). To manage keys yourself, set `TUNNEL_PRIVATE_KEY`
 (`docker run --rm vpngw:latest keypair` prints a pair).
-`make e2e-sites` runs the first two roles in containers.
+`make e2e-sites` runs three nodes in containers (a site with a network and
+an exit, a gateway for its hosts, a transit node).
 
 ## Configuration
 
-Sites can be added in the admin panel (*Tunnels*) or with environment
-variables; sites from the environment are read-only in the panel.
+Links can be added in the admin panel (*Tunnels*) or with environment
+variables; links from the environment are read-only in the panel. Exports
+can be changed in *Tunnels → Offered to the mesh* and apply at once.
 
 ```sh
+NODE_NAME=dc1                     # this node's name in the mesh (default: first label of VPN_HOSTNAME)
+TUNNEL_EXPORTS="10.20.0.0/16 0.0.0.0/0"   # what this node offers; 0.0.0.0/0 = internet exit
+TUNNEL_EXPORT_ACL=                # nodes that may use it; empty = all
 TUNNEL_PRIVATE_KEY=...            # optional; generated and kept encrypted when empty
 TUNNEL_PSK=...                    # default PSK
 TUNNEL_TRANSPORT=udp              # udp | aead | tls, for addresses written without one
 TUNNEL_MTU=1320                   # see "MTU" below
-TUNNEL_LISTEN=0.0.0.0:444         # optional: let sites connect to us; several: 0.0.0.0:444, tls://0.0.0.0:8444
-TUNNEL_PUBLIC_ENDPOINTS=...       # optional: how sites reach us (default: VPN_HOSTNAME with the TUNNEL_LISTEN ports)
-TUNNEL_DEAD_AFTER=5s              # a tunnel answering no probe this long is dropped and dialled again
+TUNNEL_LISTEN=0.0.0.0:444         # optional: let neighbours connect to us; several: 0.0.0.0:444, tls://0.0.0.0:8444
+TUNNEL_PUBLIC_ENDPOINTS=...       # optional: how others reach us (default: VPN_HOSTNAME with the TUNNEL_LISTEN ports)
+TUNNEL_ADDRESS=                   # optional: overlay address (default 10.255.x.y from the key)
+TUNNEL_DEAD_AFTER=5s              # a link answering no probe this long is dropped and dialled again
 TUNNEL_TRANSIT_SOURCES=...        # optional: local hosts that use this node as gateway
 
-# a site we connect to: its addresses are tried in order
-TUNNEL_PEER_DC1_PUBLIC_KEY=<public key of the site>
-TUNNEL_PEER_DC1_ENDPOINT="dc1.example.com:444, tls://dc1-isp2.example.com:8444"
-TUNNEL_PEER_DC1_SUBNETS=10.20.0.0/16   # behind the site
-TUNNEL_PEER_DC1_EXIT=true              # may carry our internet (vpnGateway: dc1)
+# a neighbour we connect to: its addresses are tried in order
+TUNNEL_PEER_GW_PUBLIC_KEY=<public key of the node>
+TUNNEL_PEER_GW_ENDPOINT="gw.example.com:444, tls://gw-isp2.example.com:8444"
 
-# a site that connects to us (tunnel address assigned automatically)
-TUNNEL_PEER_OFFICE_PUBLIC_KEY=<public key of the site>
-TUNNEL_PEER_OFFICE_ALLOW=10.6.0.0/16   # what it may reach here; 0.0.0.0/0 = internet
+# a neighbour that connects to us
+TUNNEL_PEER_OFFICE_PUBLIC_KEY=<public key of the node>
 ```
 
-Less common, per site: `_TRANSPORT` (for addresses written without one),
-`_PSK`, `_KEEPALIVE`, `_ADDRESS` (fixed
-tunnel address for a site that connects to us), `_NAT=false` (VPN clients keep
-their pool addresses at the site, see below), `_DISABLED`.
+Less common, per link: `_TRANSPORT` (for addresses written without one),
+`_PSK`, `_KEEPALIVE`, `_DISABLED`. Name links like the node they lead to
+(its `NODE_NAME`). The settings of the time before the mesh
+(`TUNNEL_PEER_<NAME>_SUBNETS`, `_EXIT`, `_ALLOW`, `_ADDRESS`, `_NAT`) are
+refused at startup with what replaced them: each node exports its networks
+itself.
 
 What a user may reach comes from the IdP (`vpnRoutes` of the group); where it
-goes comes from the tunnels. The user's page in the admin panel shows, for
-each login, the allowed networks, the tunnel each of them uses and where the
-rest goes. The emergency admin uses `EMERGENCY_ROUTES` and `EMERGENCY_GATEWAY`.
+goes comes from the mesh. The user's page in the admin panel shows, for each
+login, the allowed networks, the node each of them is reached through and
+where the rest goes. The emergency admin uses `EMERGENCY_ROUTES` and
+`EMERGENCY_GATEWAY`. A group whose internet should leave through node dc1
+gets `vpnGateway: dc1`.
 
-In the IdP, a group whose internet should leave through that site gets
-`vpnGateway: dc1` (the site name, case-insensitive). Groups that only need the
-site's networks need no `vpnGateway` — e.g. `vpnRoutes: [10.20.0.0/16]`.
+*Tunnels → Mesh* lists every node this one knows: path (direct, or hops and
+the neighbour it goes through), cost, overlay address and interface,
+exports (and whether its ACL admits this node), its links with round-trip
+times, traffic; and which node each network is reached through.
 
 ## Addresses and NAT
 
-Tunnel addresses need no configuration:
-
-- A node's own address defaults to `10.255.250.1` if it only connects out
-  (the other side assigns it an address), and to `10.255.x.1` with `x`
-  derived from its key if
-  it accepts sites (`TUNNEL_LISTEN`): sites see that address as the source of
-  its traffic, so it must not equal their own. `TUNNEL_ADDRESS` sets it
-  explicitly.
-- A site that connects to us gets an address from our /24 in the handshake.
-  The *Sites* table shows it as *tunnel address* on both sides; it is
-  internal to the tunnel. The public address a site connects from is shown
-  as *connects from*.
-- Packets from a site are accepted from any source; what the site may reach
-  is decided by its `ALLOW` (nftables set `site_allow`). Replies to
-  connections a site opened go back into the tunnel they came from (conntrack
-  mark per tunnel, rules 15500+i), whatever its source address — so nothing
-  has to be routed back by address.
-- With `NAT` (default) VPN clients and transit hosts arrive at the site as
-  this gateway's tunnel address. Without `NAT` they keep their own addresses;
-  a vpngw on the other side handles that too.
+- Every node has an **overlay address**, `10.255.x.y` derived from its key,
+  or `TUNNEL_ADDRESS`. It must be unique in the mesh (a clash is logged). Every
+  interface `gp-*` carries it.
+- Traffic of VPN clients and routed hosts reaches other nodes with this
+  node's overlay address (NAT in the node); the other node passes it on to
+  its networks with its own address. Replies return into the interface they
+  came from (conntrack mark per interface, rules 15500+i).
+- Every node's overlay address is routed into its interface: a node can be
+  pinged, and its own services stay closed (see above).
 
 ## Link health
 

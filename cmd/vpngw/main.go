@@ -198,12 +198,10 @@ func run() error {
 	}
 
 	// 3. Tunnels to remote sites and the firewall that routes into them.
+	tunnels.Version = version
 	tun := &tunnels.Manager{Cfg: cfg, Store: st, Box: box}
-	if problems := tun.CheckTransitGateway(); len(problems) > 0 {
-		return configError(problems)
-	}
 	if os.Getenv("TUNNEL_EXIT_NETWORKS") != "" {
-		slog.Warn("TUNNEL_EXIT_NETWORKS is ignored: set what each site may reach with TUNNEL_PEER_<NAME>_ALLOW")
+		slog.Warn("TUNNEL_EXIT_NETWORKS is ignored: set what this node offers to the mesh with TUNNEL_EXPORTS")
 	}
 	// Domain proxy (vpnDomains): the gateway's DNS server and its pool.
 	domainPool, domainDNS := cfg.DomainPool()
@@ -215,22 +213,16 @@ func run() error {
 		DomainPool: domainPool, DNSServer: domainDNS, DNSPort: dnsPort, TransitDomainsGateway: cfg.TransitDomainsGateway,
 		ClientToClient: cfg.Bool("CLIENT_TO_CLIENT"), DockerCompat: cfg.Bool("DOCKER_COMPAT"),
 		Resolve: func(gw string) firewall.Target {
-			if p, ok := tun.Find(gw); ok {
-				return firewall.Target{Dev: p.Interface(), Tunnel: true}
+			if p, ok := tun.Find(gw); ok && p.Exit {
+				return firewall.Target{Dev: p.Dev, Tunnel: true}
 			}
 			return firewall.Target{}
 		},
 		TransitSources: cfg.TransitSources,
 		// This site's own networks: TUNNEL_LOCAL_NETWORKS, the hosts routed
-		// through it and what it opens to other sites (ALLOW).
+		// through it and what it exports to the mesh.
 		LocalNetworks: func() []netip.Prefix {
-			out := append(cfg.LocalNetworks(), cfg.TransitSources()...)
-			for _, a := range tun.Allowances() {
-				if a.Prefix.Bits() > 0 {
-					out = append(out, a.Prefix)
-				}
-			}
-			return out
+			return append(append(cfg.LocalNetworks(), cfg.TransitSources()...), tun.LocalNetworks()...)
 		},
 		TransitGateway: func() string {
 			if gw := cfg.Str("TUNNEL_TRANSIT_GATEWAY"); !cfg.IsSelf(gw) {

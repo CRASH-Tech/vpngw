@@ -68,20 +68,24 @@ func TestTunnelMetricsFormat(t *testing.T) {
 	down := tunnels.PeerStatus{Peer: tunnels.Peer{Name: "dc"}, State: mesh.StateDown}
 	off := tunnels.PeerStatus{Peer: tunnels.Peer{Name: "off", Disabled: true}, State: "disabled"}
 	var b strings.Builder
-	writeTunnelMetrics(&b, tunnels.Status{Running: true, Peers: []tunnels.PeerStatus{up, down, off}, Refused: map[string]uint64{"unknown_key": 4}})
+	nodes := []mesh.NodeStatus{{Name: "gw", Self: true}, {Name: "lat", Reachable: true, Hops: 1, RxBytes: 5}, {Name: "far", Reachable: false}}
+	writeTunnelMetrics(&b, tunnels.Status{Running: true, Peers: []tunnels.PeerStatus{up, down, off}, Nodes: nodes,
+		Info: mesh.Info{Transit: 77}, Refused: map[string]uint64{"unknown_key": 4}})
 	out := b.String()
 	for _, want := range []string{
 		`vpngw_mesh_link_up{site="lat"} 1`, `vpngw_mesh_link_up{site="dc"} 0`,
 		`vpngw_mesh_link_rtt_seconds{site="lat"} 0.025`, `vpngw_mesh_link_loss_ratio{site="lat"} 0.05`,
 		`vpngw_mesh_link_path_mtu{site="lat"} 1200`, `vpngw_mesh_link_bytes_total{site="lat",direction="sent"} 200`,
 		`vpngw_mesh_link_reconnects_total{site="lat"} 3`, `vpngw_mesh_refused_total{reason="unknown_key"} 4`,
-		`vpngw_mesh_refused_total{reason="wrong_node_key"} 0`,
+		`vpngw_mesh_refused_total{reason="wrong_node_key"} 0`, `vpngw_mesh_refused_total{reason="version"} 0`,
+		`vpngw_mesh_node_reachable{node="lat"} 1`, `vpngw_mesh_node_reachable{node="far"} 0`, `vpngw_mesh_node_hops{node="lat"} 1`,
+		`vpngw_mesh_node_bytes_total{node="lat",direction="received"} 5`, `vpngw_mesh_transit_bytes_total 77`,
 	} {
 		if !strings.Contains(out, want+"\n") {
 			t.Errorf("missing %s in:\n%s", want, out)
 		}
 	}
-	for _, bad := range []string{`site="off"`, `vpngw_mesh_link_rtt_seconds{site="dc"}`} {
+	for _, bad := range []string{`site="off"`, `vpngw_mesh_link_rtt_seconds{site="dc"}`, `node="gw"`, `vpngw_mesh_node_hops{node="far"}`} {
 		if strings.Contains(out, bad) {
 			t.Errorf("unexpected %s", bad)
 		}

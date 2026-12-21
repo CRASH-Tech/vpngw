@@ -1,13 +1,18 @@
-// Package mesh links this gateway with other sites. Every site (peer) gets a
-// TUN of its own: what the host routes into it goes to the site through an
-// encrypted, obfuscated session (Noise IKpsk2 over udp, aead or tls), and what
-// the site sends comes out of it.
+// Package mesh links this gateway with the other nodes (sites) of a mesh.
 //
-// Inside each session the two nodes exchange control messages. Probes every
-// second measure round-trip time and loss and find the path MTU; a link that
-// stops answering is dropped and dialled again, through the next endpoint
-// when the site has several. Nodes of protocol version 1 (before control
-// messages) skip them as cover traffic: links to them work without probes.
+// A node has links to its neighbours: encrypted, obfuscated sessions (Noise
+// IKpsk2 over udp, aead or tls). Inside each the two exchange control
+// messages: probes every second measure round-trip time and loss and find
+// the path MTU (a link that stops answering is dropped and dialled again,
+// through the next endpoint when there are several), and node records.
+//
+// Every node floods a record of itself (its links, the networks it exports,
+// who may use them); from all records each node computes the cheapest path
+// to every other one. Every other node gets a TUN of its own here: what the
+// host routes into it goes to that node, plain to a neighbour or in a frame
+// (destination and source node) through the nodes between; what the node
+// sends comes out of it. Transit happens here in the node, by destination
+// node, not by IP address: networks of different nodes may overlap.
 package mesh
 
 import (
@@ -27,8 +32,9 @@ import (
 )
 
 // ProtocolVersion is announced in the handshake. 2: control messages
-// (probes). Nodes that announce nothing are version 1.
-const ProtocolVersion = 2
+// (probes); 3: records, frames, overlay addresses. Links need version 3 on
+// both ends; nodes that announce nothing are version 1.
+const ProtocolVersion = 3
 
 // Transports.
 const (
@@ -112,10 +118,15 @@ func OpenTUN(name string, addr netip.Prefix, mtu int) (Device, error) {
 // Config describes this node.
 type Config struct {
 	PrivateKey keys.PrivateKey
-	Name       string // told to the sites in the handshake
-	// Address is this node's tunnel address; every site's TUN gets it (as
-	// /32), and its network is told to the sites that connect here.
+	Name       string // the node's name in the mesh (NODE_NAME)
+	Version    string // application version, in the node's record
+	// Address is this node's overlay address, unique in the mesh; every
+	// node's TUN here gets it (as /32), and clients' traffic to other nodes
+	// leaves with it.
 	Address netip.Prefix
+	Exports []netip.Prefix // networks offered to the mesh; 0.0.0.0/0 = internet exit
+	ACL     []string       // nodes (names or keys) that may use them; empty = every node
+	Public  []string       // how other nodes reach this one (in the record)
 	MTU     int
 	FwMark  int        // SO_MARK of the tunnels' own sockets
 	Listen  []Endpoint // where sites may connect; empty = we only connect out
@@ -129,6 +140,12 @@ type Config struct {
 	DeadAfter     time.Duration // a link without probe answers this long is dropped (0 = 5s)
 	HandshakeWait time.Duration // how long a handshake may take (0 = 5s)
 	FailbackEvery time.Duration // how often a link on a later endpoint tries the earlier ones (0 = 30s)
+	RecordEvery   time.Duration // how often the own record is renewed (0 = 30s)
+	SummaryEvery  time.Duration // how often neighbours compare their records (0 = 10s)
+	RecordTTL     time.Duration // records of unreachable nodes older than this are dropped (0 = 1h)
+
+	// IfaceName names the TUN of a node from its name; nil = "gp-" + name.
+	IfaceName func(name string) string
 
 	LogConns bool                          // log every connection through the tunnels
 	Logf     func(format string, a ...any) // nil = discard
@@ -150,6 +167,18 @@ func (c *Config) setDefaults() {
 	if c.FailbackEvery <= 0 {
 		c.FailbackEvery = 30 * time.Second
 	}
+	if c.RecordEvery <= 0 {
+		c.RecordEvery = 30 * time.Second
+	}
+	if c.SummaryEvery <= 0 {
+		c.SummaryEvery = 10 * time.Second
+	}
+	if c.RecordTTL <= 0 {
+		c.RecordTTL = time.Hour
+	}
+	if c.IfaceName == nil {
+		c.IfaceName = IfaceName
+	}
 	if c.Interval <= 0 {
 		c.Interval = 25 * time.Second
 	}
@@ -163,7 +192,10 @@ func (c *Config) setDefaults() {
 
 func (c *Config) validate() error {
 	if !c.Address.IsValid() || !c.Address.Addr().Is4() {
-		return errors.New("tunnel address must be an IPv4 prefix")
+		return errors.New("overlay address must be IPv4")
+	}
+	if !ValidPeerName(c.Name) {
+		return fmt.Errorf("node name %q: use letters, digits, '-' and '_' (up to 32)", c.Name)
 	}
 	if c.MTU < 576 || c.MTU > 65535 {
 		return fmt.Errorf("MTU %d out of range (576-65535)", c.MTU)
@@ -176,17 +208,13 @@ func (c *Config) validate() error {
 	return nil
 }
 
-// PeerConfig is a site.
+// PeerConfig is a neighbour: a node this one has a link with.
 type PeerConfig struct {
-	Name      string
-	PublicKey keys.PublicKey
-	PSK       [32]byte   // see DerivePSK
-	Endpoints []Endpoint // tried in order; empty = the site connects to us
-	Interface string     // its TUN
-	// IP is the tunnel address handed to the site when it connects to us
-	// (invalid = none): its traffic arrives from that address.
-	IP          netip.Addr
-	NAT         bool          // clients' traffic reaches the site from our tunnel address
+	Name        string
+	PublicKey   keys.PublicKey
+	PSK         [32]byte      // see DerivePSK
+	Endpoints   []Endpoint    // tried in order; empty = the neighbour connects to us
+	Interface   string        // its TUN; empty = IfaceName(Name)
 	Interval    time.Duration // cover/keepalive interval (0 = node default)
 	TLSInsecure bool          // accept self-signed certificates of tls endpoints
 	SNI         string        // server name for tls endpoints (empty = the host)
@@ -205,7 +233,7 @@ func sessionEqual(a, b *PeerConfig) bool {
 			return false
 		}
 	}
-	return a.Name == b.Name && a.PublicKey == b.PublicKey && a.PSK == b.PSK && a.IP == b.IP &&
+	return a.Name == b.Name && a.PublicKey == b.PublicKey && a.PSK == b.PSK &&
 		a.Interface == b.Interface && a.TLSInsecure == b.TLSInsecure && a.SNI == b.SNI
 }
 
@@ -271,10 +299,10 @@ func validatePeers(peers []PeerConfig) error {
 			return fmt.Errorf("sites %q and %q have the same public key", other, p.Name)
 		}
 		keyOwner[p.PublicKey] = p.Name
-		if !ValidInterfaceName(p.Interface) {
+		if p.Interface != "" && !ValidInterfaceName(p.Interface) {
 			return fmt.Errorf("site %q: interface %q: use letters, digits, '-', '_' and '.' (up to 15)", p.Name, p.Interface)
 		}
-		if other, ok := ifOwner[p.Interface]; ok {
+		if other, ok := ifOwner[p.Interface]; ok && p.Interface != "" {
 			return fmt.Errorf("sites %q and %q have the same interface %q", other, p.Name, p.Interface)
 		}
 		ifOwner[p.Interface] = p.Name
@@ -285,4 +313,13 @@ func validatePeers(peers []PeerConfig) error {
 		}
 	}
 	return nil
+}
+
+// IfaceName derives the TUN name of a node: gp-<name>, at most 15 characters.
+func IfaceName(name string) string {
+	n := strings.ToLower(strings.NewReplacer("_", "-").Replace(name))
+	if len(n) > 12 {
+		n = n[:12]
+	}
+	return "gp-" + n
 }

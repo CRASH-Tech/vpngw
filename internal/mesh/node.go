@@ -1,54 +1,74 @@
 package mesh
 
 import (
-	"errors"
 	"fmt"
-	"os"
+	"net/netip"
 	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"vpngw/internal/mesh/flowlog"
-	"vpngw/internal/mesh/ipx"
 	"vpngw/internal/mesh/keys"
 )
 
-// Node is this gateway's end of the links to the sites.
+// Node is this gateway's place in the mesh: its links to the neighbours, the
+// records of all nodes, the paths to them and a TUN per node.
 type Node struct {
-	cfg    Config
-	tunIP  [4]byte
-	tunNet string // the tunnel network, told to sites that connect here
-	flows  *flowlog.Logger
+	cfg   Config
+	tunIP [4]byte // overlay address
+	flows *flowlog.Logger
 
-	set atomic.Pointer[peerSet] // replaced as a whole
+	set     atomic.Pointer[peerSet]   // neighbours; replaced as a whole
+	remotes atomic.Pointer[remoteSet] // all other nodes; replaced as a whole
+	db      *lsdb
+	self    atomic.Pointer[selfRecord]
 
-	// OnStarted, if set, is called once Run has its listeners up.
+	routeMu sync.Mutex // serialises recompute
+	routes  map[keys.PublicKey]route
+	lastSig string
+	kickc   chan struct{}
+
+	expMu   sync.Mutex
+	exports []netip.Prefix
+	acl     []string
+	public  []string
+
+	transit atomic.Uint64 // bytes passed on for other nodes
+	dropped atomic.Uint64 // frames without a way on
+
+	// OnStarted, if set, is called once Run has its listeners up and the
+	// neighbours' interfaces exist.
 	OnStarted func()
+	// OnChange, if set, is called (in a goroutine) when nodes, their
+	// interfaces, reachability or exports change.
+	OnChange func()
 
 	mu      sync.Mutex // serialises changes of the peer set and start/stop
-	running bool
+	running atomic.Bool
 	dials   sync.WaitGroup
 	rejects rejectLog
 }
 
-// peerSet is an immutable snapshot of the sites.
+// peerSet is an immutable snapshot of the neighbours.
 type peerSet struct {
 	peers  []*peer
 	byKey  map[keys.PublicKey]*peer
 	byName map[string]*peer
 }
 
-// New builds a node with its sites.
+// New builds a node with its neighbours.
 func New(cfg Config, peers []PeerConfig) (*Node, error) {
 	cfg.setDefaults()
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
-	n := &Node{cfg: cfg, tunIP: cfg.Address.Addr().As4(), tunNet: cfg.Address.Masked().String()}
+	n := &Node{cfg: cfg, tunIP: cfg.Address.Addr().As4(), db: newLSDB(), kickc: make(chan struct{}, 1),
+		exports: slices.Clone(cfg.Exports), acl: slices.Clone(cfg.ACL), public: slices.Clone(cfg.Public)}
 	if cfg.LogConns {
 		n.flows = flowlog.New(cfg.Logf)
 	}
+	n.remotes.Store(emptyRemotes)
 	set, _, err := n.buildSet(peers)
 	if err != nil {
 		return nil, err
@@ -60,13 +80,17 @@ func New(cfg Config, peers []PeerConfig) (*Node, error) {
 // PublicKey is this node's public key.
 func (n *Node) PublicKey() keys.PublicKey { return n.cfg.PrivateKey.Public() }
 
-// buildSet makes the peer set for peers. A site whose sessions stay valid
-// (see sessionEqual) keeps its object, and with it its sessions; its other
-// changes (NAT, interval) are returned in apply, to run once the set is
-// committed.
+// buildSet makes the peer set for peers. A neighbour whose sessions stay
+// valid (see sessionEqual) keeps its object, and with it its sessions; a new
+// interval is returned in apply, to run once the set is committed.
 func (n *Node) buildSet(peers []PeerConfig) (*peerSet, []func(), error) {
 	if err := validatePeers(peers); err != nil {
 		return nil, nil, err
+	}
+	for _, p := range peers {
+		if p.PublicKey == n.PublicKey() {
+			return nil, nil, fmt.Errorf("site %q has this node's own key", p.Name)
+		}
 	}
 	old := n.set.Load()
 	set := &peerSet{byKey: map[keys.PublicKey]*peer{}, byName: map[string]*peer{}}
@@ -78,11 +102,12 @@ func (n *Node) buildSet(peers []PeerConfig) (*peerSet, []func(), error) {
 		if old != nil {
 			if op := old.byName[pc.Name]; op != nil && sessionEqual(op.conf(), &pc) {
 				p = op
-				apply = append(apply, func() { op.update(&pc, n.tunIP, n.cfg.Logf) })
+				apply = append(apply, func() { op.cfg.Store(&pc) })
 			}
 		}
 		if p == nil {
-			p = newPeer(&pc, n.tunIP, n.cfg.Logf)
+			p = newPeer(&pc)
+			p.onDown = n.kick
 		}
 		set.peers = append(set.peers, p)
 		set.byKey[p.pub] = p
@@ -91,9 +116,9 @@ func (n *Node) buildSet(peers []PeerConfig) (*peerSet, []func(), error) {
 	return set, apply, nil
 }
 
-// SetPeers replaces the sites. Unchanged ones keep their sessions; removed or
-// changed ones are disconnected (a changed one reconnects with its new
-// settings).
+// SetPeers replaces the neighbours. Unchanged ones keep their sessions;
+// removed or changed ones are disconnected (a changed one reconnects with
+// its new settings).
 func (n *Node) SetPeers(peers []PeerConfig) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -110,18 +135,19 @@ func (n *Node) SetPeers(peers []PeerConfig) error {
 			p.shutdown()
 		}
 	}
-	if n.running {
+	if n.running.Load() {
 		for _, p := range set.peers {
 			if old.byName[p.name] != p {
 				n.startPeer(p)
 			}
 		}
+		n.recompute()
 	}
 	return nil
 }
 
-// Run starts the listeners and the sites, and blocks until stop is closed or
-// a listener fails.
+// Run starts the listeners, the neighbours and the router, and blocks until
+// stop is closed or a listener fails.
 func (n *Node) Run(stop <-chan struct{}) error {
 	errc := make(chan error, len(n.cfg.Listen))
 	var closers []func()
@@ -145,14 +171,16 @@ func (n *Node) Run(stop <-chan struct{}) error {
 	}
 
 	n.mu.Lock()
-	n.running = true
+	n.running.Store(true)
 	for _, p := range n.set.Load().peers {
 		n.startPeer(p)
 	}
 	n.mu.Unlock()
-	n.cfg.Logf("node up: %s, %d site(s)", n.cfg.Address, len(n.set.Load().peers))
+	n.recompute() // the neighbours' interfaces exist from now on
+	n.cfg.Logf("node %s up: overlay address %s, %d neighbour(s)", n.cfg.Name, n.cfg.Address.Addr(), len(n.set.Load().peers))
 
 	quit := make(chan struct{})
+	go n.router(quit)
 	go n.housekeeping(quit)
 	if n.OnStarted != nil {
 		n.OnStarted()
@@ -165,19 +193,24 @@ func (n *Node) Run(stop <-chan struct{}) error {
 	}
 	close(quit)
 	n.mu.Lock()
-	n.running = false
+	n.running.Store(false)
 	for _, p := range n.set.Load().peers {
 		p.shutdown()
 	}
 	n.mu.Unlock()
 	n.dials.Wait()
+	n.routeMu.Lock()
+	for _, r := range n.remotes.Load().byKey {
+		r.close()
+	}
+	n.remotes.Store(emptyRemotes)
+	n.routeMu.Unlock()
 	return runErr
 }
 
-// startPeer opens the site's TUN and, if it has endpoints, dials it. Called
-// with n.mu held while running.
+// startPeer dials the neighbour if it has endpoints. Called with n.mu held
+// while running.
 func (n *Node) startPeer(p *peer) {
-	n.openInterface(p)
 	if len(p.conf().Endpoints) == 0 {
 		return
 	}
@@ -186,50 +219,6 @@ func (n *Node) startPeer(p *peer) {
 		defer n.dials.Done()
 		n.dialLoop(p)
 	}()
-}
-
-// openInterface creates the site's TUN with the node address and starts
-// reading it. A failure is logged; the site then works without it (its
-// packets are dropped).
-func (n *Node) openInterface(p *peer) {
-	name := p.conf().Interface
-	if p.stopped() {
-		return
-	}
-	addr := n.cfg.Address.Addr()
-	dev, err := n.cfg.OpenDevice(name, netipPrefix32(addr), n.cfg.MTU)
-	if err != nil {
-		n.cfg.Logf("[%s] interface %s: %v", p.name, name, err)
-		return
-	}
-	p.mtu.Store(int32(n.cfg.MTU))
-	p.dev.Store(&devRef{dev})
-	n.cfg.Logf("[%s] tun %s up (mtu %d): traffic routed into it goes to the site", p.name, dev.Name(), n.cfg.MTU)
-	go n.interfaceReader(p, dev)
-}
-
-// interfaceReader sends every packet read from the site's TUN to the site,
-// whatever its destination (the host chose this interface), until the
-// device is closed.
-func (n *Node) interfaceReader(p *peer, dev Device) {
-	buf := make([]byte, 65535)
-	for {
-		m, err := dev.Read(buf)
-		if err != nil {
-			if !errors.Is(err, os.ErrClosed) {
-				n.cfg.Logf("[%s] tun %s read: %v", p.name, dev.Name(), err)
-			}
-			return
-		}
-		pkt := buf[:m]
-		if ipx.Version(pkt) != 4 || m < 20 {
-			continue // IPv6 (e.g. router solicitations): not carried
-		}
-		if n.flows != nil {
-			n.flows.Seen(pkt, "via "+p.name)
-		}
-		p.send(append([]byte(nil), pkt...), n.tunIP)
-	}
 }
 
 // housekeeping drops idle NAT mappings and logged flows until quit is closed.
@@ -241,10 +230,8 @@ func (n *Node) housekeeping(quit <-chan struct{}) {
 		case <-quit:
 			return
 		case <-t.C:
-			for _, p := range n.set.Load().peers {
-				if nt := p.natTable(); nt != nil {
-					nt.Expire()
-				}
+			for _, r := range n.remotes.Load().byKey {
+				r.nat.Expire()
 			}
 			if n.flows != nil {
 				n.flows.Expire()

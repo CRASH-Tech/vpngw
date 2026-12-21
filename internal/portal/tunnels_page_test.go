@@ -19,29 +19,37 @@ func TestTunnelsPageRenders(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	up := tunnels.PeerStatus{Peer: tunnels.Peer{Name: "lat", Endpoint: "lat.example.com:444, tls://lat2.example.com:8444", Source: "admin",
-		Subnets: []netip.Prefix{netip.MustParsePrefix("10.6.0.0/16")}, Exit: true},
+	up := tunnels.PeerStatus{Peer: tunnels.Peer{Name: "lat", Endpoint: "lat.example.com:444, tls://lat2.example.com:8444", Source: "admin"},
 		State: mesh.StateUp, Connected: true,
 		Live: mesh.PeerStatus{Name: "lat", State: mesh.StateUp, InterfaceUp: true, MTU: 1200, LastUp: now.Add(-time.Hour), Reconnects: 2,
 			Endpoints: []mesh.EndpointStatus{
 				{Endpoint: mesh.Endpoint{Transport: "udp", Addr: "lat.example.com:444"}, Error: &mesh.Reason{Kind: "noanswer", Text: "no answer: …", Err: "i/o timeout"}},
 				{Endpoint: mesh.Endpoint{Transport: "tls", Addr: "lat2.example.com:8444"}, Current: true}},
 			Links: []mesh.LinkStatus{{Direction: "out", Transport: "tls", Active: true, Probes: true, SRTT: 23 * time.Millisecond,
-				Loss: 0.004, MTU: 1320, PathMTU: 1200, TunnelIP: "10.255.7.2", Version: 2}}}}
+				Loss: 0.004, MTU: 1320, PathMTU: 1200, Version: 3}}}}
 	down := tunnels.PeerStatus{Peer: tunnels.Peer{Name: "dc", Endpoint: "dc.example.com:444", Source: "env"}, State: mesh.StateDown,
 		Live: mesh.PeerStatus{Name: "dc", State: mesh.StateDown, DownSince: now.Add(-5 * time.Minute),
 			LastError: &mesh.Reason{Kind: "psk", Text: "PSK mismatch: the site knows this node's key but uses another PSK", Err: "noise: …"}}}
-	waiting := tunnels.PeerStatus{Peer: tunnels.Peer{Name: "office", Source: "admin", Address: netip.MustParseAddr("10.255.7.3")}, State: mesh.StateWaiting,
+	waiting := tunnels.PeerStatus{Peer: tunnels.Peer{Name: "office", Source: "admin"}, State: mesh.StateWaiting,
 		Live: mesh.PeerStatus{Name: "office", State: mesh.StateWaiting}}
-	old := tunnels.PeerStatus{Peer: tunnels.Peer{Name: "old", Endpoint: "old.example.com:444"}, State: mesh.StateUp, Connected: true,
-		Live: mesh.PeerStatus{Name: "old", State: mesh.StateUp, InterfaceUp: true, Links: []mesh.LinkStatus{{Direction: "out", Active: true, Version: 1}}}}
 	off := tunnels.PeerStatus{Peer: tunnels.Peer{Name: "off", Disabled: true, Source: "admin"}, State: "disabled"}
-	st := tunnels.Status{Running: true, Since: now, PublicKey: "KEY",
-		Info:    mesh.Info{Listen: []mesh.Endpoint{{Transport: "udp", Addr: "0.0.0.0:444"}}},
-		Peers:   []tunnels.PeerStatus{up, down, waiting, old, off},
+	nodes := []mesh.NodeStatus{
+		{Name: "gw", Self: true, Reachable: true, Addr: netip.MustParseAddr("10.255.1.1"), Version: "v1", Exports: []netip.Prefix{netip.MustParsePrefix("10.1.0.0/16")}},
+		{Name: "lat", Iface: "gp-lat", Neighbor: true, Reachable: true, Hops: 1, Via: "lat", Cost: 33, Addr: netip.MustParseAddr("10.255.1.2"),
+			Exports: []netip.Prefix{netip.MustParsePrefix("10.6.0.0/16"), netip.MustParsePrefix("0.0.0.0/0")}, AllowsUs: true, Exit: true,
+			Links: []mesh.NodeLink{{Name: "gw", State: "up", RTT: 23 * time.Millisecond}, {Name: "far", State: "degraded", RTT: 80 * time.Millisecond, Loss: 0.1}}},
+		{Name: "far", Iface: "gp-far", Reachable: true, Hops: 2, Via: "lat", Cost: 140, ACL: []string{"lat"},
+			Exports: []netip.Prefix{netip.MustParsePrefix("10.9.0.0/16")}, AllowsUs: false},
+		{Name: "gone", Iface: "gp-gone", Exports: []netip.Prefix{netip.MustParsePrefix("10.8.0.0/16")}, AllowsUs: true},
+	}
+	routes := []tunnels.Route{{Prefix: netip.MustParsePrefix("10.6.0.0/16"), Peer: "lat", Dev: "gp-lat", Reachable: true, Others: []string{"far"}},
+		{Prefix: netip.MustParsePrefix("10.8.0.0/16"), Peer: "gone", Dev: "gp-gone"}}
+	st := tunnels.Status{Running: true, Since: now, PublicKey: "KEY", Nodes: nodes, Routes: routes,
+		Info:    mesh.Info{Listen: []mesh.Endpoint{{Transport: "udp", Addr: "0.0.0.0:444"}}, Transit: 12345},
+		Peers:   []tunnels.PeerStatus{up, down, waiting, off},
 		Rejects: []mesh.Reject{{Last: now, From: "198.51.100.7", Transport: "udp", Reason: "unknown key: not a site of this node", Key: "NEWKEY", Count: 3}}}
 	data := map[string]any{"Status": st, "Transports": []string{"", "udp"}, "SiteName": "gw", "Form": map[string]any{},
-		"PublicEndpoints": []string{"udp://vpn.example.com:444"}, "Gateways": map[string]any{}}
+		"PublicEndpoints": []string{"udp://vpn.example.com:444"}, "Gateways": map[string]any{}, "Exports": "10.1.0.0/16", "Exits": []string{"lat"}}
 	var b strings.Builder
 	if err := s.pages["admin_tunnels"].ExecuteTemplate(&b, "layout", &Page{Title: "Tunnels", Data: data}); err != nil {
 		t.Fatal(err)
@@ -49,8 +57,11 @@ func TestTunnelsPageRenders(t *testing.T) {
 	html := b.String()
 	for _, want := range []string{
 		"RTT 23 ms · loss 0.4%", "path MTU 1200", "2 reconnects", "no answer: …", "tls://lat2.example.com:8444",
-		"PSK mismatch", "down 5m", "waits for the site to connect", "no probes (old version)", "disabled",
+		"PSK mismatch", "down 5m", "waits for the site to connect", "disabled",
 		"Refused connections", "198.51.100.7", "/admin/tunnels?key=NEWKEY#edit", "udp://vpn.example.com:444",
+		"Offered to the mesh", `value="10.1.0.0/16"`, "node lat", "Transit", "12.1 KiB",
+		"this node", "10.255.1.2 · gp-lat", "direct", "2 hops</span> <span class=\"faint\">via lat", "internet exit", "not for this node",
+		"for lat", "unreachable", "far <span class=\"faint\">80 ms · loss 10%", "Networks of other nodes", "10.8.0.0/16",
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("page lacks %q", want)

@@ -117,6 +117,7 @@ func TestHandshakeAndRoundTrip(t *testing.T) {
 		_ = srv.sess.WriteJunk(100)
 		_ = srv.sess.WriteControl([]byte("ping"), 0)
 		_ = srv.sess.WriteControl([]byte("big"), 1200)
+		_ = srv.sess.WriteFrame([FrameHeader]byte{0, 7, 10, 255, 0, 2, 10, 255, 0, 3}, pkt2)
 		_ = srv.sess.WritePacket(pkt2)
 	}()
 	for _, want := range []string{"ping", "big"} {
@@ -124,6 +125,10 @@ func TestHandshakeAndRoundTrip(t *testing.T) {
 		if err != nil || kind != KindControl || string(msg) != want {
 			t.Fatalf("client control: %v %q %v, want %q", kind, msg, err, want)
 		}
+	}
+	kind, frame, err := cli.sess.Read()
+	if err != nil || kind != KindFrame || frame[0] != frameMarker || frame[1] != 7 || frame[5] != 2 || !bytes.Equal(frame[FrameHeader:], pkt2) {
+		t.Fatalf("client frame: %v %x %v", kind, frame, err)
 	}
 	kind, got2, err := cli.sess.Read()
 	if err != nil || kind != KindIP {

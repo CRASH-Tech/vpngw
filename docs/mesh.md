@@ -1,8 +1,8 @@
 # Mesh of sites — design
 
-Status: stages 0 and 1 done (links: probes, failover, reasons, path MTU —
-see [tunnels.md](tunnels.md#link-health)); stages 2–5 proposed. Replaces the
-peer model of [tunnels.md](tunnels.md) once implemented.
+Status: stages 0–2 done — links (probes, failover, reasons, path MTU) and
+mesh routing (records, transit, exports); see [tunnels.md](tunnels.md).
+Stages 3–5 proposed.
 
 ## Goals
 
@@ -105,13 +105,18 @@ links between already joined nodes (for redundancy) are made the same way.
 
 ## Routing: link-state
 
-Every node floods a **node record** over all its links, signed with its key,
-with a sequence number, every 30 s and on any change; records expire after
-3 minutes without refresh:
+Every node floods a **node record** over all its links with a sequence
+number (its clock when made), every 30 s and on any change; neighbours
+compare summaries every 10 s and request what they miss. Records of nodes
+unreachable for an hour are dropped (their networks keep their interface
+until then, so their traffic is dropped, not leaked). Records are not
+signed: the mesh is one trust domain, and only configured keys form links
+(signing with XEd25519 is a possible hardening):
 
 - name, version, overlay address, whether it accepts links (endpoints);
 - its links: neighbour, state, RTT, loss, throughput;
-- its exports: network, ACL (all nodes, or listed nodes), whether `0.0.0.0/0`;
+- its exports (networks; `0.0.0.0/0` = internet exit) and one ACL for all of
+  them (all nodes, or listed nodes);
 - summary: number of sessions, pools (for conflict warnings).
 
 Every node thus has the whole topology and computes shortest paths to every
@@ -129,13 +134,18 @@ into `gp-X` goes to node X wherever it is; what X sends to us comes out of
 working unchanged.
 
 **Addresses.** Each node has an overlay address `10.255.x.y` derived from its
-key (conflicts are detected and resolved through the records). Traffic
+key or set with `TUNNEL_ADDRESS` (a clash is logged; it is not resolved
+automatically). Every node's overlay address is routed into its interface. Traffic
 leaving the ingress node is masqueraded to its overlay address, as with
 `NAT=true` today; the exit node identifies the source node by it.
 
 **Export ACL.** The exit node accepts traffic for an export only from nodes
 its ACL allows (default: every node of the mesh). The mesh is one trust
-domain: a joined node is our infrastructure.
+domain: a joined node is our infrastructure. `0.0.0.0/0` is the internet:
+private networks of an exit are reachable only where exported explicitly.
+
+**Until stage 3** a network exported by several nodes goes to the cheapest
+reachable one.
 
 ## Policy: choosing the exit
 
@@ -223,15 +233,18 @@ TUNNEL_POLICY="0.0.0.0/0 balance lat nl; 192.168.1.0/24 pin office-a"
 TUNNEL_FAILBACK_HOLD=5m
 ```
 
-`TUNNEL_PEER_<NAME>_SUBNETS/EXIT/ALLOW` disappear (replaced by exports and
-policy); `TUNNEL_PEER_<NAME>_PUBLIC_KEY/ENDPOINT` remain for links set up
-without a join string.
+`TUNNEL_PEER_<NAME>_SUBNETS/EXIT/ALLOW/ADDRESS/NAT` are gone (refused at
+startup with what replaced them); `TUNNEL_PEER_<NAME>_PUBLIC_KEY/ENDPOINT`
+remain for links set up without a join string. `TUNNEL_JOIN`,
+`TUNNEL_POLICY` and `TUNNEL_FAILBACK_HOLD` come with stages 3 and 4.
 
 ## Metrics
 
-`vpngw_mesh_link_up`, `_rtt_seconds`, `_loss_ratio`, `_bytes_total`,
-`_reconnects_total` per link; `vpngw_mesh_node_reachable` per node;
-`vpngw_mesh_exit_clients` per exit; `vpngw_mesh_failovers_total`.
+Done: `vpngw_mesh_link_up`, `_degraded`, `_rtt_seconds`, `_loss_ratio`,
+`_path_mtu`, `_bytes_total`, `_reconnects_total` per link;
+`vpngw_mesh_node_reachable`, `_hops`, `_bytes_total` per node;
+`vpngw_mesh_transit_bytes_total`; `vpngw_mesh_refused_total`. Stage 3 adds
+`vpngw_mesh_exit_clients` per exit and `vpngw_mesh_failovers_total`.
 
 ## Stages
 
@@ -239,13 +252,13 @@ without a join string.
 |---|---|---|
 | 0 | Own the code (done) | goproxy moved to `internal/mesh`, standalone-only parts removed |
 | 1 | Links (done) | control channel, probes, down reasons, several endpoints and transports, MTU negotiation and path MTU search, metrics |
-| 2 | Mesh routing | link-state records, forwarding by destination node, TUN per remote node, exports and ACL replace SUBNETS/EXIT/ALLOW |
+| 2 | Mesh routing (done) | link-state records, forwarding by destination node, TUN per remote node, exports and ACL replace SUBNETS/EXIT/ALLOW |
 | 3 | Policy | gateway rules, group overrides, per-client stickiness, failover/failback; panel pages and user page updated |
 | 4 | Join | invitations, join strings, `TUNNEL_JOIN` |
 | 5 | Map | topology, load, panels, users and their paths, trace |
 
-Each stage ships with e2e scenarios in containers (`make e2e-sites`, grown to
-four nodes): transit A→B→C, two sites with the same network (pin, deny,
+Each stage ships with e2e scenarios in containers (`make e2e-sites`, three
+nodes since stage 2, to grow): transit A→B→C, two sites with the same network (pin, deny,
 balance), exit failover and failback, link failover between endpoints, join.
 
 ## Open questions

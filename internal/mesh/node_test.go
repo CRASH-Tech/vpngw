@@ -125,7 +125,8 @@ func freePort(t *testing.T, network string) string {
 func fastConfig(name string, key keys.PrivateKey, addr string, ds *devices, logs *logBuf) Config {
 	return Config{PrivateKey: key, Name: name, Address: netip.MustParsePrefix(addr), MTU: 1320,
 		ProbeInterval: 50 * time.Millisecond, DeadAfter: 400 * time.Millisecond, HandshakeWait: 400 * time.Millisecond,
-		FailbackEvery: 300 * time.Millisecond, Logf: logs.logf, OpenDevice: ds.open, Cover: true}
+		FailbackEvery: 300 * time.Millisecond, RecordEvery: 300 * time.Millisecond, SummaryEvery: 200 * time.Millisecond,
+		Logf: logs.logf, OpenDevice: ds.open, Cover: true}
 }
 
 func startNode(t *testing.T, cfg Config, peers []PeerConfig, ds *devices, logs *logBuf) *testNode {
@@ -167,15 +168,20 @@ func genKey(t *testing.T) keys.PrivateKey {
 	return k
 }
 
+// ipv4 builds a UDP packet (ports 1000 → 2000) carrying payload; the
+// nodes' NAT translates its source address and port, not the payload.
 func ipv4(src, dst string, payload string) []byte {
-	p := make([]byte, 20+len(payload))
+	p := make([]byte, 28+len(payload))
 	p[0] = 0x45
 	binary.BigEndian.PutUint16(p[2:4], uint16(len(p)))
 	p[8], p[9] = 64, 17
 	s, d := netip.MustParseAddr(src).As4(), netip.MustParseAddr(dst).As4()
 	copy(p[12:16], s[:])
 	copy(p[16:20], d[:])
-	copy(p[20:], payload)
+	binary.BigEndian.PutUint16(p[20:22], 1000)
+	binary.BigEndian.PutUint16(p[22:24], 2000)
+	binary.BigEndian.PutUint16(p[24:26], uint16(8+len(payload)))
+	copy(p[28:], payload)
 	return p
 }
 
@@ -217,7 +223,7 @@ func expectPacket(t *testing.T, src, dst *fakeDev, payload string) {
 		case <-tick.C:
 			src.in <- pkt // the link may still be coming up
 		case <-deadline:
-			t.Fatalf("packet %q did not arrive", payload)
+			t.Fatalf("packet %q did not arrive; src %s dst %s", payload, src.name, dst.name)
 		}
 	}
 }
@@ -247,7 +253,7 @@ func TestLinkTransports(t *testing.T) {
 			ka, kb := genKey(t), genKey(t)
 			bAddr := freePort(t, network(tr))
 			b := runNode(t, "B", "10.255.7.1/24", kb, []Endpoint{{tr, bAddr}},
-				[]PeerConfig{{Name: "A", PublicKey: ka.Public(), PSK: DerivePSK("s"), Interface: "gp-a", IP: netip.MustParseAddr("10.255.7.2")}}, nil)
+				[]PeerConfig{{Name: "A", PublicKey: ka.Public(), PSK: DerivePSK("s"), Interface: "gp-a"}}, nil)
 			a := runNode(t, "A", "10.255.250.1/32", ka, nil,
 				[]PeerConfig{{Name: "B", PublicKey: kb.Public(), PSK: DerivePSK("s"), Interface: "gp-b", Endpoints: []Endpoint{{tr, bAddr}}, TLSInsecure: true}}, nil)
 			expectPacket(t, a.devs.get(t, "gp-b"), b.devs.get(t, "gp-a"), "a to b")
@@ -258,7 +264,7 @@ func TestLinkTransports(t *testing.T) {
 			})
 			st := peerStatus(a.Node, "B")
 			l := st.Links[0]
-			if l.Direction != "out" || l.Version != ProtocolVersion || l.TunnelIP != "10.255.7.2" || l.Transport != tr || !st.Endpoints[0].Current {
+			if l.Direction != "out" || l.Version != ProtocolVersion || l.Transport != tr || !st.Endpoints[0].Current {
 				t.Fatalf("link %+v endpoints %+v", l, st.Endpoints)
 			}
 			if bs := peerStatus(b.Node, "A"); bs.State != StateUp || bs.Links[0].Direction != "in" || !bs.Links[0].Probes {
@@ -330,9 +336,9 @@ func fakeSite(t *testing.T, k keys.PrivateKey, ver int) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { pc.Close() })
-	hello := `{"client_ip":"","server_ip":"10.255.9.1","subnet":"10.255.9.0/24","mtu":1320}`
+	hello := `{"mtu":1320}`
 	if ver > 1 {
-		hello = fmt.Sprintf(`{"client_ip":"","server_ip":"10.255.9.1","subnet":"10.255.9.0/24","mtu":1320,"v":%d}`, ver)
+		hello = fmt.Sprintf(`{"mtu":1320,"v":%d}`, ver)
 	}
 	go func() {
 		buf := make([]byte, 65535)
@@ -357,11 +363,11 @@ func fakeSite(t *testing.T, k keys.PrivateKey, ver int) string {
 	return pc.LocalAddr().String()
 }
 
-// A site of version 2 that stops answering probes is dropped within
-// DeadAfter and dialled again.
+// A site that stops answering probes is dropped within DeadAfter and
+// dialled again.
 func TestSilentSiteDropped(t *testing.T) {
 	ka, kb := genKey(t), genKey(t)
-	addr := fakeSite(t, kb, 2)
+	addr := fakeSite(t, kb, ProtocolVersion)
 	a := runNode(t, "A", "10.255.250.1/32", ka, nil,
 		[]PeerConfig{{Name: "B", PublicKey: kb.Public(), Interface: "gp-b", Endpoints: []Endpoint{{UDP, addr}}}}, nil)
 	waitFor(t, "link up", 3*time.Second, func() bool { return len(peerStatus(a.Node, "B").Links) == 1 })
@@ -421,18 +427,18 @@ func TestRefusedHandshakes(t *testing.T) {
 	}
 }
 
-// A node of protocol version 1 never answers probes: the link stays up
-// without them.
-func TestVersion1Site(t *testing.T) {
-	ka, kb := genKey(t), genKey(t)
-	addr := fakeSite(t, kb, 1)
-	a := runNode(t, "A", "10.255.250.1/32", ka, nil,
-		[]PeerConfig{{Name: "B", PublicKey: kb.Public(), Interface: "gp-b", Endpoints: []Endpoint{{UDP, addr}}}}, nil)
-	waitFor(t, "link up", 3*time.Second, func() bool { return peerStatus(a.Node, "B").State == StateUp })
-	time.Sleep(3 * 400 * time.Millisecond) // three times DeadAfter
-	st := peerStatus(a.Node, "B")
-	if st.State != StateUp || len(st.Links) != 1 || st.Links[0].Probes || st.Links[0].Version != 1 || st.Reconnects != 0 {
-		t.Fatalf("status %+v", st)
+// Nodes of older protocol versions are refused with a reason.
+func TestOldVersionsRefused(t *testing.T) {
+	for _, v := range []int{1, 2} {
+		ka, kb := genKey(t), genKey(t)
+		addr := fakeSite(t, kb, v)
+		a := runNode(t, "A", "10.255.250.1/32", ka, nil,
+			[]PeerConfig{{Name: "B", PublicKey: kb.Public(), Interface: "gp-b", Endpoints: []Endpoint{{UDP, addr}}}}, nil)
+		waitFor(t, "version reason", 3*time.Second, func() bool {
+			st := peerStatus(a.Node, "B")
+			return st.LastError != nil && st.LastError.Kind == "version" && strings.Contains(st.LastError.Text, fmt.Sprintf("protocol %d", v))
+		})
+		a.halt()
 	}
 }
 
@@ -444,7 +450,10 @@ func TestMTUNegotiated(t *testing.T) {
 		func(c *Config) { c.MTU = 1200 })
 	a := runNode(t, "A", "10.255.250.1/32", ka, nil,
 		[]PeerConfig{{Name: "B", PublicKey: kb.Public(), Interface: "gp-b", Endpoints: []Endpoint{{AEAD, bAddr}}}}, nil)
-	waitFor(t, "link up", 3*time.Second, func() bool { return peerStatus(a.Node, "B").State == StateUp })
+	waitFor(t, "link up, sized", 3*time.Second, func() bool {
+		st := peerStatus(a.Node, "B")
+		return st.State == StateUp && st.MTU == 1200
+	})
 	if st := peerStatus(a.Node, "B"); st.Links[0].MTU != 1200 || st.MTU != 1200 || a.devs.get(t, "gp-b").getMTU() != 1200 {
 		t.Fatalf("mtu: link %d status %d device %d", st.Links[0].MTU, st.MTU, a.devs.get(t, "gp-b").getMTU())
 	}
@@ -459,12 +468,12 @@ func TestSetPeersKeepsSessions(t *testing.T) {
 	a := runNode(t, "A", "10.255.250.1/32", ka, nil, []PeerConfig{pc}, nil)
 	waitFor(t, "link up", 3*time.Second, func() bool { return peerStatus(a.Node, "B").State == StateUp })
 	since := peerStatus(a.Node, "B").Links[0].Since
-	pc.NAT = true
+	pc.Interval = 7 * time.Second
 	if err := a.SetPeers([]PeerConfig{pc}); err != nil {
 		t.Fatal(err)
 	}
 	if st := peerStatus(a.Node, "B"); st.State != StateUp || !st.Links[0].Since.Equal(since) {
-		t.Fatalf("NAT change dropped the session: %+v", st)
+		t.Fatalf("interval change dropped the session: %+v", st)
 	}
 	pc.PSK = DerivePSK("new")
 	if err := a.SetPeers([]PeerConfig{pc}); err != nil {

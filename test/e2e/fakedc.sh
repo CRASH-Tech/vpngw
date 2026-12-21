@@ -1,9 +1,9 @@
 #!/bin/sh
-# Starts a fake remote site in containers: a vpngw in tunnels-only mode that
-# accepts the gateway as site "VPNGW" and lets it reach network 10.4.0.0/16
-# and the internet (through the container's own NAT), and a host behind it
-# with the targets 10.4.0.1 and the excluded 10.4.5.1. The gateway connects
-# to it as peer "fakedc"; the site's key is kept in test/e2e/.state.
+# Starts a fake remote site in containers: a vpngw node FAKEDC in tunnels-only
+# mode that accepts the gateway as a neighbour and exports network
+# 10.4.0.0/16 and the internet (through the container's own NAT), and a host
+# behind it with the targets 10.4.0.1 and the excluded 10.4.5.1. The gateway
+# connects to it as peer "FAKEDC"; the site's key is kept in test/e2e/.state.
 #   fakedc.sh up <gateway-public-key> | down | ip
 # Requires the images vpngw:latest and vpngw-testclient.
 set -e
@@ -19,9 +19,9 @@ up)
   docker network create --subnet 10.4.0.0/16 -o com.docker.network.bridge.inhibit_ipv4=true $LAN >/dev/null
   docker create --rm --name $NAME --cap-add NET_ADMIN --device /dev/net/tun \
     --sysctl net.ipv4.ip_forward=1 --sysctl net.ipv4.conf.all.rp_filter=2 \
-    -e PORTAL_HOSTNAME=fakedc.example.com -e EMERGENCY_USER=admin -e EMERGENCY_PASS=fakedc-admin -e DATA_DIR=/tmp/data \
+    -e PORTAL_HOSTNAME=fakedc.example.com -e NODE_NAME=FAKEDC -e EMERGENCY_USER=admin -e EMERGENCY_PASS=fakedc-admin -e DATA_DIR=/tmp/data \
     -e TUNNEL_PRIVATE_KEY="$KEY" -e TUNNEL_LISTEN=0.0.0.0:5555 -e TUNNEL_PSK=fakedc-psk -e TUNNEL_MTU=1260 \
-    -e TUNNEL_PEER_VPNGW_PUBLIC_KEY="$2" -e "TUNNEL_PEER_VPNGW_ALLOW=10.4.0.0/16 0.0.0.0/0" vpngw:latest >/dev/null
+    -e "TUNNEL_EXPORTS=10.4.0.0/16 0.0.0.0/0" -e TUNNEL_PEER_VPNGW_PUBLIC_KEY="$2" vpngw:latest >/dev/null
   docker network connect --ip 10.4.254.1 $LAN $NAME
   docker start $NAME >/dev/null
   # The host behind the site, with a bulk TCP target (MTU checks).

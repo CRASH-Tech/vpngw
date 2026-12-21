@@ -99,7 +99,9 @@ var Defs = []Def{
 	{Key: "IKEV2_KERNEL_LIBIPSEC", Default: "false", Kind: Bool, Group: "Protocols", Restart: true, Help: "Userspace IPsec instead of kernel XFRM."},
 
 	{Key: "TUNNEL_PRIVATE_KEY", Kind: Secret, Group: "Tunnels", Restart: true, Help: "Node key. Empty: generated and stored."},
-	{Key: "TUNNEL_ADDRESS", Group: "Tunnels", Restart: true, Help: "This node's tunnel address. Empty: 10.255.250.1, or 10.255.x.1 (x from the node key) with TUNNEL_LISTEN. Sites that connect here get addresses from its /24."},
+	{Key: "TUNNEL_ADDRESS", Group: "Tunnels", Restart: true, Help: "This node's overlay address, unique in the mesh: clients' traffic reaches other nodes from it. Empty: 10.255.x.y derived from the node key."},
+	{Key: "TUNNEL_EXPORTS", Group: "Tunnels", Help: "Networks this node offers to the mesh (its LANs); 0.0.0.0/0 makes it an internet exit. Other nodes route them here."},
+	{Key: "TUNNEL_EXPORT_ACL", Group: "Tunnels", Help: "Nodes (names or public keys) that may use TUNNEL_EXPORTS. Empty: every node of the mesh."},
 	{Key: "TUNNEL_LISTEN", Group: "Tunnels", Restart: true, Help: "Accept sites on host:port, several allowed: 0.0.0.0:444, tls://0.0.0.0:8444. Empty: connect out only."},
 	{Key: "TUNNEL_PUBLIC_ENDPOINTS", Group: "Tunnels", Help: "How other sites reach this node, for their settings: host:port, tls://host2:port. Empty: VPN_HOSTNAME with the TUNNEL_LISTEN ports."},
 	{Key: "TUNNEL_TRANSPORT", Default: "udp", Group: "Tunnels", Restart: true, Help: "udp, aead or tls: for addresses written without one."},

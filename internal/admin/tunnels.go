@@ -24,6 +24,7 @@ func (a *Admin) registerTunnels() {
 	m.HandleFunc("POST /admin/tunnels/restart", a.RequireAdmin(a.tunnelRestart))
 	m.HandleFunc("POST /admin/tunnels/regenerate-key", a.RequireAdmin(a.tunnelRegenerateKey))
 	m.HandleFunc("POST /admin/tunnels/transit-gateway", a.RequireAdmin(a.tunnelTransitGateway))
+	m.HandleFunc("POST /admin/tunnels/exports", a.RequireAdmin(a.tunnelExports))
 }
 
 // peerForm holds the add/edit form, also to show it again after an error.
@@ -33,13 +34,8 @@ type peerForm struct {
 	PublicKey string
 	Endpoint  string
 	Transport string
-	Subnets   string // networks behind the site
-	Allow     string // networks of ours the site may reach
-	Address   string // tunnel address for an incoming site; empty = automatic
 	PSK       string
 	Keepalive string
-	Exit      bool
-	NAT       bool
 	Disabled  bool
 }
 
@@ -50,13 +46,8 @@ func formFromRequest(r *http.Request) peerForm {
 		PublicKey: strings.TrimSpace(r.FormValue("public_key")),
 		Endpoint:  strings.TrimSpace(r.FormValue("endpoint")),
 		Transport: r.FormValue("transport"),
-		Subnets:   strings.TrimSpace(r.FormValue("subnets")),
-		Allow:     strings.TrimSpace(r.FormValue("allow")),
-		Address:   strings.TrimSpace(r.FormValue("address")),
 		PSK:       r.FormValue("psk"),
 		Keepalive: strings.TrimSpace(r.FormValue("keepalive")),
-		Exit:      r.FormValue("exit") == "1",
-		NAT:       r.FormValue("nat") == "1",
 		Disabled:  r.FormValue("disabled") == "1",
 	}
 }
@@ -94,13 +85,10 @@ func (a *Admin) renderTunnels(w http.ResponseWriter, r *http.Request, status int
 		_, dnsServer := a.Cfg.DomainPool()
 		data["TransitDomains"], data["TransitDomainsVia"], data["DomainDNS"] = labels, via, dnsServer
 	}
-	var exits []string
-	for _, p := range st.Peers {
-		if p.Exit && !p.Disabled {
-			exits = append(exits, p.Name)
-		}
-	}
-	data["Exits"] = exits
+	data["Exits"] = t.Exits()
+	data["Exports"], data["ACL"] = prefixesString(t.Exports()), strings.Join(t.ACL(), " ")
+	_, data["ExportsFixed"] = a.Cfg.EnvValue("TUNNEL_EXPORTS")
+	_, data["ACLFixed"] = a.Cfg.EnvValue("TUNNEL_EXPORT_ACL")
 	if gw := a.Cfg.Str("TUNNEL_TRANSIT_GATEWAY"); gw != "" {
 		data["TransitGatewayInfo"] = a.gatewayInfo(gw)
 	}
@@ -110,16 +98,12 @@ func (a *Admin) renderTunnels(w http.ResponseWriter, r *http.Request, status int
 	}
 	data["PublicEndpoints"] = public
 	if form == nil {
-		form = &peerForm{NAT: true, PublicKey: strings.TrimSpace(r.URL.Query().Get("key"))}
+		form = &peerForm{PublicKey: strings.TrimSpace(r.URL.Query().Get("key"))}
 		if name := r.URL.Query().Get("edit"); name != "" {
 			for _, p := range st.Peers {
 				if strings.EqualFold(p.Name, name) && p.Source == "admin" {
 					form = &peerForm{Edit: true, Name: p.Name, PublicKey: p.PublicKey, Endpoint: p.Endpoint, Transport: p.Transport,
-						Subnets: prefixesString(p.Subnets), Allow: prefixesString(p.Allow), Keepalive: strconv.Itoa(p.Keepalive),
-						Exit: p.Exit, NAT: p.NAT, Disabled: p.Disabled}
-					if p.Address.IsValid() && !p.AutoAddress {
-						form.Address = p.Address.String()
-					}
+						Keepalive: strconv.Itoa(p.Keepalive), Disabled: p.Disabled}
 				}
 			}
 		}
@@ -174,7 +158,13 @@ func (a *Admin) gatewayInfo(gw string) gatewayInfo {
 	}
 	if a.Hooks.Tunnels != nil {
 		if p, ok := a.Hooks.Tunnels.Find(gw); ok {
-			return gatewayInfo{Desc: "site " + p.Name + " (" + p.Interface() + ")"}
+			switch {
+			case !p.Exit:
+				return gatewayInfo{Desc: "node " + p.Name + " is no internet exit for this one: this traffic is dropped", Missing: true}
+			case !p.Reachable:
+				return gatewayInfo{Desc: "node " + p.Name + " (" + p.Dev + "), unreachable now: this traffic is dropped until it is back"}
+			}
+			return gatewayInfo{Desc: "node " + p.Name + " (" + p.Dev + ")"}
 		}
 	}
 	if _, err := netip.ParseAddr(gw); err == nil {
@@ -183,7 +173,7 @@ func (a *Admin) gatewayInfo(gw string) gatewayInfo {
 	if _, err := net.InterfaceByName(gw); err == nil {
 		return gatewayInfo{Desc: "interface " + gw}
 	}
-	return gatewayInfo{Desc: "no site or interface " + gw + " on this gateway: this traffic is dropped", Missing: true}
+	return gatewayInfo{Desc: "no node or interface " + gw + " known here: this traffic is dropped", Missing: true}
 }
 
 func (a *Admin) describeGateway(gw string) string { return a.gatewayInfo(gw).Desc }
@@ -203,7 +193,7 @@ func (a *Admin) tunnelSave(w http.ResponseWriter, r *http.Request) {
 		a.renderTunnels(w, r, http.StatusUnprocessableEntity, &f, msg)
 	}
 	p := tunnels.Peer{Name: f.Name, PublicKey: f.PublicKey, Endpoint: f.Endpoint, Transport: f.Transport, PSK: f.PSK,
-		Exit: f.Exit, NAT: f.NAT, Disabled: f.Disabled, Source: "admin"}
+		Disabled: f.Disabled, Source: "admin"}
 	if f.Keepalive != "" {
 		n, err := strconv.Atoi(f.Keepalive)
 		if err != nil || n < 0 {
@@ -212,27 +202,12 @@ func (a *Admin) tunnelSave(w http.ResponseWriter, r *http.Request) {
 		}
 		p.Keepalive = n
 	}
-	var ok bool
-	if p.Subnets, ok = formPrefixes(f.Subnets, "Networks behind the site", fail); !ok {
-		return
-	}
-	if p.Allow, ok = formPrefixes(f.Allow, "May reach here", fail); !ok {
-		return
-	}
-	if f.Address != "" && f.Address != "auto" {
-		addr, err := netip.ParseAddr(f.Address)
-		if err != nil || !addr.Is4() {
-			fail("Tunnel address: use an IPv4 address, or leave it empty for automatic.")
-			return
-		}
-		p.Address = addr
-	}
 	if p.PSK == "" && f.Edit {
 		if old, ok := findPeer(t, p.Name); ok {
 			p.PSK = old.PSK
 		}
 	}
-	if err := t.Validate(p, a.pools()); err != nil {
+	if err := t.Validate(p); err != nil {
 		fail("Site not saved: " + err.Error())
 		return
 	}
@@ -241,24 +216,43 @@ func (a *Admin) tunnelSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.Core.Audit("info", "admin.tunnels", a.actor(r), "", "", portal.ClientIP(r),
-		fmt.Sprintf("tunnel peer %s saved: endpoint %q, behind %s, exit %v, may reach %s", p.Name, p.Endpoint,
-			prefixesString(p.Subnets), p.Exit, prefixesString(p.Allow)))
+		fmt.Sprintf("tunnel peer %s saved: endpoint %q", p.Name, p.Endpoint))
 	portal.Flash(w, "ok", "Site "+p.Name+" saved and applied.")
 	http.Redirect(w, r, "/admin/tunnels", http.StatusSeeOther)
 }
 
-// formPrefixes parses a list of IPv4 networks from a form field.
-func formPrefixes(v, field string, fail func(string)) ([]netip.Prefix, bool) {
-	var out []netip.Prefix
-	for _, s := range config.SplitList(v) {
-		pfx, err := netip.ParsePrefix(s)
-		if err != nil || !pfx.Addr().Is4() {
-			fail(field + ": " + s + " is not a network; use IPv4 CIDR notation, e.g. 10.6.0.0/16.")
-			return nil, false
-		}
-		out = append(out, pfx.Masked())
+// tunnelExports sets what this node offers to the mesh (TUNNEL_EXPORTS)
+// and who may use it (TUNNEL_EXPORT_ACL).
+func (a *Admin) tunnelExports(w http.ResponseWriter, r *http.Request) {
+	back := func(kind, msg string) {
+		portal.Flash(w, kind, msg)
+		http.Redirect(w, r, "/admin/tunnels", http.StatusSeeOther)
 	}
-	return policy.Aggregate(out), true
+	exports := strings.Join(config.SplitList(r.FormValue("exports")), " ")
+	acl := strings.Join(config.SplitList(r.FormValue("acl")), " ")
+	if _, err := tunnels.ParseExports(exports, a.pools()); err != nil {
+		back("bad", "Networks not saved: "+err.Error())
+		return
+	}
+	changes := map[string]*string{}
+	if _, env := a.Cfg.EnvValue("TUNNEL_EXPORTS"); !env {
+		changes["TUNNEL_EXPORTS"] = &exports
+	}
+	if _, env := a.Cfg.EnvValue("TUNNEL_EXPORT_ACL"); !env {
+		changes["TUNNEL_EXPORT_ACL"] = &acl
+	}
+	for k, v := range changes {
+		if err := a.Store.SetSetting(k, v, a.actor(r)); err != nil {
+			a.Error(w, r, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	if err := a.Cfg.Apply(changes); err != nil {
+		back("bad", err.Error())
+		return
+	}
+	a.Core.Audit("info", "admin.tunnels", a.actor(r), "", "", portal.ClientIP(r), fmt.Sprintf("exports %q, for %q", exports, acl))
+	back("ok", "The mesh is told what this node offers.")
 }
 
 // tunnelRegenerateKey replaces this node's generated key pair.
@@ -303,7 +297,7 @@ func (a *Admin) tunnelToggle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.Disabled = !p.Disabled
-	if err := t.Validate(p, a.pools()); err != nil {
+	if err := t.Validate(p); err != nil {
 		portal.Flash(w, "bad", err.Error())
 	} else if err := t.Save(p); err != nil {
 		portal.Flash(w, "bad", err.Error())
@@ -329,7 +323,7 @@ func (a *Admin) tunnelTransitGateway(w http.ResponseWriter, r *http.Request) {
 	}
 	if gw != "" {
 		if p, ok := a.Hooks.Tunnels.Find(gw); !ok || !p.Exit {
-			portal.Flash(w, "bad", "Choose a site marked as internet exit.")
+			portal.Flash(w, "bad", "Choose a node that is an internet exit (it exports 0.0.0.0/0).")
 			http.Redirect(w, r, "/admin/tunnels", http.StatusSeeOther)
 			return
 		}
@@ -366,7 +360,7 @@ func (a *Admin) profileTunnels(p *policy.Profile) (via []string, def string) {
 		for _, rt := range a.Hooks.Tunnels.Routes() {
 			inter := policy.Subtract([]netip.Prefix{rt.Prefix}, policy.Subtract([]netip.Prefix{rt.Prefix}, p.Allow))
 			if len(inter) > 0 {
-				via = append(via, fmt.Sprintf("%s → peer %s (%s)", prefixesString(inter), rt.Peer, rt.Dev))
+				via = append(via, fmt.Sprintf("%s → node %s (%s)", prefixesString(inter), rt.Peer, rt.Dev))
 			}
 		}
 	}

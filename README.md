@@ -26,11 +26,12 @@ application generates it, starts the servers and reloads them.
 - Session revalidation against the IdP every 5 minutes, grace period when the
   IdP is down (fail closed afterwards), back-channel logout, immediate
   firewall updates when groups change.
-- Tunnels to remote sites (mesh node): subnets behind each site are
-  routed into its tunnel for every client allowed to reach them; `vpnGateway`
-  sends a group's internet through a chosen site; several addresses per
-  site with failover, probes (RTT, loss, path MTU) and the reason a site is
-  down — see [docs/tunnels.md](docs/tunnels.md).
+- Mesh of sites: every node announces the networks it offers
+  (`TUNNEL_EXPORTS`), traffic takes the cheapest path, through other nodes
+  if needed; networks of other nodes are routed for every client allowed to
+  reach them; `vpnGateway` sends a group's internet through a chosen exit
+  node; several addresses per link with failover, probes (RTT, loss, path
+  MTU) and the reason a link is down — see [docs/tunnels.md](docs/tunnels.md).
 - Domain proxy: a group with `vpnDomains` (or routed hosts with
   `TUNNEL_TRANSIT_DOMAINS`) sends only those sites through its `vpnGateway`. The gateway's DNS answers them with addresses of a routed pool
   and forwards their connections; other traffic stays outside the tunnel.
@@ -45,12 +46,13 @@ application generates it, starts the servers and reloads them.
 
 - **VPN gateway** (`OIDC_ISSUER` set): user portal, AnyConnect, OpenVPN,
   IKEv2 and tunnels to remote sites.
-- **Tunnel gateway** (`OIDC_ISSUER` empty): only the tunnels to remote sites
-  run; ocserv, OpenVPN and strongSwan are not started. The admin panel is on
+- **Tunnel gateway** (`OIDC_ISSUER` empty): only the mesh node runs;
+  ocserv, OpenVPN and strongSwan are not started. The admin panel is on
   `PORTAL_PORT` (8443) for the local administrator (`EMERGENCY_USER`/`EMERGENCY_PASS`);
   ports 443 and 80 stay free (80 is used only with `ACME_ENABLED=true`).
   Forwarded traffic from `TUNNEL_TRANSIT_SOURCES` is routed into the tunnels;
-  the host's own traffic is not. Minimal configuration:
+  the host's own traffic is not; what other nodes offer comes from them.
+  Minimal configuration:
 
 ```yaml
     environment:
@@ -58,9 +60,9 @@ application generates it, starts the servers and reloads them.
       EMERGENCY_USER: admin
       EMERGENCY_PASS: change-me
       TUNNEL_TRANSIT_SOURCES: 192.168.10.0/24
+      TUNNEL_EXPORTS: 192.168.10.0/24          # offered to the mesh
       TUNNEL_PEER_DC1_PUBLIC_KEY: ...
       TUNNEL_PEER_DC1_ENDPOINT: dc1.example.com:444
-      TUNNEL_PEER_DC1_SUBNETS: 10.6.0.0/16
 ```
 
 ## Quick start
@@ -151,7 +153,8 @@ Defaults:
 | `AUDIT_RETENTION_DAYS` | `90` | journal retention |
 | `METRICS_ALLOWED_NETWORKS` | | networks that may read `/metrics` (e.g. the Prometheus host); with `METRICS_TOKEN` set, the token is required as well |
 | `METRICS_TOKEN` | | bearer token for `/metrics`; alone it allows any address with the token |
-| `TUNNEL_*`, `TUNNEL_PEER_<NAME>_*` | | tunnels to remote sites, see [docs/tunnels.md](docs/tunnels.md) |
+| `TUNNEL_EXPORTS`, `TUNNEL_EXPORT_ACL` | | networks this node offers to the mesh (`0.0.0.0/0` = internet exit), and for which nodes |
+| `TUNNEL_*`, `TUNNEL_PEER_<NAME>_*` | | the mesh node and its links, see [docs/tunnels.md](docs/tunnels.md) |
 | `TUNNEL_TRANSIT_SOURCES` | | source networks whose forwarded traffic is routed into the tunnels |
 | `TUNNEL_LOCAL_NETWORKS` | | this site's networks besides `ALLOW` and `TUNNEL_TRANSIT_SOURCES`: always via the host's routes, also with `vpnGateway` |
 | `TUNNEL_TRANSIT_GATEWAY` | | internet exit site for those networks (empty: the host's default gateway) |
@@ -281,7 +284,9 @@ health (backends, IdP, certificate, pools, sessions per protocol) it has:
 | `vpngw_mesh_link_up`, `_degraded` | `site` | a tunnel to the site is up; it loses probes or answers late |
 | `vpngw_mesh_link_rtt_seconds`, `_loss_ratio`, `_path_mtu` | `site` | smoothed round-trip time, probes lost over 30 s, measured path MTU |
 | `vpngw_mesh_link_bytes_total`, `_reconnects_total` | `site` (`direction`) | traffic with the site; established tunnels lost |
-| `vpngw_mesh_refused_total` | `reason` | refused tunnel connections: `unknown_key`, `wrong_node_key`, `hello` |
+| `vpngw_mesh_refused_total` | `reason` | refused tunnel connections: `unknown_key`, `wrong_node_key`, `hello`, `version` |
+| `vpngw_mesh_node_reachable`, `_hops`, `_bytes_total` | `node` (`direction`) | a node of the mesh can be reached, links on the path, traffic with it |
+| `vpngw_mesh_transit_bytes_total` | | traffic of other nodes passed on through this one |
 
 The `_total` counters count since the gateway started; use `increase()` or
 `rate()` in queries, e.g. traffic per user over 30 days:

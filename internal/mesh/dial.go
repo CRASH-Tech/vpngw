@@ -98,18 +98,14 @@ func (n *Node) dialEndpoint(p *peer, i int) (*link, error) {
 	if err != nil {
 		return nil, err
 	}
+	if v := version(sh.Version); v < ProtocolVersion {
+		sess.Close()
+		return nil, versionError(v)
+	}
 	l := n.newLink(p, true, sess, ep.Transport, version(sh.Version), linkMTU(n.cfg.MTU, sh.MTU))
 	l.endpoint = i
 	l.remote = ep.Addr
 	l.closeFn = func() { sess.Close() }
-	if sh.ClientIP != "" {
-		ip, err := netip.ParseAddr(sh.ClientIP)
-		if err != nil || !ip.Is4() {
-			sess.Close()
-			return nil, errors.New("the site assigned a bad tunnel address " + sh.ClientIP)
-		}
-		l.localIP = addrU32(ip)
-	}
 	if !p.adopt(l) {
 		return nil, errStopped
 	}
@@ -124,15 +120,7 @@ func (n *Node) dialEndpoint(p *peer, i int) (*link, error) {
 			n.receive(l, kind, data)
 		}
 	}()
-	as := "addresses kept"
-	if sh.ClientIP != "" {
-		as = "tunnel IP " + sh.ClientIP
-	}
-	probes := "probes on"
-	if l.probe == nil {
-		probes = "no probes: the site runs protocol version 1"
-	}
-	n.cfg.Logf("[%s] connected to %s (%s, mtu %d, %s)", p.name, ep, as, l.mtu, probes)
+	n.cfg.Logf("[%s] connected to %s (node %s, mtu %d)", p.name, ep, sh.Name, l.mtu)
 	if l.mtu < n.cfg.MTU {
 		n.cfg.Logf("[%s] the site's MTU %d is below ours (%d): the link uses %d", p.name, sh.MTU, n.cfg.MTU, l.mtu)
 	}
@@ -185,6 +173,10 @@ func (n *Node) connect(p *peer, pc *PeerConfig, ep Endpoint) (noise.Tunnel, *ser
 
 // classify turns a dial or handshake error into a reason the operator can act on.
 func classify(err error, ep Endpoint) *Reason {
+	var given *Reason
+	if errors.As(err, &given) {
+		return given
+	}
 	r := &Reason{Err: err.Error()}
 	var dnsErr *net.DNSError
 	var hs handshakeError

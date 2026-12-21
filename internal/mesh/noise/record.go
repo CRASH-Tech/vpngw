@@ -13,7 +13,17 @@ const (
 	KindIP
 	// KindControl is a message between the two nodes (see WriteControl).
 	KindControl
+	// KindFrame is an IP packet between two nodes that are not neighbours,
+	// with its frame header (see WriteFrame); the content is header+packet.
+	KindFrame
 )
+
+// FrameHeader is the size of a frame header: marker(1) | ttl(1) | dst(4) |
+// src(4), the nodes' overlay addresses.
+const FrameHeader = 10
+
+// frameMarker starts a frame record.
+const frameMarker = 0x02
 
 // controlMarker starts a control record: marker(1) | length(2) | message |
 // padding. Its version nibble is 0, like cover traffic, so a node that does
@@ -24,6 +34,12 @@ const controlMarker = 0x01
 func classify(payload []byte) (Kind, []byte) {
 	if pkt, ok := extractIPPacket(payload); ok {
 		return KindIP, pkt
+	}
+	if len(payload) >= FrameHeader+20 && payload[0] == frameMarker {
+		if pkt, ok := extractIPPacket(payload[FrameHeader:]); ok {
+			return KindFrame, payload[:FrameHeader+len(pkt)]
+		}
+		return KindNone, nil
 	}
 	if len(payload) >= 3 && payload[0] == controlMarker {
 		n := int(binary.BigEndian.Uint16(payload[1:3]))
@@ -50,5 +66,16 @@ func controlPayload(msg []byte, size, maxPad, maxPayload int) []byte {
 	if size > 0 {
 		return append(out, make([]byte, pad)...)
 	}
+	return append(out, randPad(padLimit(maxPad, maxPayload, n))...)
+}
+
+// framePayload is a frame record: header (whose first byte is set to the
+// marker) and packet, with random padding within maxPayload.
+func framePayload(hdr [FrameHeader]byte, pkt []byte, maxPad, maxPayload int) []byte {
+	hdr[0] = frameMarker
+	n := FrameHeader + len(pkt)
+	out := make([]byte, 0, n+maxPad)
+	out = append(out, hdr[:]...)
+	out = append(out, pkt...)
 	return append(out, randPad(padLimit(maxPad, maxPayload, n))...)
 }

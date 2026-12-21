@@ -20,13 +20,15 @@ type clientHello struct {
 
 // serverHello is the responder's payload in handshake message 2.
 type serverHello struct {
-	ClientIP string `json:"client_ip"` // tunnel address handed to the initiator; "" = none
-	ServerIP string `json:"server_ip"`
-	Subnet   string `json:"subnet"`
-	MTU      int    `json:"mtu"`
-	Version  int    `json:"v,omitempty"`
-	Name     string `json:"name,omitempty"`
-	Pad      []byte `json:"pad,omitempty"`
+	MTU     int    `json:"mtu"`
+	Version int    `json:"v,omitempty"`
+	Name    string `json:"name,omitempty"`
+	Pad     []byte `json:"pad,omitempty"`
+}
+
+// versionError says that the other node is too old for a link.
+func versionError(v int) *Reason {
+	return &Reason{Kind: "version", Text: fmt.Sprintf("the site runs an older vpngw (protocol %d, this one %d): update it", v, ProtocolVersion)}
 }
 
 // allowedClockSkew bounds how far a clientHello timestamp may be from now

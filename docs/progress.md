@@ -14,6 +14,7 @@ Status of the stages from the specification (doc/plan.md).
 | 8 | Polishing | done | brute-force protection, security headers, metrics, README, Authentik guide, manual checklist |
 
 | — | Tunnels to remote sites | done | mesh node (`internal/mesh`); peers in the panel or env; peer subnets for all clients; `vpnGateway` = peer for internet; tested with a local site and a real remote site |
+| — | Mesh, stage 2 ([mesh.md](mesh.md)) | done | node records flooded over the links, cheapest paths, transit by destination node, an interface per node, exports and ACL instead of per-site SUBNETS/EXIT/ALLOW, overlay addresses; protocol 3 |
 | — | Mesh, stages 0–1 ([mesh.md](mesh.md)) | done | goproxy code owned as `internal/mesh`; probes (RTT, loss, dead links), several addresses per site with failback, down reasons and refused connections, MTU negotiation and path MTU search, link metrics |
 
 ## Verification

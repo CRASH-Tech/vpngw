@@ -1,7 +1,9 @@
-// Package tunnels runs the mesh node that links this gateway with remote
-// sites (data centers). Every peer gets a TUN of its own (gp-<name>); the
-// subnets configured for a peer are routed into it for VPN clients, and a
-// peer can be the internet exit of clients whose vpnGateway names it.
+// Package tunnels runs this gateway's mesh node and turns what it knows into
+// routing: the links to the neighbours (configured in the environment or the
+// panel), the networks this node exports to the mesh and who may use them,
+// and, from the records of all nodes, which node each network is reached
+// through, which nodes are internet exits and what other nodes may reach
+// here.
 package tunnels
 
 import (
@@ -22,34 +24,27 @@ import (
 	"vpngw/internal/config"
 	"vpngw/internal/mesh"
 	"vpngw/internal/mesh/keys"
+	"vpngw/internal/policy"
 	"vpngw/internal/secret"
 	"vpngw/internal/store"
 )
 
-// Peer is a remote site.
+// Peer is a neighbour: a node this one has a link with.
 type Peer struct {
 	Name      string
 	PublicKey string
-	Endpoint  string         // where we connect, tried in order: "host:port, tls://host2:port"; empty = the site connects to us
-	Transport string         // for endpoints without one; empty = TUNNEL_TRANSPORT
-	PSK       string         // empty = TUNNEL_PSK
-	Subnets   []netip.Prefix // networks behind the site, routed into its tunnel
-	Exit      bool           // the site may carry our users' internet (vpnGateway)
-	Allow     []netip.Prefix // networks of ours the site may reach (0.0.0.0/0 = internet)
-	// Address is the tunnel address handed to a site that connects to us;
-	// automatic unless set. Sites we connect to assign ours.
-	Address     netip.Addr
-	AutoAddress bool // Address was assigned automatically
-	NAT         bool // clients appear at the site with this node's address
-	Disabled    bool
-	Keepalive   int
-	Source      string // "env" or "admin"
+	Endpoint  string // where we connect, tried in order: "host:port, tls://host2:port"; empty = it connects to us
+	Transport string // for endpoints without one; empty = TUNNEL_TRANSPORT
+	PSK       string // empty = TUNNEL_PSK
+	Disabled  bool
+	Keepalive int
+	Source    string // "env" or "admin"
 }
 
-// Incoming reports whether the site connects to us.
+// Incoming reports whether the neighbour connects to us.
 func (p *Peer) Incoming() bool { return strings.TrimSpace(p.Endpoint) == "" }
 
-// Endpoints parses the site's endpoints; def is TUNNEL_TRANSPORT.
+// Endpoints parses the neighbour's endpoints; def is TUNNEL_TRANSPORT.
 func (p *Peer) Endpoints(def string) ([]mesh.Endpoint, error) {
 	if p.Transport != "" {
 		def = p.Transport
@@ -57,43 +52,34 @@ func (p *Peer) Endpoints(def string) ([]mesh.Endpoint, error) {
 	return mesh.ParseEndpoints(p.Endpoint, def)
 }
 
-// Interface returns the name of the peer's TUN.
+// Interface returns the name of the neighbour's TUN.
 func (p *Peer) Interface() string { return IfaceName(p.Name) }
 
-// IfaceName derives the interface name of a peer: gp-<name>, at most 15 characters.
-func IfaceName(name string) string {
-	n := strings.ToLower(strings.NewReplacer("_", "-").Replace(name))
-	if len(n) > 12 {
-		n = n[:12]
-	}
-	return "gp-" + n
-}
+// IfaceName derives the TUN name of a node: gp-<name>, at most 15 characters.
+func IfaceName(name string) string { return mesh.IfaceName(name) }
 
-// Allowance is a network a site may reach through this node.
+// Allowance is a network another node may reach through this one.
 type Allowance struct {
 	Dev    string
 	Prefix netip.Prefix
 }
 
-// Allowances returns what each enabled site may reach through this node.
-func (m *Manager) Allowances() []Allowance {
-	var out []Allowance
-	for _, p := range m.Peers() {
-		if p.Disabled {
-			continue
-		}
-		for _, a := range p.Allow {
-			out = append(out, Allowance{Dev: p.Interface(), Prefix: a})
-		}
-	}
-	return out
+// Route is a network reached through a node.
+type Route struct {
+	Prefix    netip.Prefix
+	Peer      string // the node exporting it
+	Dev       string
+	Reachable bool
+	Others    []string // other nodes exporting it too (not used now)
+	Overlay   bool     // the node's own overlay address
 }
 
-// Route is a subnet routed into a peer's interface.
-type Route struct {
-	Prefix netip.Prefix
-	Peer   string
-	Dev    string
+// Target is a node named as a gateway (vpnGateway, TUNNEL_TRANSIT_GATEWAY).
+type Target struct {
+	Name      string
+	Dev       string
+	Exit      bool // exports 0.0.0.0/0 to this node
+	Reachable bool
 }
 
 // Manager owns the node.
@@ -102,15 +88,16 @@ type Manager struct {
 	Store *store.Store
 	Box   *secret.Box
 
-	// OnChange is called after peers or their interfaces changed so routing
-	// can be brought in line.
+	// OnChange is called after nodes, their interfaces or exports changed
+	// so routing can be brought in line.
 	OnChange func()
 
-	addrMu  sync.Mutex
+	// nodes replaces the running node's view in tests.
+	nodes func() []mesh.NodeStatus
+
 	mu      sync.Mutex
 	node    *mesh.Node
 	stop    chan struct{}
-	done    chan struct{}
 	lastErr string
 	started time.Time
 	kick    chan struct{}
@@ -118,12 +105,21 @@ type Manager struct {
 
 const envPrefix = "TUNNEL_PEER_"
 
-// envPeers parses TUNNEL_PEER_<NAME>_<FIELD> variables.
 // peerFields are the TUNNEL_PEER_<NAME>_* settings.
-var peerFields = []string{"PUBLIC_KEY", "ENDPOINT", "TRANSPORT", "PSK", "SUBNETS", "EXIT", "ALLOW", "ADDRESS", "NAT", "DISABLED", "KEEPALIVE"}
+var peerFields = []string{"PUBLIC_KEY", "ENDPOINT", "TRANSPORT", "PSK", "DISABLED", "KEEPALIVE"}
 
-// envPeers parses the peers declared in the environment and reports all
-// problems (the gateway does not start with any).
+// removedFields are per-site settings of the time before the mesh, with what
+// replaced them.
+var removedFields = map[string]string{
+	"SUBNETS": "each site announces its networks itself (TUNNEL_EXPORTS on that site)",
+	"EXIT":    "an internet exit exports 0.0.0.0/0 (TUNNEL_EXPORTS on that site)",
+	"ALLOW":   "this node exports its networks to the mesh (TUNNEL_EXPORTS here, TUNNEL_EXPORT_ACL for who may use them)",
+	"ADDRESS": "every node has its own overlay address (TUNNEL_ADDRESS on that node)",
+	"NAT":     "traffic always reaches other nodes with this node's overlay address",
+}
+
+// envPeers parses the neighbours declared in the environment and reports
+// all problems (the gateway does not start with any).
 func envPeers() ([]Peer, []string) {
 	var problems []string
 	fields := map[string]map[string]string{}
@@ -146,22 +142,34 @@ func envPeers() ([]Peer, []string) {
 				break
 			}
 		}
-		if !known {
-			msg := "unknown setting " + k + " (fields: " + strings.Join(peerFields, ", ") + ")"
-			// The name and the field both may contain '_': try every split.
-			var cands []string
-			for j := 1; j < len(rest); j++ {
-				if rest[j] == '_' {
-					for _, f := range peerFields {
-						cands = append(cands, rest[:j]+"_"+f)
-					}
+		if known {
+			continue
+		}
+		removed := false
+		for f, instead := range removedFields {
+			if name, ok := strings.CutSuffix(rest, "_"+f); ok && name != "" {
+				problems = append(problems, k+": no longer used: "+instead)
+				removed = true
+				break
+			}
+		}
+		if removed {
+			continue
+		}
+		msg := "unknown setting " + k + " (fields: " + strings.Join(peerFields, ", ") + ")"
+		// The name and the field both may contain '_': try every split.
+		var cands []string
+		for j := 1; j < len(rest); j++ {
+			if rest[j] == '_' {
+				for _, f := range peerFields {
+					cands = append(cands, rest[:j]+"_"+f)
 				}
 			}
-			if s := config.Suggest(rest, cands); s != "" {
-				msg = "unknown setting " + k + " (did you mean " + envPrefix + s + "?)"
-			}
-			problems = append(problems, msg)
 		}
+		if s := config.Suggest(rest, cands); s != "" {
+			msg = "unknown setting " + k + " (did you mean " + envPrefix + s + "?)"
+		}
+		problems = append(problems, msg)
 	}
 	names := make([]string, 0, len(fields))
 	for name := range fields {
@@ -179,17 +187,12 @@ func envPeers() ([]Peer, []string) {
 			bad("PUBLIC_KEY", errors.New("required"))
 		}
 		p := Peer{Name: name, PublicKey: f["PUBLIC_KEY"], Endpoint: f["ENDPOINT"], Transport: f["TRANSPORT"], PSK: f["PSK"], Source: "env"}
-		for field, dst := range map[string]*bool{"EXIT": &p.Exit, "NAT": &p.NAT, "DISABLED": &p.Disabled} {
-			v, set := f[field]
-			if !set || v == "" {
-				*dst = field == "NAT" // NAT is on unless turned off
-				continue
-			}
+		if v := f["DISABLED"]; v != "" {
 			b, err := strconv.ParseBool(v)
 			if err != nil {
-				bad(field, errors.New("true or false"))
+				bad("DISABLED", errors.New("true or false"))
 			}
-			*dst = b
+			p.Disabled = b
 		}
 		if v := f["KEEPALIVE"]; v != "" {
 			k, err := strconv.Atoi(v)
@@ -198,26 +201,14 @@ func envPeers() ([]Peer, []string) {
 			}
 			p.Keepalive = k
 		}
-		var err error
-		if p.Subnets, err = parsePrefixes(f["SUBNETS"]); err != nil {
-			bad("SUBNETS", err)
-		}
-		if p.Allow, err = parsePrefixes(f["ALLOW"]); err != nil {
-			bad("ALLOW", err)
-		}
-		if a := f["ADDRESS"]; a != "" && a != "auto" {
-			if p.Address, err = netip.ParseAddr(a); err != nil || !p.Address.Is4() {
-				bad("ADDRESS", errors.New("an IPv4 address"))
-			}
-		}
 		out = append(out, p)
 	}
 	return out, problems
 }
 
-// CheckEnv validates the tunnel peers from the environment at startup,
-// before the database is open: the same rules as for peers added in the
-// panel.
+// CheckEnv validates the tunnel settings and neighbours from the
+// environment at startup, before the database is open: the same rules as
+// for neighbours added in the panel.
 func CheckEnv(cfg *config.Config, pools []netip.Prefix) []string {
 	peers, problems := envPeers()
 	for _, key := range []string{"TUNNEL_LISTEN", "TUNNEL_PUBLIC_ENDPOINTS"} {
@@ -225,16 +216,20 @@ func CheckEnv(cfg *config.Config, pools []netip.Prefix) []string {
 			problems = append(problems, key+": "+err.Error())
 		}
 	}
-	var own netip.Addr
-	if p, err := netip.ParsePrefix(cfg.Str("TUNNEL_ADDRESS")); err == nil {
-		own = p.Addr()
+	if _, err := ParseExports(cfg.Str("TUNNEL_EXPORTS"), pools); err != nil {
+		problems = append(problems, "TUNNEL_EXPORTS: "+err.Error())
+	}
+	if v := cfg.Str("TUNNEL_ADDRESS"); v != "" {
+		if _, err := parseAddress(v); err != nil {
+			problems = append(problems, "TUNNEL_ADDRESS: "+err.Error())
+		}
 	}
 	for i, p := range peers {
 		if p.PublicKey == "" {
 			continue // reported as missing
 		}
 		pre := envPrefix + p.Name + ": "
-		if err := checkPeer(p, pools, own); err != nil {
+		if err := checkPeer(p); err != nil {
 			problems = append(problems, pre+err.Error())
 			continue
 		}
@@ -247,19 +242,21 @@ func CheckEnv(cfg *config.Config, pools []netip.Prefix) []string {
 	return problems
 }
 
-// CheckTransitGateway reports a TUNNEL_TRANSIT_GATEWAY from the
-// environment that names no internet exit site.
-func (m *Manager) CheckTransitGateway() []string {
-	gw, src := m.Cfg.Resolve("TUNNEL_TRANSIT_GATEWAY")
-	if gw == "" || src != config.SourceEnv || m.Cfg.IsSelf(gw) {
-		return nil
+// ParseExports parses TUNNEL_EXPORTS: IPv4 networks; 0.0.0.0/0 makes this
+// node an internet exit. VPN pools cannot be exported.
+func ParseExports(s string, pools []netip.Prefix) ([]netip.Prefix, error) {
+	ps, err := parsePrefixes(s)
+	if err != nil {
+		return nil, err
 	}
-	for _, p := range m.Peers() {
-		if (strings.EqualFold(p.Name, gw) || strings.EqualFold(p.Interface(), gw)) && p.Exit {
-			return nil
+	for _, p := range ps {
+		for _, pool := range pools {
+			if p.Bits() > 0 && p.Overlaps(pool) {
+				return nil, fmt.Errorf("%s overlaps the VPN pool %s", p, pool)
+			}
 		}
 	}
-	return []string{"TUNNEL_TRANSIT_GATEWAY: no site " + gw + " marked as internet exit (TUNNEL_PEER_" + gw + "_EXIT=true)"}
+	return ps, nil
 }
 
 func parsePrefixes(s string) ([]netip.Prefix, error) {
@@ -274,12 +271,40 @@ func parsePrefixes(s string) ([]netip.Prefix, error) {
 	return out, nil
 }
 
-func isTrue(s string) bool {
-	b, _ := strconv.ParseBool(s)
-	return b
+func parseAddress(v string) (netip.Addr, error) {
+	v = strings.TrimSuffix(v, "/32")
+	a, err := netip.ParseAddr(v)
+	if err != nil || !a.Is4() {
+		return netip.Addr{}, errors.New("an IPv4 address")
+	}
+	return a, nil
 }
 
-// Peers returns all peers: the environment's first, then the admin's.
+// Exports returns what this node offers to the mesh (TUNNEL_EXPORTS).
+func (m *Manager) Exports() []netip.Prefix {
+	ps, _ := parsePrefixes(m.Cfg.Str("TUNNEL_EXPORTS"))
+	return ps
+}
+
+// ACL returns the nodes that may use the exports (TUNNEL_EXPORT_ACL;
+// empty = all).
+func (m *Manager) ACL() []string { return config.SplitList(m.Cfg.Str("TUNNEL_EXPORT_ACL")) }
+
+// aclAllows reports whether this node's ACL admits a node.
+func (m *Manager) aclAllows(name, key string) bool {
+	acl := m.ACL()
+	if len(acl) == 0 {
+		return true
+	}
+	for _, a := range acl {
+		if a == "*" || strings.EqualFold(a, name) || a == key {
+			return true
+		}
+	}
+	return false
+}
+
+// Peers returns all neighbours: the environment's first, then the admin's.
 func (m *Manager) Peers() []Peer {
 	out, _ := envPeers() // problems stop the gateway at startup (CheckEnv)
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
@@ -288,127 +313,192 @@ func (m *Manager) Peers() []Peer {
 		slog.Error("tunnel peers", "err", err)
 	}
 	for _, d := range db {
-		p := Peer{Name: d.Name, PublicKey: d.PublicKey, Endpoint: d.Endpoint, Transport: d.Transport, Exit: d.Exit, NAT: d.NAT,
+		p := Peer{Name: d.Name, PublicKey: d.PublicKey, Endpoint: d.Endpoint, Transport: d.Transport,
 			Disabled: d.Disabled, Keepalive: d.Keepalive, Source: "admin"}
 		if len(d.PSK) > 0 {
 			if b, err := m.Box.Open(d.PSK, "tunnel-psk:"+strings.ToLower(d.Name)); err == nil {
 				p.PSK = string(b)
 			}
 		}
-		p.Subnets, _ = parsePrefixes(strings.Join(d.Subnets, " "))
-		p.Allow, _ = parsePrefixes(strings.Join(d.Allow, " "))
-		p.Address, _ = netip.ParseAddr(d.Address)
 		out = append(out, p)
 	}
-	m.assignAddresses(out)
 	return out
 }
 
-// NodeAddress is this node's tunnel address: TUNNEL_ADDRESS, or by default
-// 10.255.250.1 for a node that only connects out (sites assign it an
-// address) and 10.255.x.1 with x
-// derived from the node key for a node that accepts sites. Sites see the
-// latter as the source of its traffic, so it must not be their own default
-// (the packets would carry a local source address and be dropped).
+// NodeAddress is this node's overlay address: TUNNEL_ADDRESS, or 10.255.x.y
+// derived from the node key (auto). It must be unique in the mesh; nodes
+// report a clash.
 func (m *Manager) NodeAddress() (pfx netip.Prefix, auto bool) {
-	if v := m.Cfg.Str("TUNNEL_ADDRESS"); v != "" {
-		if p, err := netip.ParsePrefix(v); err == nil && p.Addr().Is4() {
-			return p, false
-		}
-	}
-	if m.Cfg.Str("TUNNEL_LISTEN") == "" {
-		return netip.MustParsePrefix("10.255.250.1/32"), true
+	if a, err := parseAddress(m.Cfg.Str("TUNNEL_ADDRESS")); err == nil {
+		return netip.PrefixFrom(a, 32), false
 	}
 	h := sha256.Sum256([]byte(m.PublicKey()))
-	return netip.PrefixFrom(netip.AddrFrom4([4]byte{10, 255, h[0], 1}), 32), true
+	return netip.PrefixFrom(netip.AddrFrom4([4]byte{10, 255, h[0], h[1]%254 + 1}), 32), true
 }
 
-// tunnelNetwork is where addresses for incoming sites come from: the /24
-// of the node address.
-func (m *Manager) tunnelNetwork() (netip.Addr, netip.Prefix) {
-	own, _ := m.NodeAddress()
-	nw, _ := own.Addr().Prefix(24)
-	return own.Addr(), nw
-}
-
-// assignAddresses gives every incoming site without an explicit address a
-// stable one from the tunnel network (kept in the database).
-func (m *Manager) assignAddresses(peers []Peer) {
-	m.addrMu.Lock()
-	defer m.addrMu.Unlock()
-	own, nw := m.tunnelNetwork()
-	used := map[netip.Addr]bool{own: true}
-	for _, p := range peers {
-		if p.Address.IsValid() {
-			used[p.Address] = true
-		}
+// Nodes returns the nodes of the mesh as the running node knows them (this
+// one first); nil while it does not run.
+func (m *Manager) Nodes() []mesh.NodeStatus {
+	if m.nodes != nil {
+		return m.nodes()
 	}
-	for i := range peers {
-		p := &peers[i]
-		if p.Address.IsValid() || !p.Incoming() {
+	m.mu.Lock()
+	n := m.node
+	m.mu.Unlock()
+	if n == nil {
+		return nil
+	}
+	return n.Nodes()
+}
+
+// Find returns the node with this name or interface name
+// (case-insensitive), as used in vpnGateway and TUNNEL_TRANSIT_GATEWAY.
+// A node known but unreachable is found: its traffic is then dropped, not
+// sent elsewhere.
+func (m *Manager) Find(name string) (*Target, bool) {
+	for _, s := range m.Nodes() {
+		if s.Self {
 			continue
 		}
-		key := "tunnel/addr/" + strings.ToLower(p.Name)
-		if b, err := m.Store.GetKV(key); err == nil {
-			if a, err := netip.ParseAddr(string(b)); err == nil && nw.Contains(a) && !used[a] {
-				p.Address, p.AutoAddress = a, true
-				used[a] = true
-				continue
-			}
-		}
-		for a := nw.Addr().Next(); nw.Contains(a); a = a.Next() {
-			if !used[a] && a.As4()[3] != 255 {
-				p.Address, p.AutoAddress = a, true
-				used[a] = true
-				_ = m.Store.PutKV(key, []byte(a.String()))
-				break
-			}
-		}
-	}
-}
-
-// Find returns the enabled peer with a name (case-insensitive).
-// Find returns the enabled peer with this name or interface name
-// (case-insensitive), as used in vpnGateway.
-func (m *Manager) Find(name string) (*Peer, bool) {
-	for _, p := range m.Peers() {
-		if (strings.EqualFold(p.Name, name) || strings.EqualFold(p.Interface(), name)) && !p.Disabled {
-			pp := p
-			return &pp, true
+		if strings.EqualFold(s.Name, name) || strings.EqualFold(s.Iface, name) {
+			return &Target{Name: s.Name, Dev: s.Iface, Exit: s.Exit && s.AllowsUs, Reachable: s.Reachable}, true
 		}
 	}
 	return nil, false
 }
 
-// Routes returns the subnets of enabled peers.
+// Exits returns the nodes that are internet exits for this one.
+func (m *Manager) Exits() []string {
+	var out []string
+	for _, s := range m.Nodes() {
+		if !s.Self && s.Exit && s.AllowsUs {
+			out = append(out, s.Name)
+		}
+	}
+	return out
+}
+
+// Routes returns the networks other nodes export to this one, each through
+// one node: a reachable one first (the cheapest), else the one known (its
+// traffic is dropped until it comes back), and the nodes' overlay
+// addresses. Networks this node exports itself, and 0.0.0.0/0 (exits are
+// chosen by vpnGateway), are left out.
 func (m *Manager) Routes() []Route {
-	var out []Route
-	for _, p := range m.Peers() {
-		if p.Disabled {
+	own := map[netip.Prefix]bool{}
+	for _, p := range m.Exports() {
+		own[p] = true
+	}
+	type cand struct {
+		name, dev string
+		reach     bool
+		cost      int
+	}
+	by := map[netip.Prefix][]cand{}
+	for _, s := range m.Nodes() {
+		if s.Self || !s.AllowsUs {
 			continue
 		}
-		for _, s := range p.Subnets {
-			out = append(out, Route{Prefix: s, Peer: p.Name, Dev: p.Interface()})
+		for _, p := range s.Exports {
+			if p.Bits() == 0 || own[p] {
+				continue
+			}
+			by[p] = append(by[p], cand{s.Name, s.Iface, s.Reachable, s.Cost})
 		}
-		if p.Address.IsValid() {
-			// Replies to a site that reaches our networks.
-			out = append(out, Route{Prefix: netip.PrefixFrom(p.Address, 32), Peer: p.Name, Dev: p.Interface()})
+	}
+	var out []Route
+	for p, cs := range by {
+		sort.Slice(cs, func(i, j int) bool {
+			if cs[i].reach != cs[j].reach {
+				return cs[i].reach
+			}
+			if cs[i].cost != cs[j].cost {
+				return cs[i].cost < cs[j].cost
+			}
+			return cs[i].name < cs[j].name
+		})
+		r := Route{Prefix: p, Peer: cs[0].name, Dev: cs[0].dev, Reachable: cs[0].reach}
+		for _, c := range cs[1:] {
+			r.Others = append(r.Others, c.name)
+		}
+		out = append(out, r)
+	}
+	// Every node's overlay address: diagnostics, and what a node may reach
+	// at another one is decided there (its own services stay closed).
+	for _, s := range m.Nodes() {
+		if !s.Self && s.Addr.IsValid() && s.Iface != "" {
+			out = append(out, Route{Prefix: netip.PrefixFrom(s.Addr, 32), Peer: s.Name, Dev: s.Iface, Reachable: s.Reachable, Overlay: true})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Prefix.String() < out[j].Prefix.String() })
 	return out
 }
 
-// Validate checks a peer (with the others) before it is saved.
-func (m *Manager) Validate(p Peer, pools []netip.Prefix) error {
-	own, _ := m.tunnelNetwork()
-	if err := checkPeer(p, pools, own); err != nil {
+// privateNets are not part of "the internet" an exit gives: other nodes
+// reach them only where they are exported explicitly.
+var privateNets = []netip.Prefix{
+	netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("127.0.0.0/8"),
+	netip.MustParsePrefix("169.254.0.0/16"), netip.MustParsePrefix("172.16.0.0/12"), netip.MustParsePrefix("192.168.0.0/16"),
+	netip.MustParsePrefix("224.0.0.0/3"),
+}
+
+// reachable expands the exports into what other nodes may reach: 0.0.0.0/0
+// is the internet (public addresses), other exports as they are.
+func reachable(exports []netip.Prefix) []netip.Prefix {
+	var out []netip.Prefix
+	for _, p := range exports {
+		if p.Bits() == 0 {
+			out = append(out, policy.Subtract([]netip.Prefix{p}, privateNets)...)
+		} else {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// Allowances returns what other nodes may reach through this one: the
+// exports (an exit: the internet, not this node's private networks), for
+// every node the ACL admits.
+func (m *Manager) Allowances() []Allowance {
+	exports := reachable(m.Exports())
+	if len(exports) == 0 {
+		return nil
+	}
+	var out []Allowance
+	for _, s := range m.Nodes() {
+		if s.Self || s.Iface == "" || !m.aclAllows(s.Name, s.Key) {
+			continue
+		}
+		for _, p := range exports {
+			out = append(out, Allowance{Dev: s.Iface, Prefix: p})
+		}
+	}
+	return out
+}
+
+// LocalNetworks returns this node's exports other than the internet: they
+// always leave through the host's routes.
+func (m *Manager) LocalNetworks() []netip.Prefix {
+	var out []netip.Prefix
+	for _, p := range m.Exports() {
+		if p.Bits() > 0 {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// Validate checks a neighbour (with the others) before it is saved.
+func (m *Manager) Validate(p Peer) error {
+	if err := checkPeer(p); err != nil {
 		return err
+	}
+	if p.PublicKey == m.PublicKey() {
+		return errors.New("public key: this is this node's own key")
 	}
 	for _, o := range m.Peers() {
 		if strings.EqualFold(o.Name, p.Name) {
 			if o.Source == "env" {
-				return errors.New("a peer with this name comes from the environment")
+				return errors.New("a site with this name comes from the environment")
 			}
 			continue
 		}
@@ -419,9 +509,8 @@ func (m *Manager) Validate(p Peer, pools []netip.Prefix) error {
 	return nil
 }
 
-// checkPeer checks a peer's own settings; own is this node's tunnel
-// address (zero: unknown, not checked).
-func checkPeer(p Peer, pools []netip.Prefix, own netip.Addr) error {
+// checkPeer checks a neighbour's own settings.
+func checkPeer(p Peer) error {
 	if !mesh.ValidPeerName(p.Name) {
 		return errors.New("name: letters, digits, '-' and '_' only, at most 32 characters")
 	}
@@ -440,66 +529,26 @@ func checkPeer(p Peer, pools []netip.Prefix, own netip.Addr) error {
 			return fmt.Errorf("address of the site %s: needs a host", e.Addr)
 		}
 	}
-	if p.Address.IsValid() {
-		if !p.Incoming() {
-			return errors.New("tunnel address: leave it empty — a site we connect to assigns our address itself, nothing is needed on this side")
-		}
-		if p.Address == own {
-			return errors.New("the tunnel address is this node's own address")
-		}
-	}
-	for _, s := range p.Subnets {
-		if s.Bits() == 0 {
-			return errors.New("networks behind the site: 0.0.0.0/0 would send everything into this tunnel; mark the site as internet exit instead")
-		}
-		for _, pool := range pools {
-			if s.Overlaps(pool) {
-				return fmt.Errorf("subnet %s overlaps the VPN pool %s", s, pool)
-			}
-		}
-	}
 	return nil
 }
 
-// conflict reports a clash between two different peers.
+// conflict reports a clash between two different neighbours.
 func conflict(p, o Peer) error {
 	if o.Interface() == p.Interface() {
-		return fmt.Errorf("interface %s is already used by peer %s; choose a more distinct name", p.Interface(), o.Name)
+		return fmt.Errorf("interface %s is already used by site %s; choose a more distinct name", p.Interface(), o.Name)
 	}
 	if o.PublicKey == p.PublicKey {
-		return fmt.Errorf("public key already used by peer %s", o.Name)
-	}
-	if p.Address.IsValid() && o.Address == p.Address && !o.AutoAddress {
-		return fmt.Errorf("tunnel address %s is already used by peer %s", p.Address, o.Name)
-	}
-	if o.Disabled || p.Disabled {
-		return nil
-	}
-	for _, a := range o.Subnets {
-		for _, b := range p.Subnets {
-			if a == b {
-				return fmt.Errorf("subnet %s is already behind peer %s", a, o.Name)
-			}
-		}
+		return fmt.Errorf("public key already used by site %s", o.Name)
 	}
 	return nil
 }
 
-// Save stores an admin peer and applies it.
+// Save stores an admin neighbour and applies it.
 func (m *Manager) Save(p Peer) error {
-	tp := &store.TunnelPeer{Name: p.Name, PublicKey: p.PublicKey, Endpoint: p.Endpoint, Transport: p.Transport, Exit: p.Exit,
-		NAT: p.NAT, Disabled: p.Disabled, Keepalive: p.Keepalive}
+	tp := &store.TunnelPeer{Name: p.Name, PublicKey: p.PublicKey, Endpoint: p.Endpoint, Transport: p.Transport,
+		Disabled: p.Disabled, Keepalive: p.Keepalive}
 	if p.PSK != "" {
 		tp.PSK = m.Box.Seal([]byte(p.PSK), "tunnel-psk:"+strings.ToLower(p.Name))
-	}
-	for _, s := range p.Subnets {
-		tp.Subnets = append(tp.Subnets, s.String())
-	}
-	for _, a := range p.Allow {
-		tp.Allow = append(tp.Allow, a.String())
-	}
-	if p.Address.IsValid() && !p.AutoAddress {
-		tp.Address = p.Address.String()
 	}
 	if err := m.Store.SaveTunnelPeer(tp); err != nil {
 		return err
@@ -508,7 +557,7 @@ func (m *Manager) Save(p Peer) error {
 	return nil
 }
 
-// Delete removes an admin peer and applies the change.
+// Delete removes an admin neighbour and applies the change.
 func (m *Manager) Delete(name string) error {
 	if err := m.Store.DeleteTunnelPeer(name); err != nil {
 		return err
@@ -542,19 +591,16 @@ func (m *Manager) privateKey() (keys.PrivateKey, error) {
 	return k, nil
 }
 
-// siteName is how other sites call this node: NODE_NAME, or the first
-// label of VPN_HOSTNAME (letters, digits, '-' and '_').
-func (m *Manager) siteName() string { return m.Cfg.SiteName() }
-
-// SiteName is how other sites should call this node.
-func (m *Manager) SiteName() string { return m.siteName() }
+// SiteName is this node's name in the mesh: NODE_NAME, or the first label
+// of VPN_HOSTNAME (letters, digits, '-' and '_').
+func (m *Manager) SiteName() string { return m.Cfg.SiteName() }
 
 // KeyConfigured reports whether the node key comes from TUNNEL_PRIVATE_KEY
 // (then it cannot be regenerated here).
 func (m *Manager) KeyConfigured() bool { return m.Cfg.Str("TUNNEL_PRIVATE_KEY") != "" }
 
 // RegenerateKey replaces the generated node key and restarts the node.
-// Every site has to be given the new public key.
+// Every neighbour has to be given the new public key.
 func (m *Manager) RegenerateKey() (string, error) {
 	if m.KeyConfigured() {
 		return "", errors.New("the key is set with TUNNEL_PRIVATE_KEY; change it there")
@@ -581,12 +627,12 @@ func (m *Manager) PublicKey() string {
 	return k.Public().String()
 }
 
-// Listen returns where this node accepts sites (TUNNEL_LISTEN).
+// Listen returns where this node accepts neighbours (TUNNEL_LISTEN).
 func (m *Manager) Listen() ([]mesh.Endpoint, error) {
 	return mesh.ParseEndpoints(m.Cfg.Str("TUNNEL_LISTEN"), m.Cfg.Str("TUNNEL_TRANSPORT"))
 }
 
-// PublicEndpoints is how other sites reach this node: TUNNEL_PUBLIC_ENDPOINTS,
+// PublicEndpoints is how other nodes reach this one: TUNNEL_PUBLIC_ENDPOINTS,
 // or VPN_HOSTNAME with the ports of TUNNEL_LISTEN.
 func (m *Manager) PublicEndpoints() []mesh.Endpoint {
 	if v := m.Cfg.Str("TUNNEL_PUBLIC_ENDPOINTS"); v != "" {
@@ -606,6 +652,9 @@ func (m *Manager) PublicEndpoints() []mesh.Endpoint {
 	return out
 }
 
+// Version is reported in this node's record.
+var Version = "dev"
+
 func (m *Manager) nodeConfig() (mesh.Config, error) {
 	k, err := m.privateKey()
 	if err != nil {
@@ -614,20 +663,23 @@ func (m *Manager) nodeConfig() (mesh.Config, error) {
 	if !mesh.ValidTransport(m.Cfg.Str("TUNNEL_TRANSPORT")) {
 		return mesh.Config{}, fmt.Errorf("TUNNEL_TRANSPORT must be udp, aead or tls")
 	}
-	if v := m.Cfg.Str("TUNNEL_ADDRESS"); v != "" {
-		if p, err := netip.ParsePrefix(v); err != nil || !p.Addr().Is4() {
-			return mesh.Config{}, fmt.Errorf("TUNNEL_ADDRESS must be an IPv4 CIDR")
-		}
-	}
 	listen, err := m.Listen()
 	if err != nil {
 		return mesh.Config{}, fmt.Errorf("TUNNEL_LISTEN: %w", err)
 	}
 	addr, _ := m.NodeAddress()
+	var public []string
+	for _, e := range m.PublicEndpoints() {
+		public = append(public, e.String())
+	}
 	return mesh.Config{
 		PrivateKey: k,
-		Name:       m.siteName(),
+		Name:       m.SiteName(),
+		Version:    Version,
 		Address:    addr,
+		Exports:    m.Exports(),
+		ACL:        m.ACL(),
+		Public:     public,
 		MTU:        m.Cfg.Int("TUNNEL_MTU"),
 		FwMark:     0x676f,
 		Listen:     listen,
@@ -640,7 +692,7 @@ func (m *Manager) nodeConfig() (mesh.Config, error) {
 	}, nil
 }
 
-// meshPeers converts the enabled peers for the node.
+// meshPeers converts the enabled neighbours for the node.
 func (m *Manager) meshPeers(peers []Peer) []mesh.PeerConfig {
 	def := m.Cfg.Str("TUNNEL_TRANSPORT")
 	var out []mesh.PeerConfig
@@ -657,12 +709,8 @@ func (m *Manager) meshPeers(peers []Peer) []mesh.PeerConfig {
 			psk = m.Cfg.Str("TUNNEL_PSK")
 		}
 		eps, _ := p.Endpoints(def)
-		pc := mesh.PeerConfig{Name: p.Name, PublicKey: pub, PSK: mesh.DerivePSK(psk), Endpoints: eps, Interface: p.Interface(),
-			NAT: p.NAT, Interval: time.Duration(p.Keepalive) * time.Second, TLSInsecure: m.Cfg.Bool("TUNNEL_TLS_INSECURE")}
-		if p.Incoming() && p.Address.IsValid() {
-			pc.IP = p.Address // handed out in the handshake
-		}
-		out = append(out, pc)
+		out = append(out, mesh.PeerConfig{Name: p.Name, PublicKey: pub, PSK: mesh.DerivePSK(psk), Endpoints: eps,
+			Interface: p.Interface(), Interval: time.Duration(p.Keepalive) * time.Second, TLSInsecure: m.Cfg.Bool("TUNNEL_TLS_INSECURE")})
 	}
 	return out
 }
@@ -679,13 +727,22 @@ func warnRPFilter() {
 	}
 }
 
-// Run keeps the node running until ctx ends: it starts when peers exist,
-// restarts after failures and on Restart.
+// Run keeps the node running until ctx ends: it starts when neighbours
+// exist, restarts after failures and on Restart. Changes of TUNNEL_EXPORTS
+// and TUNNEL_EXPORT_ACL apply at once.
 func (m *Manager) Run(ctx context.Context) {
 	m.mu.Lock()
 	m.kick = make(chan struct{}, 1)
 	m.mu.Unlock()
 	warnRPFilter()
+	m.Cfg.OnChange(func(keys []string) {
+		for _, k := range keys {
+			if k == "TUNNEL_EXPORTS" || k == "TUNNEL_EXPORT_ACL" {
+				m.applyExports()
+				return
+			}
+		}
+	})
 	backoff := time.Second
 	for ctx.Err() == nil {
 		if !m.Enabled() {
@@ -720,6 +777,19 @@ func (m *Manager) Run(ctx context.Context) {
 	}
 }
 
+// applyExports gives the running node the current exports and ACL.
+func (m *Manager) applyExports() {
+	m.mu.Lock()
+	n := m.node
+	m.mu.Unlock()
+	if n != nil {
+		n.SetExports(m.Exports(), m.ACL())
+	}
+	if m.OnChange != nil {
+		go m.OnChange()
+	}
+}
+
 func (m *Manager) setErr(s string) {
 	m.mu.Lock()
 	m.lastErr = s
@@ -744,6 +814,11 @@ func (m *Manager) runOnce(ctx context.Context) error {
 		slog.Info("tunnel node started", "public_key", n.PublicKey().String(), "peers", len(m.Peers()))
 		if m.OnChange != nil {
 			go m.OnChange()
+		}
+	}
+	n.OnChange = func() {
+		if m.OnChange != nil {
+			m.OnChange()
 		}
 	}
 	m.mu.Lock()
@@ -787,18 +862,14 @@ func (m *Manager) Restart() {
 	}
 }
 
-// Apply pushes the current peer set to the running node without dropping
-// the sessions of unchanged peers.
+// Apply pushes the current neighbours to the running node without dropping
+// the sessions of unchanged ones.
 func (m *Manager) Apply() {
 	m.mu.Lock()
 	n := m.node
 	m.mu.Unlock()
-	if n == nil {
-		m.Restart() // starts the node if it was idle
-		return
-	}
-	if !m.Enabled() {
-		m.Restart()
+	if n == nil || !m.Enabled() {
+		m.Restart() // starts the node if it was idle, stops it if no longer needed
 		return
 	}
 	if err := n.SetPeers(m.meshPeers(m.Peers())); err != nil {
@@ -810,13 +881,13 @@ func (m *Manager) Apply() {
 	}
 }
 
-// PeerStatus is a peer with its live state.
+// PeerStatus is a neighbour with the live state of its link.
 type PeerStatus struct {
 	Peer
 	Live      mesh.PeerStatus // from the node (empty while it is not running)
 	State     string          // mesh.StateUp, StateDegraded, StateDown, StateWaiting or "disabled"
 	Connected bool            // a session is up
-	// From is the public address a connected incoming site uses.
+	// From is the public address a connected incoming neighbour uses.
 	From string
 }
 
@@ -828,11 +899,13 @@ type Status struct {
 	PublicKey string
 	Info      mesh.Info
 	Peers     []PeerStatus
+	Nodes     []mesh.NodeStatus // this node first
+	Routes    []Route
 	Rejects   []mesh.Reject
 	Refused   map[string]uint64 // refused attempts by kind since the node started
 }
 
-// Status returns the node and peer state.
+// Status returns the node, its links and the mesh.
 func (m *Manager) Status() Status {
 	m.mu.Lock()
 	n := m.node
@@ -844,10 +917,12 @@ func (m *Manager) Status() Status {
 		st.Info = n.Info()
 		st.Rejects = n.Rejects()
 		st.Refused = n.RefusedTotals()
+		st.Nodes = n.Nodes()
 		for _, ps := range n.Peers() {
 			live[ps.Name] = ps
 		}
 	}
+	st.Routes = m.Routes()
 	for _, p := range m.Peers() {
 		ps := PeerStatus{Peer: p, Live: live[p.Name]}
 		switch {
@@ -872,19 +947,17 @@ func (m *Manager) Status() Status {
 	return st
 }
 
-// RemoteConfig returns the environment for the other site's gateway.
+// RemoteConfig returns the environment for a neighbour's gateway to link
+// with this one. What each side offers is announced in the mesh, so only
+// the link itself is set up.
 func (m *Manager) RemoteConfig(p Peer) string {
+	var b strings.Builder
 	var eps []string
 	for _, e := range m.PublicEndpoints() {
 		eps = append(eps, e.String())
 	}
-	publicEndpoint := strings.Join(eps, ", ")
-	var b strings.Builder
-	st := m.Status()
-	host := m.Cfg.Str("VPN_HOSTNAME")
-	name := strings.ToUpper(strings.ReplaceAll(m.siteName(), "-", "_"))
+	name := strings.ToUpper(strings.ReplaceAll(m.SiteName(), "-", "_"))
 	pre := "TUNNEL_PEER_" + name + "_"
-	// YAML for the environment: section of the other site's docker-compose.
 	line := func(key, value, comment string) {
 		fmt.Fprintf(&b, "%s: %s", key, value)
 		if comment != "" {
@@ -892,49 +965,22 @@ func (m *Manager) RemoteConfig(p Peer) string {
 		}
 		b.WriteString("\n")
 	}
-	fmt.Fprintf(&b, "# environment of site %s (vpngw) to link it with this gateway (%s)\n", p.Name, host)
-	line(pre+"PUBLIC_KEY", st.PublicKey, "")
+	fmt.Fprintf(&b, "# environment of site %s (vpngw) to link it with this gateway (%s)\n", p.Name, m.SiteName())
+	line(pre+"PUBLIC_KEY", m.PublicKey(), "")
 	if p.Incoming() {
-		if publicEndpoint != "" {
-			line(pre+"ENDPOINT", strconv.Quote(publicEndpoint), "")
+		if len(eps) > 0 {
+			line(pre+"ENDPOINT", strconv.Quote(strings.Join(eps, ", ")), "")
 		} else {
 			line(pre+"ENDPOINT", `"<this gateway:port>"`, "set TUNNEL_LISTEN here first")
 		}
 	} else {
 		b.WriteString("# this gateway connects to the site: the site needs TUNNEL_LISTEN\n")
 	}
-	var reach []string // what the site may reach here = networks behind us for it
-	exit := false
-	for _, a := range p.Allow {
-		if a.Bits() == 0 {
-			exit = true
-		} else {
-			reach = append(reach, a.String())
-		}
-	}
-	if len(reach) > 0 {
-		line(pre+"SUBNETS", strings.Join(reach, " "), "")
-	}
-	if exit {
-		line(pre+"EXIT", "true", "may use this gateway's internet")
-	}
-	var allow []string // what we may reach there = networks behind the site
-	for _, s := range p.Subnets {
-		allow = append(allow, s.String())
-	}
-	if p.Exit {
-		allow = append(allow, "0.0.0.0/0")
-	}
-	if len(allow) > 0 {
-		line(pre+"ALLOW", strings.Join(allow, " "), "")
-	}
 	if p.Transport != "" {
 		line(pre+"TRANSPORT", p.Transport, "")
 	}
 	line("TUNNEL_PSK", `"<the shared PSK>"`, "")
-	line("TUNNEL_MTU", strconv.Itoa(m.Cfg.Int("TUNNEL_MTU")), "the same on both sides")
-	if len(reach) > 0 {
-		b.WriteString("# hosts of the site use it as gateway: TUNNEL_TRANSIT_SOURCES: <their networks>\n")
-	}
+	line("TUNNEL_MTU", strconv.Itoa(m.Cfg.Int("TUNNEL_MTU")), "")
+	b.WriteString("# what the site offers to the mesh: TUNNEL_EXPORTS (its networks; 0.0.0.0/0 = internet exit)\n")
 	return b.String()
 }

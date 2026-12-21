@@ -115,6 +115,11 @@ func (s *Session) WritePacket(pkt []byte) error {
 	return s.writeRecord(payload)
 }
 
+// WriteFrame sends an IP packet with its frame header (see KindFrame).
+func (s *Session) WriteFrame(hdr [FrameHeader]byte, pkt []byte) error {
+	return s.writeRecord(framePayload(hdr, pkt, s.maxPad(), s.MaxPayload))
+}
+
 // WriteControl sends a control message to the other node; size > 0 pads the
 // record to exactly size bytes.
 func (s *Session) WriteControl(msg []byte, size int) error {

@@ -25,6 +25,7 @@ type Tunnel interface {
 	Read() (Kind, []byte, error)
 	WritePacket(pkt []byte) error
 	WriteControl(msg []byte, size int) error
+	WriteFrame(hdr [FrameHeader]byte, pkt []byte) error
 	WriteKeepalive() error
 	WriteJunk(maxSize int) error
 	RunCover(maxInterval time.Duration, maxJunk int, stop <-chan struct{})
@@ -102,6 +103,11 @@ func (p *PacketSession) WritePacket(pkt []byte) error {
 	payload = append(payload, pkt...)
 	payload = append(payload, pad...)
 	return p.sealAndSend(payload)
+}
+
+// WriteFrame sends an IP packet with its frame header (see KindFrame).
+func (p *PacketSession) WriteFrame(hdr [FrameHeader]byte, pkt []byte) error {
+	return p.sealAndSend(framePayload(hdr, pkt, p.maxPad(), p.MaxPayload))
 }
 
 // WriteControl sends a control message; size > 0 pads it to exactly size bytes.
