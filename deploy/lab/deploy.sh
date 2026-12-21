@@ -6,7 +6,7 @@
 # Every host is a full gateway, built with the client installers (clients/).
 set -eu
 GATEWAY=10.171.161.200
-SITES="10.171.161.201 10.171.161.202"
+SITES="10.171.161.201 10.171.161.202 10.171.161.203"
 KEY=${LAB_SSH_KEY:-$HOME/.ssh/id_rsa_crash}
 cd "$(dirname "$0")/../.."
 VERSION=$(git describe --tags --always --dirty)
