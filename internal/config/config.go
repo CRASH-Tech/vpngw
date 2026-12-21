@@ -50,6 +50,7 @@ var Defs = []Def{
 	{Key: "PORTAL_HOSTNAME", Required: true, Group: "General", Restart: true, Help: "Name of the portal and admin panel."},
 	{Key: "NODE_NAME", Group: "General", Help: "Name of this gateway shown in the panel and to other sites. Empty: VPN_HOSTNAME."},
 	{Key: "PORTAL_PORT", Default: "8443", Kind: Int, Group: "General", Restart: true, Help: "Portal port when it does not share 443 with AnyConnect."},
+	{Key: "PORTAL_HTTP_LISTEN", Group: "General", Restart: true, Help: "Plain HTTP portal for a proxy that terminates TLS (a Kubernetes Ingress), e.g. :8080. The portal's address is then https://PORTAL_HOSTNAME. Empty: off."},
 	{Key: "DATA_DIR", Default: "/data", Group: "General", Restart: true, Help: "State directory."},
 	{Key: "CLIENTS_DIR", Default: "/usr/share/vpngw/clients", Group: "General", Help: "VPN client installers offered in the portal, listed in info.txt."},
 	{Key: "LOG_LEVEL", Default: "info", Group: "General", Help: "debug, info, warn or error."},
@@ -133,6 +134,7 @@ var Defs = []Def{
 	{Key: "AUTH_BLOCK_DURATION", Default: "15m", Kind: Duration, Group: "Security"},
 	{Key: "AUDIT_RETENTION_DAYS", Default: "90", Kind: Int, Group: "Security"},
 	{Key: "METRICS_ALLOWED_NETWORKS", Group: "Security", Help: "Networks that may read /metrics (e.g. Prometheus). Empty: localhost and METRICS_TOKEN only."},
+	{Key: "TRUSTED_PROXIES", Group: "Security", Help: "Proxies in front of the portal (an Ingress controller): from them the client's address is taken from X-Forwarded-For, for blocks, the journal and sessions. Empty: none."},
 	{Key: "METRICS_TOKEN", Kind: Secret, Group: "Security", Help: "Bearer token for /metrics; with allowed networks set, required in addition."},
 }
 
@@ -274,7 +276,7 @@ func Validate(d *Def, v string) error {
 		_, err := ParsePools(v)
 		return err
 	}
-	if d.Key == "TUNNEL_TRANSIT_SOURCES" || d.Key == "TUNNEL_LOCAL_NETWORKS" || d.Key == "METRICS_ALLOWED_NETWORKS" || d.Key == "ROUTED_SOURCES" {
+	if d.Key == "TUNNEL_TRANSIT_SOURCES" || d.Key == "TUNNEL_LOCAL_NETWORKS" || d.Key == "METRICS_ALLOWED_NETWORKS" || d.Key == "ROUTED_SOURCES" || d.Key == "TRUSTED_PROXIES" {
 		for _, item := range SplitList(v) {
 			if p, err := netip.ParsePrefix(item); err != nil || !p.Addr().Is4() {
 				return fmt.Errorf("%q: need IPv4 CIDRs", item)
@@ -308,6 +310,10 @@ func Validate(d *Def, v string) error {
 	case "TUNNEL_ADDRESS":
 		if p, err := netip.ParsePrefix(v); err != nil || !p.Addr().Is4() {
 			return errors.New("an IPv4 address with prefix, e.g. 10.255.250.1/32")
+		}
+	case "PORTAL_HTTP_LISTEN":
+		if _, err := HTTPListenAddr(v); err != nil {
+			return err
 		}
 	case "TUNNEL_LISTEN":
 		_, port, err := net.SplitHostPort(v)
@@ -432,7 +438,7 @@ func SplitList(s string) []string {
 // settingPrefixes are the first words of setting names: an unknown
 // variable starting with one of them is most likely a typo.
 var settingPrefixes = []string{"VPN_", "OIDC_", "TUNNEL_", "OPENVPN_", "IKEV2_", "ANYCONNECT_", "PORTAL_", "EMERGENCY_",
-	"ACME_", "TLS_", "ADMIN_", "AUTH_", "ENABLE_", "SESSION_", "METRICS_", "NODE_", "ROUTED_"}
+	"ACME_", "TLS_", "ADMIN_", "AUTH_", "ENABLE_", "SESSION_", "METRICS_", "NODE_", "ROUTED_", "TRUSTED_"}
 
 // CheckEnv validates the environment: every setting's value, and unknown
 // variables that look like settings. Tunnel peers (TUNNEL_PEER_*) are
@@ -720,6 +726,9 @@ func (c *Config) NodeName() string {
 
 func (c *Config) PortalURL() string {
 	h := c.Str("PORTAL_HOSTNAME")
+	if c.Str("PORTAL_HTTP_LISTEN") != "" { // behind a proxy that serves it on 443
+		return "https://" + h
+	}
 	if p := c.PortalPort(); p != 443 {
 		return fmt.Sprintf("https://%s:%d", h, p)
 	}
@@ -809,6 +818,22 @@ func ValidateSetting(key, value string) error {
 
 // RoutedSources returns ROUTED_SOURCES.
 func (c *Config) RoutedSources() []netip.Prefix { return c.prefixes("ROUTED_SOURCES") }
+
+// TrustedProxies returns TRUSTED_PROXIES.
+func (c *Config) TrustedProxies() []netip.Prefix { return c.prefixes("TRUSTED_PROXIES") }
+
+// HTTPListenAddr turns PORTAL_HTTP_LISTEN (":8080", "0.0.0.0:8080" or
+// "8080") into a listen address.
+func HTTPListenAddr(v string) (string, error) {
+	if !strings.Contains(v, ":") {
+		v = ":" + v
+	}
+	_, port, err := net.SplitHostPort(v)
+	if n, perr := strconv.Atoi(port); err != nil || perr != nil || n < 1 || n > 65535 {
+		return "", errors.New("[host]:port, e.g. :8080")
+	}
+	return v, nil
+}
 
 // MetricsNetworks returns METRICS_ALLOWED_NETWORKS.
 func (c *Config) MetricsNetworks() []netip.Prefix { return c.prefixes("METRICS_ALLOWED_NETWORKS") }

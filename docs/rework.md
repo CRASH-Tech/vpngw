@@ -66,7 +66,7 @@ there.
 
 ## Tasks
 
-Done so far (2026-12-21): the plan, [addressing.md](addressing.md); N1; N2;
+Done so far (2026-12-21): the plan, [addressing.md](addressing.md); N1; N2; U0;
 OpenVPN
 with an address outside its `server` subnet checked on Linux (works, see
 *Daemons*); the test cluster and the image registry checked (below).
@@ -154,16 +154,28 @@ with an address outside its `server` subnet checked on Linux (works, see
 
 ### U0 — UI frame
 
-- [ ] `web/` with Vue 3, TypeScript, Vite, Tailwind 4; omni's tokens
-      (`internal/ui/personal-ui/theme.css` in omni) and utilities (btn, card,
-      chip, tab-bar, data-table, input).
-- [ ] Shell: sidebar with sections and problem counters, page header with
-      chips, tabs, search (Ctrl+K) placeholder.
-- [ ] JSON API under `/api/`, SSE streams, cookie session, CSRF header;
-      embedded with `go:embed`; Node build stage in the Dockerfile; Makefile
-      targets; Go tests build without the UI.
-- [ ] Behind an Ingress: `TRUSTED_PROXIES` (`X-Forwarded-For` for blocks,
-      journal, sessions), plain HTTP portal option.
+- [x] `web/` with Vue 3, TypeScript, Vite, Tailwind 4; omni's tokens
+      (`web/src/theme.css`, from omni's `internal/ui/personal-ui/theme.css`)
+      and utilities (btn, card, chip, mark-chip, tab-bar, data-table, input).
+- [x] Shell: sidebar with sections (folded per browser; a folded section
+      shows its counters) and problem counters per page, page header with
+      state chips, tabs kept in `?tab=`, search (Ctrl+K) over pages; light
+      and dark theme. Home and Problems read the live summary; the other
+      pages say what they will hold and link to the classic page.
+- [x] JSON API under `/api/` (`internal/admin/api.go`): `/api/session`,
+      `/api/summary` and its SSE stream `/api/summary/stream`; the portal's
+      cookie session, CSRF in `X-CSRF-Token`, JSON errors (401 with `login`,
+      `reauth` for a stale admin sign-in). The UI is served at `/ui/`
+      (`internal/ui`, `go:embed` with the `embedui` build tag) until U3
+      replaces the classic pages; the classic panel links to it.
+- [x] Node build stage in the Dockerfile; `make web`, `web-test`, `build`
+      (`build-go` without the UI); Go tests build without the UI; npm runs in
+      a container when Node is not installed.
+- [x] Behind an Ingress: `TRUSTED_PROXIES` (`X-Forwarded-For`, rightmost
+      untrusted address, for blocks, journal, sessions, `/metrics`),
+      `PORTAL_HTTP_LISTEN` (plain HTTP portal; the portal's address is then
+      `https://PORTAL_HOSTNAME`). Without SSO `/login` leads to the local
+      sign-in, which returns to the page asked for.
 
 ### U1, U2, N3, U3
 

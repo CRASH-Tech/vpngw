@@ -652,11 +652,31 @@ func run() error {
 	health := &healthHandler{st: st, procs: procs, oc: oc, core: c, tls: tlsm, tun: tun}
 	srv.Mux.Handle("GET /healthz", health)
 	srv.Mux.Handle("GET /metrics", metricsAuth(cfg, health.metrics))
-	handler := srv.SecurityHeaders(srv.Mux)
+	handler := srv.SecurityHeaders(srv.RealClient(srv.Mux))
 
 	tlsCfg := &tls.Config{GetCertificate: tlsm.GetCertificate, MinVersion: tls.VersionTLS12, NextProtos: []string{"h2", "http/1.1"}}
 	httpSrv := &http.Server{Handler: handler, TLSConfig: tlsCfg, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second,
 		ErrorLog: slogLogger()}
+
+	// Plain HTTP for a proxy that terminates TLS (a Kubernetes Ingress).
+	var plainSrv *http.Server
+	if v := cfg.Str("PORTAL_HTTP_LISTEN"); v != "" {
+		addr, err := config.HTTPListenAddr(v)
+		if err != nil {
+			return fmt.Errorf("PORTAL_HTTP_LISTEN: %w", err)
+		}
+		lp, err := net.Listen("tcp", addr)
+		if err != nil {
+			return fmt.Errorf("PORTAL_HTTP_LISTEN: %w", err)
+		}
+		plainSrv = &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second, ErrorLog: slogLogger()}
+		go func() {
+			if err := plainSrv.Serve(lp); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				slog.Error("plain HTTP portal stopped", "err", err)
+			}
+		}()
+		slog.Info("portal listening on plain HTTP for a proxy", "addr", addr, "url", cfg.PortalURL())
+	}
 
 	var l443 net.Listener
 	router := &sni.Router{Backend: fmt.Sprintf("127.0.0.1:%d", ocserv.TCPPort)}
@@ -716,6 +736,9 @@ func run() error {
 	sctx, scancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer scancel()
 	_ = httpSrv.Shutdown(sctx)
+	if plainSrv != nil {
+		_ = plainSrv.Shutdown(sctx)
+	}
 	if l443 != nil {
 		l443.Close()
 	}

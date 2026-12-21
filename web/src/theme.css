@@ -1,0 +1,11 @@
+/* Brand and neutral surfaces, the tokens of omni (internal/ui/personal-ui/theme.css there). */
+:root {
+  --omni-font: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --omni-accent: #e5743f;
+  --omni-accent-hover: #f0844f;
+  --omni-dark-border: #3a3b42;
+  --omni-dark-raised: #26272e;
+  --omni-dark-card: #18191e;
+  --omni-dark-canvas: #101114;
+  --omni-dark-muted: #8e96a3;
+}

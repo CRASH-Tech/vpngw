@@ -3,11 +3,33 @@ IMAGE   ?= vpngw:latest
 # With client installers next to clients/info.txt the image includes them.
 CLIENTS ?= $(shell ls clients 2>/dev/null | grep -qv '^info.txt$$' && echo true || echo false)
 
-.PHONY: build test lint image run-dev e2e e2e-sites clean
+# npm runs in a container when Node is not installed here.
+NODE_IMAGE ?= node:24-trixie-slim
+NPM ?= $(shell command -v npm >/dev/null 2>&1 && echo npm || echo 'docker run --rm -u $(shell id -u):$(shell id -g) -e HOME=/tmp -v $(CURDIR):/src -w /src/web $(NODE_IMAGE) npm')
 
-build:
-	CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/vpngw ./cmd/vpngw
+.PHONY: build build-go web web-deps web-test test lint image run-dev e2e e2e-sites clean
 
+# The binary with the web UI in it.
+build: web build-go
+
+# The binary alone: without internal/ui/dist the UI says it is not built.
+build-go:
+	CGO_ENABLED=0 go build $(if $(wildcard internal/ui/dist/index.html),-tags embedui) -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/vpngw ./cmd/vpngw
+
+web/node_modules: web/package.json web/package-lock.json
+	cd web && $(NPM) ci --no-audit --no-fund
+	touch web/node_modules
+
+web-deps: web/node_modules
+
+# The web UI into internal/ui/dist (typecheck, then vite).
+web: web-deps
+	cd web && $(NPM) run build
+
+web-test: web-deps
+	cd web && $(NPM) test
+
+# Go tests build without the UI (no embedui tag).
 test:
 	go test ./cmd/... ./internal/... ./templates/...
 
@@ -31,4 +53,4 @@ e2e-sites: image
 	./test/e2e/sites.sh
 
 clean:
-	rm -rf bin
+	rm -rf bin internal/ui/dist

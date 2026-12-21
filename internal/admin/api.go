@@ -1,0 +1,263 @@
+package admin
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strings"
+	"time"
+
+	"vpngw/internal/config"
+	"vpngw/internal/secret"
+	"vpngw/internal/ui"
+)
+
+// The JSON API of the web UI (web/, served at /ui/): /api/..., the session
+// cookie of the portal, the CSRF token in the X-CSRF-Token header. Errors are
+// {"error": "..."}; 401 with "login" means sign in, with "reauth" that an
+// admin action needs a recent sign-in.
+
+func (a *Admin) registerAPI() {
+	m := a.Mux
+	m.HandleFunc("GET /api/session", a.apiSession)
+	m.HandleFunc("GET /api/summary", a.api(a.apiSummary))
+	m.HandleFunc("GET /api/summary/stream", a.api(func(w http.ResponseWriter, r *http.Request) {
+		stream(w, r, 5*time.Second, "summary", func() (any, error) { return a.summary(r.Context()), nil })
+	}))
+	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+		apiError(w, http.StatusNotFound, "no such API call: "+r.Method+" "+r.URL.Path)
+	})
+	ui.Register(m, a.RequireAdmin)
+}
+
+type apiErr struct {
+	Error  string `json:"error"`
+	Login  string `json:"login,omitempty"`  // sign in there, then come back
+	Reauth bool   `json:"reauth,omitempty"` // the action needs a recent sign-in
+}
+
+func apiError(w http.ResponseWriter, code int, msg string) {
+	writeJSONStatus(w, code, apiErr{Error: msg})
+}
+
+// api lets an admin through: a session, the CSRF header on anything but
+// GET, and a recent sign-in for changes.
+func (a *Admin) api(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		sess := a.CurrentSession(r)
+		if sess == nil {
+			writeJSONStatus(w, http.StatusUnauthorized, apiErr{Error: "not signed in", Login: "/login"})
+			return
+		}
+		safe := r.Method == http.MethodGet || r.Method == http.MethodHead
+		if !safe && !secret.Equal(r.Header.Get("X-CSRF-Token"), sess.Web.CSRF) {
+			apiError(w, http.StatusForbidden, "invalid or missing CSRF token: reload the page")
+			return
+		}
+		if !sess.IsAdmin {
+			apiError(w, http.StatusForbidden, "the admin panel is for members of the "+a.Cfg.Str("ADMIN_GROUP")+" group")
+			return
+		}
+		if !safe && !sess.FreshAdmin(a.Cfg.Dur("ADMIN_MAX_AUTH_AGE")) {
+			writeJSONStatus(w, http.StatusUnauthorized, apiErr{Error: "admin actions need a recent sign-in", Login: "/login?prompt=login", Reauth: true})
+			return
+		}
+		next(w, r)
+	}
+}
+
+type apiSessionInfo struct {
+	SignedIn  bool   `json:"signed_in"`
+	Username  string `json:"username,omitempty"`
+	Admin     bool   `json:"admin"`
+	Emergency bool   `json:"emergency,omitempty"`
+	CSRF      string `json:"csrf,omitempty"`
+	// FreshUntil: admin actions work without signing in again until then.
+	FreshUntil *time.Time `json:"fresh_until,omitempty"`
+	Node       string     `json:"node"`
+	Version    string     `json:"version"`
+	PortalURL  string     `json:"portal_url"`
+	VPN        bool       `json:"vpn"`  // user VPN (OIDC) is on
+	Mesh       bool       `json:"mesh"` // the mesh node runs here
+}
+
+// apiSession says who is signed in; it answers without a session too, so
+// the UI can send the person to sign in.
+func (a *Admin) apiSession(w http.ResponseWriter, r *http.Request) {
+	out := apiSessionInfo{Node: a.Cfg.NodeName(), Version: a.Version, PortalURL: a.Cfg.PortalURL(), VPN: a.Cfg.VPNEnabled(),
+		Mesh: a.Hooks.Tunnels != nil}
+	if sess := a.CurrentSession(r); sess != nil {
+		out.SignedIn, out.Username, out.Admin, out.Emergency = true, sess.Username, sess.IsAdmin, sess.Emergency
+		out.CSRF = sess.Web.CSRF
+		if sess.IsAdmin {
+			t := sess.Web.AuthTime.Add(a.Cfg.Dur("ADMIN_MAX_AUTH_AGE"))
+			out.FreshUntil = &t
+		}
+	}
+	writeJSON(w, out)
+}
+
+// Problem is something an operator should look at. Page names the UI page
+// it belongs to (the sidebar counts them there).
+type Problem struct {
+	Page     string `json:"page"`
+	Severity string `json:"severity"` // error, warning
+	Title    string `json:"title"`
+	Detail   string `json:"detail,omitempty"`
+}
+
+// Summary is the state of this node the UI shows everywhere: the header,
+// the sidebar's counters, Home.
+type Summary struct {
+	Node     string       `json:"node"`
+	Version  string       `json:"version"`
+	Time     time.Time    `json:"time"`
+	Sessions int          `json:"sessions"`
+	Nodes    countUp      `json:"nodes"` // the mesh, this node included
+	Links    linkCounts   `json:"links"` // this node's links
+	Pools    []poolStatus `json:"pools"`
+	Problems []Problem    `json:"problems"`
+}
+
+type countUp struct {
+	Total int `json:"total"`
+	Up    int `json:"up"`
+}
+
+type linkCounts struct {
+	Up       int `json:"up"`
+	Degraded int `json:"degraded"`
+	Down     int `json:"down"`
+}
+
+func (a *Admin) apiSummary(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, a.summary(r.Context()))
+}
+
+func (a *Admin) summary(ctx context.Context) Summary {
+	s := Summary{Node: a.Cfg.NodeName(), Version: a.Version, Time: time.Now(), Pools: []poolStatus{}, Problems: []Problem{}}
+	add := func(page, sev, title, detail string) {
+		s.Problems = append(s.Problems, Problem{Page: page, Severity: sev, Title: title, Detail: detail})
+	}
+	if a.Core != nil {
+		s.Sessions = len(a.Core.Sessions())
+		for _, u := range a.Core.IPAM.Usage() {
+			label := "Group pool"
+			if len(u.Protocols) > 0 {
+				names := make([]string, len(u.Protocols))
+				for i, p := range u.Protocols {
+					names[i] = config.ProtocolTitle(p)
+				}
+				label = strings.Join(names, ", ")
+			}
+			s.Pools = append(s.Pools, poolStatus{label, u.Prefix.String(), u.Used, u.Size})
+			if u.Size > 0 && u.Used >= u.Size {
+				add("home", "error", "Pool "+u.Prefix.String()+" is full", fmt.Sprintf("%s: %d of %d addresses in use; new sessions are refused", label, u.Used, u.Size))
+			}
+		}
+	}
+	for _, k := range a.Cfg.CheckRequired() {
+		add("settings", "error", "Setting "+k+" is missing", "")
+	}
+	for _, p := range a.Processes {
+		if st := p.Status(); !st.Running {
+			add("services", "error", st.Name+" is not running", st.LastExit)
+		}
+	}
+	if a.Store != nil {
+		c, cancel := context.WithTimeout(ctx, 2*time.Second)
+		if err := a.Store.Ping(c); err != nil {
+			add("services", "error", "Database unavailable", err.Error())
+		}
+		cancel()
+	}
+	if a.Cfg.VPNEnabled() && a.OIDC != nil {
+		if _, err := a.OIDC.Health(); err != nil {
+			add("services", "error", "Identity provider unreachable", err.Error())
+		}
+	}
+	if a.TLS != nil {
+		if info := a.TLS.Info(); info.Error != "" {
+			add("services", "error", "Certificate problem", info.Error)
+		} else if !info.NotAfter.IsZero() && time.Until(info.NotAfter) < 7*24*time.Hour {
+			add("services", "warning", "Certificate expires "+info.NotAfter.UTC().Format("2006-01-02"), "")
+		}
+		for _, e := range a.TLS.Uncovered() {
+			add("services", "warning", "The certificate does not cover "+e, "Clients connecting to this name see a certificate error.")
+		}
+	}
+	if t := a.Hooks.Tunnels; t != nil {
+		mm := t.Map()
+		names := map[string]string{}
+		for _, n := range mm.Nodes {
+			names[n.Key] = n.Name
+			s.Nodes.Total++
+			if n.Reachable {
+				s.Nodes.Up++
+			} else if !n.Self {
+				add("nodes", "warning", "Node "+n.Name+" is unreachable", "")
+			}
+		}
+		for _, l := range mm.Links {
+			if !l.Own {
+				continue
+			}
+			other := names[l.B]
+			if l.B == mm.Self {
+				other = names[l.A]
+			}
+			switch l.State {
+			case "up":
+				s.Links.Up++
+			case "degraded":
+				s.Links.Degraded++
+				add("links", "warning", "Link to "+other+" is degraded", fmt.Sprintf("loss %.0f%%, rtt %.0f ms", l.Loss*100, l.RTT))
+			default:
+				s.Links.Down++
+				add("links", "error", "Link to "+other+" is down", "")
+			}
+		}
+		for _, p := range t.RoutedProblems() {
+			add("networks", "warning", p, "")
+		}
+	}
+	return s
+}
+
+// stream sends fn's value as the SSE event name every interval until the
+// client goes away.
+func stream(w http.ResponseWriter, r *http.Request, every time.Duration, event string, fn func() (any, error)) {
+	fl, ok := w.(http.Flusher)
+	if !ok {
+		apiError(w, http.StatusInternalServerError, "streaming unsupported")
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Accel-Buffering", "no") // nginx (an Ingress) must not buffer it
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		v, err := fn()
+		if err != nil {
+			slog.Error("stream", "event", event, "err", err)
+			return
+		}
+		b, err := json.Marshal(v)
+		if err != nil {
+			slog.Error("stream", "event", event, "err", err)
+			return
+		}
+		if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, b); err != nil {
+			return
+		}
+		fl.Flush()
+		select {
+		case <-r.Context().Done():
+			return
+		case <-t.C:
+		}
+	}
+}

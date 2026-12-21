@@ -11,6 +11,14 @@ RUN mkdir /out && case "$CLIENTS" in \
       *) echo "CLIENTS must be true or false, not '$CLIENTS'" >&2; exit 1 ;; \
     esac
 
+# The web UI (web/): vite writes it into internal/ui/dist, embedded below.
+FROM node:24-trixie-slim AS web
+WORKDIR /src/web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY web/ ./
+RUN mkdir -p ../internal/ui && npm run build
+
 FROM golang:1.27-trixie AS build
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -18,8 +26,9 @@ RUN go mod download
 COPY cmd ./cmd
 COPY internal ./internal
 COPY templates ./templates
+COPY --from=web /src/internal/ui/dist ./internal/ui/dist
 ARG VERSION=dev
-RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/vpngw ./cmd/vpngw
+RUN CGO_ENABLED=0 go build -tags embedui -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/vpngw ./cmd/vpngw
 
 FROM debian:13-slim
 RUN apt-get update \

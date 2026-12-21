@@ -1,0 +1,154 @@
+@import "tailwindcss";
+@import "./theme.css";
+
+/* Dark theme (Omni-like) by default; the .dark class on <html> switches it, light stays available. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: var(--omni-font);
+  --font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+
+  /* Neutral dark surfaces close to Omni instead of blue-tinted slate. */
+  --color-slate-700: var(--omni-dark-border);
+  --color-slate-800: var(--omni-dark-raised);
+  --color-slate-900: var(--omni-dark-card);
+  --color-slate-950: var(--omni-dark-canvas);
+
+  /* Rows of tables and lists: every second one tinted, the one under the pointer blue. Opaque, so that sticky cells
+     take them over what scrolls under. */
+  --color-row-even: color-mix(in oklab, var(--color-slate-100) 75%, white);
+  --color-row-even-dark: color-mix(in oklab, #26272e 70%, #18191e);
+  --color-row-hover: var(--color-sky-50);
+  --color-row-hover-dark: color-mix(in oklab, var(--color-sky-900) 40%, #18191e);
+
+  /* Accent of primary actions. */
+  --color-accent: var(--omni-accent);
+  --color-accent-strong: var(--omni-accent-hover);
+}
+
+:root {
+  color-scheme: light;
+}
+
+:root.dark {
+  color-scheme: dark;
+  /* Small secondary text on cards needs 4.5:1 in the dark theme. */
+  --color-slate-500: var(--omni-dark-muted);
+}
+
+body {
+  @apply bg-slate-50 text-slate-900 antialiased dark:bg-slate-950 dark:text-slate-100;
+}
+
+@utility btn {
+  @apply inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50;
+}
+
+@utility btn-primary {
+  @apply btn bg-accent text-white hover:bg-accent-strong;
+}
+
+@utility btn-secondary {
+  @apply btn border border-slate-300 bg-white text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800;
+}
+
+/* A state of a page said under its name (the cluster page, ADR-0220): silenced, not in git, what is left to import. */
+@utility mark-chip {
+  @apply inline-flex flex-wrap items-center gap-1 rounded-full border border-slate-300 px-2 py-0.5 text-xs text-slate-700 dark:border-slate-700 dark:text-slate-300;
+}
+
+@utility btn-danger {
+  @apply btn bg-red-600 text-white hover:bg-red-700;
+}
+
+/* min-h: a select is as tall as a one-line input beside it (Chromium draws it 2px lower otherwise). */
+@utility input {
+  @apply min-h-[calc(1.25rem+0.75rem+2px)] w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm focus:border-accent focus:ring-2 focus:ring-accent/30 focus:outline-none dark:border-slate-700 dark:bg-slate-950;
+  @apply disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500 dark:disabled:bg-slate-800/60 dark:disabled:text-slate-400;
+}
+
+/* A select left empty shows what it takes from above in grey, like a placeholder; its options stay readable. */
+@utility select-empty {
+  @apply text-slate-400 dark:text-slate-500;
+  & option {
+    @apply text-slate-900 dark:text-slate-100;
+  }
+}
+
+@utility card {
+  @apply rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900;
+}
+
+/* A row of tabs: scrolls sideways (a thin bar) when the tabs do not fit. The base line is an inset shadow, so the
+   underline of the active tab lies over it without sticking out of the row (which made it scroll vertically). */
+@utility tab-bar {
+  @apply flex gap-1 overflow-x-auto overflow-y-hidden shadow-[inset_0_-1px_0_var(--color-slate-200)] dark:shadow-[inset_0_-1px_0_var(--color-slate-800)];
+  scrollbar-width: thin;
+}
+
+/* A small rounded label: groups, environments. */
+@utility chip {
+  @apply inline-flex items-center rounded-full bg-slate-100 px-2 py-0.5 text-xs wrap-anywhere dark:bg-slate-800;
+}
+
+@utility data-table {
+  @apply w-full text-left text-sm;
+
+  & th {
+    @apply border-b border-slate-200 px-3 py-2 font-medium text-slate-500 dark:border-slate-800 dark:text-slate-400;
+  }
+
+  & td {
+    @apply px-3 py-2.5;
+  }
+}
+
+/* Rows of every table and list of items stand apart (DataTable sets its own, with sticky cells): a tint on every
+   second one, blue under the pointer. In the base layer, so a background a row sets itself (open, selected) wins. A
+   list marks itself with .rows when it has no dividers; .row-head is a heading among its items. */
+@layer base {
+  :where(tbody > tr, ul.divide-y > li, ol.divide-y > li, .rows > :not(.row-head)):nth-child(even of :not([hidden], .row-head)) {
+    background-color: var(--color-row-even);
+  }
+
+  :where(tbody > tr, ul.divide-y > li, ol.divide-y > li, .rows > :not(.row-head)):hover {
+    background-color: var(--color-row-hover);
+  }
+
+  .dark :where(tbody > tr, ul.divide-y > li, ol.divide-y > li, .rows > :not(.row-head)):nth-child(even of :not([hidden], .row-head)) {
+    background-color: var(--color-row-even-dark);
+  }
+
+  .dark :where(tbody > tr, ul.divide-y > li, ol.divide-y > li, .rows > :not(.row-head)):hover {
+    background-color: var(--color-row-hover-dark);
+  }
+}
+
+/* A labelled form field: the name above its input (span.font-medium, which gets the required asterisk). */
+@utility field {
+  @apply flex min-w-0 flex-col gap-1 text-sm;
+}
+
+@utility code {
+  @apply font-mono text-xs leading-relaxed;
+}
+
+/* Required fields: a red asterisk after the field label. */
+label:has(:required:not([type="checkbox"], [type="radio"])) > span.font-medium:first-child::after {
+  content: " *";
+  @apply text-red-600 dark:text-red-400;
+}
+
+.input:user-invalid,
+.input[aria-invalid="true"] {
+  @apply border-red-500 ring-1 ring-red-500/40 dark:border-red-500;
+}
+
+/* A tab of a tab-bar (components/TabBar.vue): the underline marks the open one. */
+@utility tab {
+  @apply -mb-px inline-flex shrink-0 items-center gap-1.5 border-b-2 border-transparent px-3 py-2 text-sm whitespace-nowrap text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white;
+}
+
+@utility tab-active {
+  @apply border-accent text-slate-900 dark:text-white;
+}

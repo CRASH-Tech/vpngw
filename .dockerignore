@@ -5,3 +5,5 @@ docs
 test/e2e/.state
 *.md
 !README.md
+web/node_modules
+internal/ui/dist

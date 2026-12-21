@@ -78,6 +78,7 @@ func Register(s *portal.Server, h Hooks) *Admin {
 		a.registerTunnels()
 		a.registerMesh()
 	}
+	a.registerAPI()
 	return a
 }
 
@@ -342,10 +343,10 @@ func (a *Admin) auditCSV(w http.ResponseWriter, r *http.Request) {
 // --- status ---
 
 type poolStatus struct {
-	Label  string // the protocols of a site range, or "Group pool"
-	Prefix string
-	Used   int
-	Size   int
+	Label  string `json:"label"` // the protocols of a site range, or "Group pool"
+	Prefix string `json:"prefix"`
+	Used   int    `json:"used"`
+	Size   int    `json:"size"`
 }
 
 func (a *Admin) status(w http.ResponseWriter, r *http.Request) {

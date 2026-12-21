@@ -51,7 +51,12 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if !s.Cfg.VPNEnabled() {
-		s.Error(w, r, http.StatusNotFound, "Single sign-on is not configured (OIDC_ISSUER is empty).")
+		// No single sign-on: the local administrator signs in.
+		u := "/login/local"
+		if ret := r.URL.Query().Get("return"); ret != "" {
+			u += "?return=" + url.QueryEscape(safeReturn(ret))
+		}
+		http.Redirect(w, r, u, http.StatusSeeOther)
 		return
 	}
 	req := oidc.AuthRequest{
@@ -143,7 +148,15 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLocalLoginForm(w http.ResponseWriter, r *http.Request) {
-	s.Render(w, r, http.StatusOK, "local_login", &Page{Title: "Emergency sign-in"})
+	s.Render(w, r, http.StatusOK, "local_login", &Page{Title: "Emergency sign-in", Data: localLoginData(r.URL.Query().Get("return"))})
+}
+
+// localLoginData carries the page to return to after signing in.
+func localLoginData(ret string) map[string]any {
+	if ret == "" {
+		return nil
+	}
+	return map[string]any{"Return": safeReturn(ret)}
 }
 
 func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
@@ -151,7 +164,7 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 	key := "portal:" + ip
 	lim := s.Core.Limiter()
 	if blocked, _ := lim.Blocked(key); blocked {
-		s.Render(w, r, http.StatusTooManyRequests, "local_login", &Page{Title: "Emergency sign-in", Flash: "Too many attempts. Try again later.", FlashKind: "bad"})
+		s.Render(w, r, http.StatusTooManyRequests, "local_login", &Page{Title: "Emergency sign-in", Flash: "Too many attempts. Try again later.", FlashKind: "bad", Data: localLoginData(r.FormValue("return"))})
 		return
 	}
 	user, pw := r.FormValue("username"), r.FormValue("password")
@@ -160,7 +173,7 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 			s.Core.Audit("warn", "auth.blocked", "", user, "", ip, "emergency sign-in blocked after repeated failures")
 		}
 		s.Core.Audit("warn", "portal.login_failed", "", user, "", ip, "emergency sign-in failed")
-		s.Render(w, r, http.StatusUnauthorized, "local_login", &Page{Title: "Emergency sign-in", Flash: "Invalid credentials.", FlashKind: "bad"})
+		s.Render(w, r, http.StatusUnauthorized, "local_login", &Page{Title: "Emergency sign-in", Flash: "Invalid credentials.", FlashKind: "bad", Data: localLoginData(r.FormValue("return"))})
 		return
 	}
 	lim.Success(key)
@@ -169,6 +182,10 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Core.Audit("info", "portal.login", user, user, "", ip, "emergency administrator signed in")
+	if ret := r.FormValue("return"); ret != "" {
+		http.Redirect(w, r, safeReturn(ret), http.StatusSeeOther)
+		return
+	}
 	if !s.Cfg.VPNEnabled() {
 		http.Redirect(w, r, "/admin/tunnels", http.StatusSeeOther)
 		return

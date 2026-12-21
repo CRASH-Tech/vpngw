@@ -154,6 +154,8 @@ Defaults:
 | `AUDIT_RETENTION_DAYS` | `90` | journal retention |
 | `METRICS_ALLOWED_NETWORKS` | | networks that may read `/metrics` (e.g. the Prometheus host); with `METRICS_TOKEN` set, the token is required as well |
 | `METRICS_TOKEN` | | bearer token for `/metrics`; alone it allows any address with the token |
+| `PORTAL_HTTP_LISTEN` | | plain HTTP portal (e.g. `:8080`) for a proxy that terminates TLS, such as a Kubernetes Ingress; the portal's address is then `https://PORTAL_HOSTNAME` |
+| `TRUSTED_PROXIES` | | proxies in front of the portal (the Ingress controller's addresses): from them the client address is taken from `X-Forwarded-For` (the rightmost address that is no trusted proxy), for blocks, the journal and sessions |
 | `TUNNEL_EXPORTS`, `TUNNEL_EXPORT_ACL` | | networks this node offers to the mesh (`0.0.0.0/0` = internet exit), and for which nodes |
 | `TUNNEL_*`, `TUNNEL_PEER_<NAME>_*` | | the mesh node and its links, see [docs/tunnels.md](docs/tunnels.md) |
 | `TUNNEL_TRANSIT_SOURCES` | | source networks whose forwarded traffic is routed into the tunnels |
@@ -244,15 +246,30 @@ background; ECDHE is used until they are ready.
   `internal/portal`, `internal/admin`, `internal/store`, `internal/tlsmgr`, `internal/supervisor`.
 - `internal/tunnels` + `internal/mesh` — links to remote sites: the node (Noise sessions over UDP, TCP or TLS, probes, failover between a site's addresses) and its configuration.
 - `templates/` — backend config templates, HTML pages and static assets.
+- `web/` — the new web UI (Vue 3, TypeScript, Vite, Tailwind 4, omni's theme),
+  served at `/ui/` from `internal/ui` and talking to the JSON API under
+  `/api/` (`internal/admin/api.go`). It replaces the HTML pages stage by
+  stage ([docs/rework.md](docs/rework.md)); a page not moved yet links to
+  the classic one.
 
 ## Development
 
 ```sh
 make test     # unit tests (EAP vectors, policy, RADIUS, revalidation with a mock IdP, golden configs)
+make web      # the web UI into internal/ui/dist (npm, or a node container without it)
+make web-test # its unit tests (vitest)
+make build    # the binary with the UI (make build-go: without, if never built)
 make image    # build the image
 make run-dev  # run deploy/dev (needs deploy/dev/.env)
 make e2e      # end-to-end scenarios against deploy/dev and the test IdP
 ```
+
+Go builds and tests need no Node: without the `embedui` build tag the binary
+carries no UI and `/ui/` says so. For work on the UI, `cd web &&
+VPNGW_BACKEND=https://<portal>:8443 npm run dev` serves it with hot reload
+and passes the API and the sign-in pages to that gateway: sign in at
+`http://localhost:5173/login/local?return=/ui/` (the local administrator),
+then the UI is at `http://localhost:5173/ui/`.
 
 The image is built with or without VPN client installers (build argument
 `CLIENTS`). `make image` includes them when installers lie next to

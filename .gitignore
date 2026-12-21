@@ -29,3 +29,7 @@ __pycache__/
 
 # Kubernetes access for the test cluster (credentials)
 KUBECONFIG.yaml
+
+# The built web UI (make web), embedded with -tags embedui
+/internal/ui/dist/
+/web/node_modules/
