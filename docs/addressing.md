@@ -1,0 +1,143 @@
+# Client addresses, NAT and routed sources — design
+
+Status: planned (stages N1–N3 in [rework.md](rework.md)).
+
+## Why
+
+Today every packet that crosses the mesh is translated twice: the source node
+rewrites clients to its overlay address (`internal/mesh/nat`), the exporting
+node masquerades them to its LAN address. Servers behind a site see only that
+site's gateway, never the user or the routed host. In production some
+clients must reach some networks with their own addresses.
+
+Where NAT happens now:
+
+| Traffic | Now |
+|---|---|
+| VPN client → internet or LAN via the egress interface | masquerade (`postrouting`, `natIfaces`) |
+| VPN client → a LAN on another interface of the host | **no NAT**, silently: that LAN needs a route back to the pools |
+| VPN client → `vpnGateway` on a plain interface | masquerade |
+| client or routed host → another node | userspace NAT to this node's overlay address, always |
+| exporting node: from `gp-*` into its networks | masquerade to its LAN address |
+| routed hosts → internet via the host's default gateway | not translated by vpngw (the host or an upstream router must) |
+| domain proxy | DNAT from `VPN_DOMAIN_POOL` to the real address |
+
+## Pools
+
+- **Site pools** (`VPN_POOLS`): one range for all protocols (`10.250.0.0/18`,
+  the default) or ranges per protocol (`anyconnect=10.250.0.0/24
+  10.250.3.0/24, openvpn=10.250.1.0/24, ikev2=10.250.2.0/24`). A protocol may
+  have several ranges: the next is used when the previous is full.
+- **Group pool** (IdP claim `vpnPool: 10.241.0.0/24`): takes precedence over
+  the site pools for logins of that group, all protocols. Groups naming the
+  same range share it. Rare: almost every site has one global pool.
+- Every site may have its own IdP, or share one; groups differ between sites,
+  so a group pool is just a range, never a name resolved on the node.
+- A plain login `user` (no `@group`): the pool its groups agree on; none
+  names one: the site pools; they differ: refused ("the groups have different
+  pools, sign in as user@group").
+- **A pool problem refuses the connection** with the reason (portal, journal,
+  Problems); there is no silent fallback to another pool:
+  - the group pool overlaps the site pools, this site's networks or exports,
+    or another group's different range (`/24` vs `/25` of it);
+  - the pool is full.
+
+### Daemons
+
+A session's address can come from any range, so routes are per session, not
+per daemon subnet:
+
+- **strongSwan** takes the address from RADIUS (`pools = radius`): no change.
+- **ocserv** takes `Framed-IP-Address` from RADIUS; `ipv4-network` is only its
+  default (verify an address outside it in stage N1).
+- **OpenVPN** keeps `server <first openvpn range>` as a nominal subnet; a
+  session outside it gets `ifconfig-push <addr> <mask of its range>`,
+  `push "route-gateway <first host of its range>"`, and a `/32` route into
+  the OpenVPN interface. Checked 2026-12-21 with OpenVPN 2.6.14 (Linux client
+  and server, no DCO): the client takes the address and the routes, the server
+  logs `MULTI ERROR: primary virtual IP … violates tunnel network/netmask
+  constraint` but learns the address, and traffic flows both ways once the
+  `/32` route exists. Still to check: Windows and macOS clients, DCO.
+- The firewall set `@pools` becomes dynamic: site pools plus group pools in
+  use.
+
+## Routed sources (no NAT)
+
+Only the **destination** decides, because only there is it known which source
+ranges the network administrator routed back:
+
+```sh
+ROUTED_SOURCES="10.241.0.0/16 10.221.0.0/24"   # on the node whose LAN routes these back to it
+```
+
+- Traffic from a listed source to this node's networks (its exports except the
+  internet, and its own LANs for its own clients) arrives with the source's
+  own address. Everything else is NATed as now. Groups play no part.
+- The internet (`0.0.0.0/0`) is always translated.
+- The panel shows what the LAN routers need: "route 10.241.0.0/16,
+  10.221.0.0/24 via <this node's LAN address>".
+- The silent no-NAT case above goes away: the host's other interfaces are
+  NATed too unless the source is listed.
+
+### Data plane
+
+1. Every node announces in its record its pools (site and group pools in use),
+   its `TUNNEL_TRANSIT_SOURCES` and its `ROUTED_SOURCES`.
+2. Source node: the userspace NAT towards a node is skipped for sources that
+   node lists.
+3. Destination node: the `gp-*` masquerade is skipped for listed sources.
+   `site_allow` still decides what they may reach; filtering by source becomes
+   possible.
+4. Replies return into the tunnel they came from (existing conntrack mark per
+   interface). Each listed source range announced by another node is routed
+   into that node's interface, so `rp_filter` accepts them and the LAN can
+   reach the clients (new connections from the LAN to clients stay closed
+   unless allowed later).
+5. Problems: a listed range announced by two nodes (the LAN router can route
+   it to one place only); a listed range nobody announces (a typo).
+
+### Trace and pages
+
+Trace, the session check and the Networks page show every translation on
+the path: "src 10.250.3.7 → 10.255.1.2 (NAT at vpn-test) → 10.210.0.3
+(masquerade at vpn-test3)" or "arrives as 10.241.0.5 (routed: listed by
+vpn-test3)".
+
+## Kubernetes
+
+A gateway may run as a pod behind a `LoadBalancer` Service.
+
+Works in the pod network:
+
+- AnyConnect, OpenVPN, IKEv2 (always NAT-T on UDP 4500: ESP does not pass a
+  load balancer), the portal, mesh links (`TUNNEL_LISTEN` through the
+  Service), exports with NAT, and the gateway as a **source** of routed
+  traffic: its clients' addresses cross the mesh unchanged to a node outside
+  Kubernetes that lists them.
+
+Requirements:
+
+- `externalTrafficPolicy: Local`, or sessions, failed-login blocks and IKEv2
+  see the node's address instead of the client's.
+- TCP and UDP on one address: a mixed-protocol Service (Kubernetes 1.26+, if
+  the load balancer supports it) or two Services sharing the IP (MetalLB
+  `allow-shared-ip`). Ports: TCP 443, 8443; UDP 443, 500, 4500; OpenVPN
+  1194; the mesh port.
+- One replica, `strategy: Recreate`, a volume for `/data` (sessions, pools and
+  the node key live there and in memory).
+- `NET_ADMIN`, `/dev/net/tun` (host path device), `net.ipv4.ip_forward=1` in
+  the pod (an unsafe sysctl: allow it in the kubelet or run privileged), the
+  kernel's nftables, NAT, XFRM and TUN modules on the node.
+- The pod network's MTU (overlay CNIs take 50 bytes): lower `OPENVPN_MTU`
+  and `TUNNEL_MTU` accordingly.
+
+Not possible in the pod network, because the CNI translates everything
+leaving the pod and the pod's address is not stable:
+
+- a **destination** for routed sources (`ROUTED_SOURCES`);
+- routed hosts (`TUNNEL_TRANSIT_SOURCES`): LAN hosts cannot use a pod as
+  their gateway.
+
+For those: `hostNetwork: true` (the same as Docker's host mode today), or a
+second interface into the LAN (Multus, macvlan) with a stable address the
+LAN routes to. A manifest example goes to `deploy/k8s` (stage K).
