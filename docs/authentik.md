@@ -22,6 +22,7 @@ vpnPolicy:            # optional: exit rules of the group, override the gateway'
 vpnDNS:               # optional: DNS servers pushed to clients
   - 10.4.0.53
 vpnDomain: corp.lan   # optional: DNS search domain
+vpnPool: 10.241.0.0/24  # optional: the group's client addresses, instead of the site's VPN_POOLS (see docs/addressing.md)
 ```
 
 A group can also send chosen **sites** through another site (domain proxy):
@@ -112,6 +113,8 @@ for group in groups:
         entry["vpnDNS"] = as_list(attrs.get("vpnDNS"))
     if attrs.get("vpnDomain"):
         entry["vpnDomain"] = str(attrs.get("vpnDomain"))
+    if attrs.get("vpnPool"):
+        entry["vpnPool"] = str(attrs.get("vpnPool"))
     result[group.name] = entry
 
 return {"vpn": result}

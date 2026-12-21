@@ -54,7 +54,7 @@ func TestPAP(t *testing.T) {
 		t.Fatalf("code %v: %s", resp.Code, rfc2865.ReplyMessage_GetString(resp))
 	}
 	ip := rfc2865.FramedIPAddress_Get(resp)
-	if ip == nil || !e.Core.IPAM.Pool(config.AnyConnect).Prefix().Contains(mustAddr(ip.String())) {
+	if ip == nil || !e.Core.IPAM.First(config.AnyConnect).Prefix().Contains(mustAddr(ip.String())) {
 		t.Fatalf("Framed-IP-Address %v", ip)
 	}
 	if routes, _ := rfc2865.FramedRoute_GetStrings(resp); len(routes) != 8 {
@@ -187,7 +187,7 @@ func TestEAPMSCHAPv2(t *testing.T) {
 		t.Fatalf("Class %q", c)
 	}
 	ip := rfc2865.FramedIPAddress_Get(resp)
-	if ip == nil || !e.Core.IPAM.Pool(config.IKEv2).Prefix().Contains(mustAddr(ip.String())) {
+	if ip == nil || !e.Core.IPAM.First(config.IKEv2).Prefix().Contains(mustAddr(ip.String())) {
 		t.Fatalf("Framed-IP-Address %v", ip)
 	}
 

@@ -27,20 +27,40 @@ Where NAT happens now:
 - **Site pools** (`VPN_POOLS`): one range for all protocols (`10.250.0.0/18`,
   the default) or ranges per protocol (`anyconnect=10.250.0.0/24
   10.250.3.0/24, openvpn=10.250.1.0/24, ikev2=10.250.2.0/24`). A protocol may
-  have several ranges: the next is used when the previous is full.
+  have several ranges: the next is used when the previous is full. Both
+  forms mix: `10.250.0.0/20, openvpn=10.250.16.0/24` gives OpenVPN its own
+  range and the others the shared one. Ranges after `proto=` belong to that
+  protocol up to the next `proto=`. A range for all protocols is one
+  allocator: an address is given once, whatever the protocol. Ranges are
+  IPv4 from /8 to /29 and must not overlap; every protocol needs a range.
 - **Group pool** (IdP claim `vpnPool: 10.241.0.0/24`): takes precedence over
   the site pools for logins of that group, all protocols. Groups naming the
   same range share it. Rare: almost every site has one global pool.
 - Every site may have its own IdP, or share one; groups differ between sites,
   so a group pool is just a range, never a name resolved on the node.
-- A plain login `user` (no `@group`): the pool its groups agree on; none
-  names one: the site pools; they differ: refused ("the groups have different
-  pools, sign in as user@group").
-- **A pool problem refuses the connection** with the reason (portal, journal,
-  Problems); there is no silent fallback to another pool:
-  - the group pool overlaps the site pools, this site's networks or exports,
-    or another group's different range (`/24` vs `/25` of it);
-  - the pool is full.
+- A plain login `user` (no `@group`): the pool its groups name (groups
+  naming none leave it to the others); none names one: the site pools; they
+  differ: refused ("the groups have different pools (vpnPool …): sign in as
+  user@group").
+- In every range the network address, the first host (the daemons' own end
+  of the tunnels) and the broadcast are not given out: a `/24` has 253
+  addresses. Addresses are given round robin, so a released one is not
+  reused at once.
+- **A pool problem refuses the connection** with the reason (the client's
+  error, the journal's `vpn.denied`; Problems in stage U1); there is no
+  silent fallback to another pool:
+  - `vpnPool` is not an IPv4 range from /8 to /29;
+  - the group pool overlaps the site pools, this site's networks
+    (`TUNNEL_LOCAL_NETWORKS`, `TUNNEL_TRANSIT_SOURCES`, exports),
+    `VPN_DOMAIN_POOL`, or another group's different range in use (`/24` vs
+    `/25` of it);
+  - the pool is full ("address pool exhausted: …").
+- The firewall's `@pools` set (and the `DOCKER-USER` rules) holds the site
+  pools and the group pools that have sessions; a group pool comes with its
+  first session and goes with its last.
+- The status page and the metrics (`vpngw_pool_used`, `vpngw_pool_size`
+  with labels `pool` and `protocols`, empty for a group pool) show each
+  range.
 
 ### Daemons
 
@@ -62,10 +82,14 @@ per daemon subnet:
 - **strongSwan**: each child SA's remote traffic selector is the session's
   `/32` (XFRM policies; libipsec routes them into its TUN the same way), so
   the range plays no part.
-- **OpenVPN** keeps `server <first openvpn range>` as a nominal subnet; a
-  session outside it gets `ifconfig-push <addr> <mask of its range>`,
-  `push "route-gateway <first host of its range>"`, and a `/32` route into
-  the OpenVPN interface. Checked 2026-12-21 with OpenVPN 2.6.14 (Linux client
+- **OpenVPN** keeps `server <first openvpn range>` as a nominal subnet with
+  `ifconfig-noexec`: vpngw creates the device `vpngw-ovpn` itself (a
+  persistent tun with the range's first host as a `/32`), so no daemon routes
+  a whole range, which may be shared with the other protocols, into itself.
+  Every session gets `ifconfig-push <addr> <mask of its range>` and a `/32`
+  route into `vpngw-ovpn` (removed when it ends; all of them when OpenVPN
+  restarts); one outside the nominal subnet also gets `push "route-gateway
+  <first host of its range>"`. Checked 2026-12-21 with OpenVPN 2.6.14 (Linux client
   and server, no DCO): the client takes the address and the routes, the server
   logs `MULTI ERROR: primary virtual IP … violates tunnel network/netmask
   constraint` but learns the address, and traffic flows both ways once the

@@ -59,11 +59,7 @@ func formFromRequest(r *http.Request) peerForm {
 }
 
 func (a *Admin) pools() []netip.Prefix {
-	var out []netip.Prefix
-	for _, p := range a.Cfg.Pools() {
-		out = append(out, p)
-	}
-	return out
+	return a.Cfg.Pools().Ranges()
 }
 
 func (a *Admin) tunnelsPage(w http.ResponseWriter, r *http.Request) {

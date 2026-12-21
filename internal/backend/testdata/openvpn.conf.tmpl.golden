@@ -11,7 +11,10 @@ mssfix 1360
 push "tun-mtu 1420"
 
 # --- Server mode & network ---
+# Nominal: addresses come from vpngw, from any range. vpngw sets up the
+# device (vpngw-ovpn: a /32, a /32 route per session).
 server 10.250.16.0 255.255.240.0
+ifconfig-noexec
 
 # --- Cryptography ---
 # certificate of the portal (Let's Encrypt), clients trust ISRG Root X1

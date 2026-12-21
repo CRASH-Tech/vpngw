@@ -281,7 +281,9 @@ func (s *Server) addSessionAttrs(resp *radius.Packet, sess *core.Session, proto 
 	_ = rfc2869.AcctInterimInterval_Set(resp, 60)
 	prof := sess.Profile
 	if proto == config.AnyConnect {
-		if pool := s.Core.IPAM.Pool(proto); pool != nil {
+		// The mask of the session's range (a group's or the site's): the
+		// client routes it into the tunnel.
+		if pool := s.Core.IPAM.PoolOf(sess.VPNIP); pool != nil {
 			mask := net.CIDRMask(pool.Prefix().Bits(), 32)
 			_ = rfc2865.FramedIPNetmask_Set(resp, net.IP(mask))
 		}

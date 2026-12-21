@@ -35,16 +35,66 @@ func TestPool(t *testing.T) {
 }
 
 func TestIPAM(t *testing.T) {
-	m := New(map[string]netip.Prefix{"openvpn": netip.MustParsePrefix("10.250.16.0/20"), "ikev2": netip.MustParsePrefix("10.250.32.0/20")})
-	a, _ := m.Pool("openvpn").Allocate("x")
-	if proto, ok := m.ProtocolOf(a); !ok || proto != "openvpn" {
-		t.Fatalf("ProtocolOf(%s) = %s", a, proto)
+	shared := netip.MustParsePrefix("10.250.0.0/29")
+	extra := netip.MustParsePrefix("10.250.8.0/29")
+	changes := 0
+	m := New(map[string][]netip.Prefix{"openvpn": {shared, extra}, "ikev2": {shared}, "anyconnect": {extra}})
+	m.OnChange = func() { changes++ }
+	if len(m.Site()) != 2 || m.First("openvpn").Prefix() != shared || m.First("anyconnect").Prefix() != extra {
+		t.Fatalf("site %v", m.InUse())
 	}
-	// Round robin: the next allocation is a different address.
-	b, _ := m.Pool("openvpn").Allocate("y")
-	m.Pool("openvpn").Release(a)
-	c, _ := m.Pool("openvpn").Allocate("z")
-	if a == b || c == a {
-		t.Fatalf("addresses must not be reused immediately: %s %s %s", a, b, c)
+	// A shared range is one allocator: IKEv2 fills it, OpenVPN moves on.
+	for i := 0; i < 5; i++ {
+		if _, p, err := m.Allocate("ikev2", netip.Prefix{}, "i"); err != nil || p.Prefix() != shared {
+			t.Fatalf("ikev2 %d: %v %v", i, p, err)
+		}
+	}
+	if _, _, err := m.Allocate("ikev2", netip.Prefix{}, "i"); !errors.Is(err, ErrExhausted) {
+		t.Fatalf("ikev2 must be full: %v", err)
+	}
+	a, p, err := m.Allocate("openvpn", netip.Prefix{}, "o")
+	if err != nil || p.Prefix() != extra || m.PoolOf(a) != p {
+		t.Fatalf("openvpn: %s %v %v", a, p, err)
+	}
+	// Round robin: a released address is not reused at once.
+	m.Release(a)
+	if b, _, _ := m.Allocate("openvpn", netip.Prefix{}, "o"); b == a {
+		t.Fatalf("%s reused at once", a)
+	}
+
+	// Group ranges: refused when they overlap a site range or a
+	// different group range in use; forgotten with their last session.
+	if _, _, err := m.Allocate("openvpn", netip.MustParsePrefix("10.250.0.0/24"), "g"); err == nil {
+		t.Fatal("a group pool overlapping a site pool must be refused")
+	}
+	g := netip.MustParsePrefix("10.241.0.0/24")
+	ga, gp, err := m.Allocate("openvpn", g, "g")
+	if err != nil || gp.Prefix() != g || ga.String() != "10.241.0.2" || changes != 1 {
+		t.Fatalf("group: %s %v %v changes %d", ga, gp, err, changes)
+	}
+	gb, _, err := m.Allocate("anyconnect", netip.MustParsePrefix("10.241.0.9/24"), "g2")
+	if err != nil || m.PoolOf(gb) != gp || changes != 1 {
+		t.Fatalf("same group range, another protocol: %v changes %d", err, changes)
+	}
+	if _, _, err := m.Allocate("openvpn", netip.MustParsePrefix("10.241.0.128/25"), "h"); err == nil {
+		t.Fatal("a group pool inside another group's must be refused")
+	}
+	if in := m.InUse(); len(in) != 3 || in[0] != g {
+		t.Fatalf("in use %v", in)
+	}
+	m.Release(ga)
+	if changes != 1 {
+		t.Fatal("the group range still has a session")
+	}
+	m.Release(gb)
+	if in := m.InUse(); len(in) != 2 || changes != 2 {
+		t.Fatalf("in use %v changes %d", in, changes)
+	}
+	if _, _, err := m.Allocate("openvpn", netip.MustParsePrefix("10.241.0.128/25"), "h"); err != nil {
+		t.Fatalf("free again: %v", err)
+	}
+	u := m.Usage()
+	if len(u) != 3 || u[0].Used != 5 || len(u[0].Protocols) != 2 || u[2].Protocols != nil {
+		t.Fatalf("usage %+v", u)
 	}
 }

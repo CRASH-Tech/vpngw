@@ -137,7 +137,7 @@ Defaults:
 | `OIDC_REVALIDATE_INTERVAL` / `OIDC_GRACE_PERIOD` | `5m` / `15m` | session checks |
 | `OIDC_MAX_CONCURRENCY` | `10` | parallel refreshes |
 | `OIDC_INTROSPECTION` | `false` | also check access tokens (RFC 7662) |
-| `VPN_POOLS` | `anyconnect=10.250.0.0/20,openvpn=10.250.16.0/20,ikev2=10.250.32.0/20` | address pools |
+| `VPN_POOLS` | `10.250.0.0/18` | client address ranges: one for all protocols, or per protocol with several each (`anyconnect=10.250.0.0/24 10.250.3.0/24, openvpn=10.250.1.0/24`); a group's `vpnPool` takes precedence, see [docs/addressing.md](docs/addressing.md) |
 | `VPN_EGRESS_IFACE` | default route | NAT interface |
 | `VPN_DNS`, `VPN_DNS_DOMAIN` | | defaults when a full-tunnel group has no DNS. Split-tunnel logins get no DNS at all: clients keep their own resolvers |
 | `VPN_FULL_TUNNEL_DNS` | `1.1.1.1 1.0.0.1` | DNS for full-tunnel groups that have none (clients' own resolvers are usually in their home network, which a full tunnel does not reach); empty disables |

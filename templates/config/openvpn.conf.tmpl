@@ -15,7 +15,10 @@ mssfix {{.MSS}}
 push "tun-mtu {{.MTU}}"
 
 # --- Server mode & network ---
+# Nominal: addresses come from vpngw, from any range. vpngw sets up the
+# device ({{.Device}}: a /32, a /32 route per session).
 server {{.PoolNetwork}} {{.PoolNetmask}}
+ifconfig-noexec
 
 # --- Cryptography ---
 # {{.CertNote}}

@@ -15,6 +15,7 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -605,24 +606,65 @@ func equalPrefixes(a, b []netip.Prefix) bool {
 	return true
 }
 
-// dockerCompat inserts ACCEPT rules for VPN pools into DOCKER-USER, which
-// Docker evaluates before its FORWARD chain with policy DROP.
+// SetPools replaces the client ranges (@pools): the site's and the IdP
+// groups' ranges in use.
+func (m *Manager) SetPools(pools []netip.Prefix) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if equalPrefixes(m.opt.Pools, pools) {
+		return nil
+	}
+	script := fmt.Sprintf("flush set inet %s pools\n", table)
+	if len(pools) > 0 {
+		script += fmt.Sprintf("add element inet %s pools { %s }\n", table, setElems(pools))
+	}
+	if err := m.nft(script); err != nil {
+		return err
+	}
+	m.opt.Pools = append([]netip.Prefix(nil), pools...)
+	if m.opt.DockerCompat && !m.opt.DryRun {
+		m.dockerCompat()
+	}
+	return nil
+}
+
+// dockerCompat keeps ACCEPT rules for the VPN pools in DOCKER-USER, which
+// Docker evaluates before its FORWARD chain with policy DROP. Called with
+// m.mu held.
 func (m *Manager) dockerCompat() {
 	ctx := context.Background()
-	if _, err := m.run(ctx, "iptables", "", "-w", "-n", "-L", "DOCKER-USER"); err != nil {
-		return
+	out, err := m.run(ctx, "iptables", "", "-w", "-S", "DOCKER-USER")
+	if err != nil {
+		return // no Docker
 	}
+	have := map[string]bool{}
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 2 || f[0] != "-A" || !slices.Contains(f, "vpngw") {
+			continue
+		}
+		have[strings.Join(f[2:], " ")] = true
+	}
+	want := map[string][]string{}
 	for _, p := range m.opt.Pools {
 		for _, dir := range []string{"-s", "-d"} {
 			rule := []string{dir, p.String(), "-m", "comment", "--comment", "vpngw", "-j", "ACCEPT"}
-			if _, err := m.run(ctx, "iptables", "", append([]string{"-w", "-C", "DOCKER-USER"}, rule...)...); err == nil {
-				continue
-			}
-			if _, err := m.run(ctx, "iptables", "", append([]string{"-w", "-I", "DOCKER-USER", "1"}, rule...)...); err != nil {
-				slog.Warn("cannot add DOCKER-USER rule", "err", err)
-			} else {
-				slog.Info("added DOCKER-USER accept rule for VPN pool", "pool", p.String(), "dir", dir)
-			}
+			want[strings.Join(rule, " ")] = rule
+		}
+	}
+	for r := range have {
+		if want[r] == nil {
+			_, _ = m.run(ctx, "iptables", "", append([]string{"-w", "-D", "DOCKER-USER"}, strings.Fields(r)...)...)
+		}
+	}
+	for r, rule := range want {
+		if have[r] {
+			continue
+		}
+		if _, err := m.run(ctx, "iptables", "", append([]string{"-w", "-I", "DOCKER-USER", "1"}, rule...)...); err != nil {
+			slog.Warn("cannot add DOCKER-USER rule", "err", err)
+		} else {
+			slog.Info("added DOCKER-USER accept rule for VPN pool", "rule", r)
 		}
 	}
 }

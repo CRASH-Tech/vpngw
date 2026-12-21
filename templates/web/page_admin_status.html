@@ -27,7 +27,7 @@
   {{if $.VPN}}<section class="card glass">
     <h2>Address pools</h2>
     {{range $d.Pools}}
-    <div class="mt-16"><div class="row between"><b>{{proto .Protocol}}</b><span class="mono faint">{{.Prefix}}</span></div>
+    <div class="mt-16"><div class="row between"><b>{{.Label}}</b><span class="mono faint">{{.Prefix}}</span></div>
       <div class="meter"><span class="w-{{pct .Used .Size}}" data-w="{{pct .Used .Size}}"></span></div>
       <div class="faint">{{.Used}} of {{.Size}} in use ({{pct .Used .Size}}%)</div></div>
     {{end}}

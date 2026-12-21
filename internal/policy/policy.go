@@ -26,6 +26,9 @@ type GroupRoutes struct {
 	// Policy overrides the gateway's exit rules for the group's members:
 	// "0.0.0.0/0 failover lat nl" (from {"0.0.0.0/0": "failover lat nl"}).
 	Policy []string `json:"vpnPolicy,omitempty"`
+	// Pool is the group's client address range (vpnPool): it takes
+	// precedence over the site's pools, for all protocols.
+	Pool string `json:"vpnPool,omitempty"`
 }
 
 // Claim is the parsed routes claim.
@@ -89,6 +92,9 @@ func groupFromMap(m map[string]any) GroupRoutes {
 	}
 	g.Domains = stringList(m["vpnDomains"])
 	g.Policy = policyList(m["vpnPolicy"])
+	if s, ok := m["vpnPool"].(string); ok {
+		g.Pool = strings.TrimSpace(s)
+	}
 	return g
 }
 
@@ -156,6 +162,9 @@ type Profile struct {
 	Domains  []string     `json:"domains,omitempty"`
 	Upstream []netip.Addr `json:"upstream,omitempty"`
 	Pool     netip.Prefix `json:"pool,omitempty"`
+	// ClientPool is the group's address range (vpnPool); unset: the
+	// site's pools.
+	ClientPool netip.Prefix `json:"clientPool,omitempty"`
 }
 
 // DomainLabels returns the included Domains for people: a top-level
@@ -228,6 +237,11 @@ func Build(group string, sources []GroupRoutes, defaultDNS []netip.Addr, default
 	p := &Profile{Group: group}
 	gateways := map[string]bool{}
 	var ruleSets [][]Rule
+	pool, err := commonPool(sources)
+	if err != nil {
+		return nil, err
+	}
+	p.ClientPool = pool
 	for _, src := range sources {
 		for _, r := range src.Routes {
 			r = strings.TrimSpace(r)
@@ -538,8 +552,46 @@ func uniqAddrs(in []netip.Addr) []netip.Addr {
 	return out
 }
 
+// ParsePool checks a client address range (VPN_POOLS, vpnPool): an IPv4
+// network from /8 to /29 (the network, the first host and the broadcast
+// are not given out).
+func ParsePool(s string) (netip.Prefix, error) {
+	p, err := netip.ParsePrefix(strings.TrimSpace(s))
+	if err != nil || !p.Addr().Is4() {
+		return netip.Prefix{}, fmt.Errorf("%q is not an IPv4 network", s)
+	}
+	if p.Bits() < 8 || p.Bits() > 29 {
+		return netip.Prefix{}, fmt.Errorf("%s: a range from /8 to /29", p)
+	}
+	return p.Masked(), nil
+}
+
+// commonPool is the pool the sources name (vpnPool): sources naming none
+// leave it to the others; different ranges are an error, as is an invalid
+// one: a pool problem refuses the login, it never falls back.
+func commonPool(sources []GroupRoutes) (netip.Prefix, error) {
+	var out netip.Prefix
+	for _, src := range sources {
+		if src.Pool == "" {
+			continue
+		}
+		p, err := ParsePool(src.Pool)
+		if err != nil {
+			return netip.Prefix{}, fmt.Errorf("vpnPool: %v", err)
+		}
+		if out.IsValid() && out != p {
+			return netip.Prefix{}, fmt.Errorf("the groups have different pools (vpnPool %s and %s): sign in as user@group", out, p)
+		}
+		out = p
+	}
+	return out, nil
+}
+
 func (p *Profile) hash() string {
 	h := sha256.New()
+	if p.ClientPool.IsValid() {
+		fmt.Fprintf(h, "p:%s\n", p.ClientPool)
+	}
 	for _, a := range p.Allow {
 		fmt.Fprintf(h, "r:%s\n", a)
 	}
@@ -617,6 +669,14 @@ func merged(claim Claim, avail map[string][]GroupRoutes, defDNS []netip.Addr, de
 	for _, name := range GroupNames(avail) {
 		srcs = append(srcs, avail[name]...)
 	}
+	pool, err := commonPool(srcs)
+	if err != nil {
+		return nil, err
+	}
+	poolStr := ""
+	if pool.IsValid() {
+		poolStr = pool.String()
+	}
 	var allow []netip.Prefix
 	var dns, rules []string
 	domain := ""
@@ -652,7 +712,7 @@ func merged(claim Claim, avail map[string][]GroupRoutes, defDNS []netip.Addr, de
 	for i, a := range allow {
 		routes[i] = a.String()
 	}
-	return Build("", []GroupRoutes{{Routes: routes, DNS: dns, Domain: domain, Policy: rules}}, defDNS, defDomain)
+	return Build("", []GroupRoutes{{Routes: routes, DNS: dns, Domain: domain, Policy: rules, Pool: poolStr}}, defDNS, defDomain)
 }
 
 // GroupNames returns sorted names of available groups.

@@ -313,6 +313,7 @@ func run() error {
 	}
 
 	c := core.New(cfg, st, master, box, oc, fw)
+	c.PoolConflict = func(p netip.Prefix) error { return poolConflict(cfg, tun, p) }
 	tun.Audit = func(level, msg string) { c.Audit(level, "tunnels", "mesh", "", "", "", msg) }
 	tun.LocalSessions = func() []tunnels.MeshSession {
 		var out []tunnels.MeshSession
@@ -690,12 +691,32 @@ func serveTLS(s *http.Server, l net.Listener) {
 	}
 }
 
-func prefixes(cfg *config.Config) []netipPrefix {
-	var out []netipPrefix
-	for _, proto := range config.Protocols {
-		out = append(out, cfg.Pools()[proto])
+func prefixes(cfg *config.Config) []netipPrefix { return cfg.Pools().Ranges() }
+
+// poolConflict says why an IdP group's pool cannot be used on this node:
+// it overlaps one of this site's networks (TUNNEL_LOCAL_NETWORKS, routed
+// hosts, exports) or the domain pool. The site's pools and other groups'
+// are checked by IPAM.
+func poolConflict(cfg *config.Config, tun *tunnels.Manager, p netip.Prefix) error {
+	if dp, _ := cfg.DomainPool(); dp.IsValid() && dp.Overlaps(p) {
+		return fmt.Errorf("overlaps VPN_DOMAIN_POOL %s", dp)
 	}
-	return out
+	for _, n := range cfg.LocalNetworks() {
+		if n.Overlaps(p) {
+			return fmt.Errorf("overlaps %s, a network of this site (TUNNEL_LOCAL_NETWORKS)", n)
+		}
+	}
+	for _, n := range cfg.TransitSources() {
+		if n.Overlaps(p) {
+			return fmt.Errorf("overlaps %s, hosts routed through this site (TUNNEL_TRANSIT_SOURCES)", n)
+		}
+	}
+	for _, n := range tun.LocalNetworks() {
+		if n.Overlaps(p) {
+			return fmt.Errorf("overlaps %s, a network this site offers to the mesh", n)
+		}
+	}
+	return nil
 }
 
 // startCtl serves the local control socket used by helper commands.

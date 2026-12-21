@@ -69,18 +69,20 @@ with an address outside its `server` subnet checked on Linux (works, see
       it); ocserv none (its point-to-point `vpnsN` brings the `/32`);
       strongSwan none (per-session selectors). `Framed-IP-Netmask` is the
       mask of the session's range, not of the site pool.
-- [ ] `VPN_POOLS`: one range for all protocols (default `10.250.0.0/18`) or
+- [x] `VPN_POOLS`: one range for all protocols (default `10.250.0.0/18`) or
       per protocol with several ranges each; config parsing, validation,
       settings help.
-- [ ] IPAM: allocate from the session's pool (group pool, else the
+- [x] IPAM: allocate from the session's pool (group pool, else the
       protocol's ranges in order); shared allocator per group range.
-- [ ] IdP claim `vpnPool` (CIDR) per group; plain login `user`: the pool its
+- [x] IdP claim `vpnPool` (CIDR) per group; plain login `user`: the pool its
       groups agree on, none: site pools, different: refused.
-- [ ] Refusals with reasons (portal, journal): overlaps with site pools, this
+- [x] Refusals with reasons (portal, journal): overlaps with site pools, this
       site's networks or exports, another group's different range; pool full.
-- [ ] OpenVPN: `server` = first OpenVPN range, `ifconfig-push` with the
-      range's mask, `push "route-gateway <first host>"`, `/32` route.
-- [ ] Firewall: `@pools` dynamic (site pools + group pools in use).
+- [x] OpenVPN: `server` = first OpenVPN range with `ifconfig-noexec` on a
+      device vpngw creates (`/32`), `ifconfig-push` with the range's mask,
+      `push "route-gateway <first host>"` outside `server`, a `/32` route
+      per session.
+- [x] Firewall: `@pools` dynamic (site pools + group pools in use).
 - [ ] Unit tests; e2e on the lab with all three protocols, a group pool and
       a full pool.
 - [ ] Later, with the user: OpenVPN on Windows and macOS with an address

@@ -89,9 +89,7 @@ func (c *Core) releaseSession(ip netip.Addr, reason string, audit bool) {
 	if err := c.FW.RemoveSession(ip); err != nil {
 		slog.Error("firewall remove failed", "ip", ip, "err", err)
 	}
-	if p := c.IPAM.Pool(snap.Protocol); p != nil {
-		p.Release(ip)
-	}
+	c.IPAM.Release(ip)
 	if snap.ID != 0 {
 		c.saveTraffic(&snap)
 		if err := c.Store.EndSession(snap.ID, int64(snap.BytesIn), int64(snap.BytesOut), reason, time.Now()); err != nil {

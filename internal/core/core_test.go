@@ -3,6 +3,7 @@ package core_test
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -31,7 +32,7 @@ func TestConnectPolicy(t *testing.T) {
 	if s.Profile.Gateway != "dc1" || len(s.Profile.Allow) != 8 || !e.Core.FW.HasSession(s.VPNIP) {
 		t.Fatalf("profile %+v", s.Profile)
 	}
-	if !e.Core.IPAM.Pool(config.OpenVPN).Prefix().Contains(s.VPNIP) {
+	if !e.Core.IPAM.First(config.OpenVPN).Prefix().Contains(s.VPNIP) {
 		t.Fatalf("address %s not from the OpenVPN pool", s.VPNIP)
 	}
 	cases := []struct{ login, pw, want string }{
@@ -280,5 +281,48 @@ func TestUserStats(t *testing.T) {
 	}
 	if ov.Protocol != config.OpenVPN || ov.Connections != 2 || ov.BytesIn != 1000 || ov.BytesOut != 5000 || ov.Active != 1 || ov.LastConnect.IsZero() {
 		t.Fatalf("openvpn %+v", ov)
+	}
+}
+
+func TestGroupPool(t *testing.T) {
+	e := testutil.NewEnv(t, map[string]string{"SESSION_LIMIT": "0"})
+	e.IdP.Claims["groups"] = []string{"vpn-dc1", "vpn-internet", "vpn-lab"}
+	e.IdP.Claims["vpn"].(map[string]any)["vpn-lab"] = map[string]any{"vpnRoutes": []string{"10.6.0.0/16"}, "vpnPool": "10.241.0.0/29"}
+	_, pw := e.Login(t)
+	group := netip.MustParsePrefix("10.241.0.0/29")
+
+	// The group's range for every protocol, also for a plain login (the
+	// only group naming a pool); the site's for the others.
+	var held []*core.Session
+	for _, c := range []struct{ proto, login string }{
+		{config.OpenVPN, "alice@vpn-lab"}, {config.AnyConnect, "alice@vpn-lab"}, {config.IKEv2, "alice"},
+	} {
+		s := connect(t, e, c.proto, c.login, pw)
+		if !group.Contains(s.VPNIP) || e.Core.IPAM.PoolOf(s.VPNIP).Prefix() != group {
+			t.Fatalf("%s %s: %s not from the group pool", c.proto, c.login, s.VPNIP)
+		}
+		held = append(held, s)
+	}
+	if s := connect(t, e, config.OpenVPN, "alice@vpn-dc1", pw); group.Contains(s.VPNIP) || !e.Core.IPAM.First(config.OpenVPN).Prefix().Contains(s.VPNIP) {
+		t.Fatalf("a group without a pool: %s", s.VPNIP)
+	}
+	// A /29 has 5 addresses: two more, then the pool is full.
+	held = append(held, connect(t, e, config.OpenVPN, "alice@vpn-lab", pw), connect(t, e, config.OpenVPN, "alice@vpn-lab", pw))
+	_, err := e.Core.AuthenticatePassword(core.Credentials{Protocol: config.OpenVPN, Login: "alice@vpn-lab", ClientIP: "203.0.113.7"}, pw)
+	var de *core.DenyError
+	if !errors.As(err, &de) || !strings.Contains(err.Error(), "10.241.0.0/29") {
+		t.Fatalf("full group pool: %v", err)
+	}
+	for _, s := range held {
+		e.Core.SessionStopped(s.VPNIP, "test", 0, 0)
+	}
+	if in := e.Core.IPAM.InUse(); len(in) != 1 {
+		t.Fatalf("the group range goes with its last session: %v", in)
+	}
+	// A conflict with this site's networks refuses the login, no fallback.
+	e.Core.PoolConflict = func(p netip.Prefix) error { return errors.New("overlaps the network 10.241.0.0/16 exported here") }
+	_, err = e.Core.AuthenticatePassword(core.Credentials{Protocol: config.AnyConnect, Login: "alice@vpn-lab", ClientIP: "203.0.113.7"}, pw)
+	if err == nil || !strings.Contains(err.Error(), "the group pool 10.241.0.0/29 overlaps the network") {
+		t.Fatalf("conflict: %v", err)
 	}
 }

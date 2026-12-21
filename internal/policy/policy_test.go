@@ -333,3 +333,45 @@ func TestLargeLists(t *testing.T) {
 		t.Fatal("domain set")
 	}
 }
+
+func TestResolvePool(t *testing.T) {
+	claim, _ := ParseClaim(json.RawMessage(`{
+		"vpn-dc":   {"vpnRoutes": ["10.4.0.0/16"], "vpnPool": "10.241.0.9/24"},
+		"vpn-dc2":  {"vpnRoutes": ["10.5.0.0/16"], "vpnPool": "10.241.0.0/24"},
+		"vpn-lab":  {"vpnRoutes": ["10.6.0.0/16"]},
+		"vpn-misc": {"vpnRoutes": ["10.7.0.0/16"], "vpnPool": "10.242.0.0/24"},
+		"vpn-bad":  {"vpnRoutes": ["10.8.0.0/16"], "vpnPool": "10.243.0.0/30"}}`))
+	p, err := Resolve("vpn-dc", claim, nil, "")
+	if err != nil || p.ClientPool.String() != "10.241.0.0/24" {
+		t.Fatalf("group pool: %+v %v", p, err)
+	}
+	if p, err := Resolve("vpn-lab", claim, nil, ""); err != nil || p.ClientPool.IsValid() {
+		t.Fatalf("no pool: the site's: %+v %v", p, err)
+	}
+	if _, err := Resolve("vpn-bad", claim, nil, ""); err == nil || !strings.Contains(err.Error(), "vpnPool") {
+		t.Fatalf("an invalid pool refuses the login: %v", err)
+	}
+	if _, err := Resolve("", claim, nil, ""); err == nil || !strings.Contains(err.Error(), "vpnPool") {
+		t.Fatalf("a group with an invalid pool refuses the merged login: %v", err)
+	}
+	differ, _ := ParseClaim(json.RawMessage(`{
+		"vpn-dc":   {"vpnRoutes": ["10.4.0.0/16"], "vpnPool": "10.241.0.0/24"},
+		"vpn-misc": {"vpnRoutes": ["10.7.0.0/16"], "vpnPool": "10.242.0.0/24"}}`))
+	if _, err := Resolve("", differ, nil, ""); err == nil || !strings.Contains(err.Error(), "user@group") {
+		t.Fatalf("groups with different pools: %v", err)
+	}
+	// Without a group: the pool the groups naming one agree on.
+	agree, _ := ParseClaim(json.RawMessage(`{
+		"vpn-dc":  {"vpnRoutes": ["10.4.0.0/16"], "vpnPool": "10.241.0.0/24"},
+		"vpn-dc2": {"vpnRoutes": ["10.5.0.0/16"], "vpnPool": "10.241.0.0/24"},
+		"vpn-lab": {"vpnRoutes": ["10.6.0.0/16"]}}`))
+	p, err = Resolve("", agree, nil, "")
+	if err != nil || p.ClientPool.String() != "10.241.0.0/24" || len(p.Allow) != 2 {
+		t.Fatalf("merged: %+v %v", p, err)
+	}
+	q, _ := Resolve("vpn-lab", agree, nil, "")
+	r, _ := Build("vpn-lab", []GroupRoutes{{Routes: []string{"10.6.0.0/16"}, Pool: "10.241.0.0/24"}}, nil, "")
+	if q.ID == r.ID {
+		t.Fatal("the pool is part of the profile's identity")
+	}
+}

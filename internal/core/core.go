@@ -102,6 +102,10 @@ type Core struct {
 	OIDC   *oidc.Client
 	IPAM   *ipam.IPAM
 	FW     *firewall.Manager
+	// PoolConflict, if set, says why an IdP group's pool (vpnPool) cannot
+	// be used here, e.g. "overlaps the network 10.0.0.0/8 exported here".
+	// Overlaps with the site's pools and other groups' are checked by IPAM.
+	PoolConflict func(netip.Prefix) error
 
 	limiter *Limiter
 
@@ -135,6 +139,16 @@ func New(cfg *config.Config, st *store.Store, master []byte, box *secret.Box, oc
 		func() time.Duration { return cfg.Dur("AUTH_FAIL_WINDOW") },
 		func() time.Duration { return cfg.Dur("AUTH_BLOCK_DURATION") })
 	c.emergencyNT = secret.NTHash(cfg.Str("EMERGENCY_PASS"))
+	// Group pools come and go with their sessions: the firewall's @pools
+	// follows.
+	c.IPAM.OnChange = func() {
+		if c.FW == nil {
+			return
+		}
+		if err := c.FW.SetPools(c.IPAM.InUse()); err != nil {
+			slog.Error("firewall: update pools", "err", err)
+		}
+	}
 	return c
 }
 

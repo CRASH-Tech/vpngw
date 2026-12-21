@@ -1,6 +1,8 @@
 package config
 
 import (
+	"fmt"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -44,15 +46,31 @@ func TestResolveOrder(t *testing.T) {
 }
 
 func TestPools(t *testing.T) {
-	p, err := ParsePools("openvpn=10.99.0.0/24")
-	if err != nil || p[OpenVPN].String() != "10.99.0.0/24" || p[AnyConnect].String() != "10.250.0.0/20" {
+	str := func(ps []netip.Prefix) string { return fmt.Sprint(ps) }
+	p, err := ParsePools("")
+	if err != nil || str(p[OpenVPN]) != "[10.250.0.0/18]" || str(p[IKEv2]) != "[10.250.0.0/18]" || len(p.Ranges()) != 1 {
+		t.Fatalf("default: %v %v", p, err)
+	}
+	p, err = ParsePools("10.250.0.0/20, openvpn=10.99.0.0/24 10.99.1.5/24; ikev2=10.98.0.0/24")
+	if err != nil || str(p[AnyConnect]) != "[10.250.0.0/20]" || str(p[OpenVPN]) != "[10.99.0.0/24 10.99.1.0/24]" || str(p[IKEv2]) != "[10.98.0.0/24]" {
 		t.Fatalf("%v %v", p, err)
 	}
-	if _, err := ParsePools("openvpn=10.250.0.0/24"); err == nil {
-		t.Fatal("overlapping pools must be rejected")
+	if r := p.Ranges(); len(r) != 4 {
+		t.Fatalf("ranges %v", r)
 	}
-	if _, err := ParsePools("ftp=10.1.0.0/24"); err == nil {
-		t.Fatal("unknown protocol must be rejected")
+	if r, ok := p.Overlaps(netip.MustParsePrefix("10.99.1.128/25")); !ok || r.String() != "10.99.1.0/24" {
+		t.Fatalf("overlaps %v %v", r, ok)
+	}
+	for _, bad := range []string{
+		"openvpn=10.250.0.0/24, 10.250.0.0/16", // overlap
+		"ftp=10.1.0.0/24",                      // unknown protocol
+		"openvpn=10.1.0.0/24",                  // the others have none
+		"10.1.0.0/30", "10.0.0.0/7", "fd00::/64", "x",
+		"anyconnect=10.1.0.0/24, anyconnect=10.2.0.0/24, 10.3.0.0/24",
+	} {
+		if _, err := ParsePools(bad); err == nil {
+			t.Errorf("%q must be rejected", bad)
+		}
 	}
 }
 

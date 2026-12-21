@@ -23,6 +23,7 @@ import (
 	"vpngw/internal/backend"
 	"vpngw/internal/config"
 	"vpngw/internal/core"
+	"vpngw/internal/ipam"
 	"vpngw/internal/pki"
 	"vpngw/internal/policy"
 	"vpngw/internal/supervisor"
@@ -199,8 +200,45 @@ func fileValid(path string, minLeft time.Duration) bool {
 	return time.Until(c.NotAfter) > minLeft
 }
 
+// nominal is the "server" subnet: the first OpenVPN range. Its first host
+// is OpenVPN's own address; sessions may come from any range.
+func (b *Backend) nominal() *ipam.Pool { return b.Core.IPAM.First(config.OpenVPN) }
+
+// setupDevice creates the tun device OpenVPN attaches to (ifconfig-noexec):
+// a /32 address and no subnet route, so the first range, which may be
+// shared with the other protocols, is not routed into OpenVPN as a whole.
+// Each session gets its own /32 route (onConnect).
+func (b *Backend) setupDevice() error {
+	if _, err := os.Stat("/sys/class/net/" + Device); err != nil {
+		if out, err := exec.Command("ip", "tuntap", "add", "dev", Device, "mode", "tun").CombinedOutput(); err != nil {
+			return fmt.Errorf("create %s: %v: %s", Device, err, strings.TrimSpace(string(out)))
+		}
+	}
+	gw := b.nominal().Gateway()
+	for _, args := range [][]string{
+		{"addr", "flush", "dev", Device},
+		{"route", "flush", "dev", Device}, // sessions of the previous run
+		{"addr", "add", gw.String() + "/32", "dev", Device},
+		{"link", "set", "dev", Device, "mtu", strconv.Itoa(b.Cfg.Int("OPENVPN_MTU")), "up"},
+	} {
+		if out, err := exec.Command("ip", args...).CombinedOutput(); err != nil && args[0] != "route" {
+			return fmt.Errorf("ip %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+		}
+	}
+	return nil
+}
+
+// route adds or removes a session's /32 route into the device.
+func route(op string, ip netip.Addr) error {
+	out, err := exec.Command("ip", "route", op, ip.String()+"/32", "dev", Device).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("ip route %s %s: %v: %s", op, ip, err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
 func (b *Backend) generate() (string, error) {
-	pool := b.Core.IPAM.Pool(config.OpenVPN).Prefix()
+	pool := b.nominal().Prefix()
 	mask := net.IP(net.CIDRMask(pool.Bits(), 32)).String()
 	t := b.trust()
 	caFile := filepath.Join(b.Dir, "ca.crt")
@@ -242,6 +280,9 @@ func (b *Backend) Process() *supervisor.Process {
 				if err := os.WriteFile(filepath.Join(b.Dir, "ca.crt"), b.trust().CAPEM, 0o644); err != nil {
 					return err
 				}
+				if err := b.setupDevice(); err != nil {
+					return err
+				}
 				return b.Configs.WriteBackend(config.OpenVPN)
 			},
 			Command: func() *exec.Cmd {
@@ -274,6 +315,7 @@ func (b *Backend) dropAll(reason string) {
 	b.mu.Unlock()
 	for _, c := range clients {
 		if c.ip.IsValid() {
+			_ = route("del", c.ip)
 			b.Core.SessionStopped(c.ip, reason, c.in, c.out)
 		}
 	}
@@ -431,12 +473,28 @@ func (b *Backend) onConnect(ev *event) {
 		}
 		return
 	}
+	if err := route("replace", sess.VPNIP); err != nil {
+		slog.Error("openvpn: session route", "err", err)
+		b.Core.SessionStopped(sess.VPNIP, "no route to the session", 0, 0)
+		_, _ = b.command(fmt.Sprintf("client-deny %s %s %q %q", cid, kid, "internal error", "internal error"))
+		return
+	}
 	b.mu.Lock()
 	b.clients[cid] = &client{cid: cid, ip: sess.VPNIP, trusted: cr.ClientIP, username: sess.Username, since: time.Now()}
 	b.mu.Unlock()
 	var lines []string
-	pool := b.Core.IPAM.Pool(config.OpenVPN).Prefix()
-	lines = append(lines, fmt.Sprintf("ifconfig-push %s %s", sess.VPNIP, net.IP(net.CIDRMask(pool.Bits(), 32))))
+	// The mask of the session's range (a group's or the site's). Outside
+	// the "server" subnet the client's next hop is its own range's first
+	// host (OpenVPN logs that the address violates the tunnel network, and
+	// routes it anyway).
+	pool := b.Core.IPAM.PoolOf(sess.VPNIP)
+	if pool == nil {
+		pool = b.nominal()
+	}
+	lines = append(lines, fmt.Sprintf("ifconfig-push %s %s", sess.VPNIP, net.IP(net.CIDRMask(pool.Prefix().Bits(), 32))))
+	if !b.nominal().Prefix().Contains(sess.VPNIP) {
+		lines = append(lines, fmt.Sprintf(`push "route-gateway %s"`, pool.Gateway()))
+	}
 	prof := sess.Profile
 	if prof.FullTunnel {
 		lines = append(lines, `push "redirect-gateway def1 bypass-dhcp"`)
@@ -465,6 +523,10 @@ func (b *Backend) onConnect(ev *event) {
 	cmd := fmt.Sprintf("client-auth %s %s\n%s\nEND", cid, kid, strings.Join(lines, "\n"))
 	if _, err := b.command(cmd); err != nil {
 		slog.Error("openvpn client-auth failed", "err", err)
+		b.mu.Lock()
+		delete(b.clients, cid)
+		b.mu.Unlock()
+		_ = route("del", sess.VPNIP)
 		b.Core.SessionStopped(sess.VPNIP, "client-auth failed", 0, 0)
 	}
 }
@@ -512,6 +574,7 @@ func (b *Backend) onDisconnect(ev *event) {
 	if !ok {
 		return
 	}
+	_ = route("del", c.ip)
 	in, _ := strconv.ParseUint(ev.env["bytes_received"], 10, 64)
 	out, _ := strconv.ParseUint(ev.env["bytes_sent"], 10, 64)
 	b.Core.SessionStopped(c.ip, "", in, out)

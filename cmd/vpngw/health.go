@@ -128,17 +128,16 @@ func (h *healthHandler) metrics(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprintf(&b, "vpngw_session_bytes{protocol=%q,direction=\"in\"} %d\n", p, per[p].in)
 		fmt.Fprintf(&b, "vpngw_session_bytes{protocol=%q,direction=\"out\"} %d\n", p, per[p].out)
 	}
-	b.WriteString("# HELP vpngw_pool_used Allocated addresses per pool.\n# TYPE vpngw_pool_used gauge\n")
-	for _, p := range config.Protocols {
-		if pool := h.core.IPAM.Pool(p); pool != nil {
-			fmt.Fprintf(&b, "vpngw_pool_used{protocol=%q} %d\n", p, pool.Used())
-		}
+	// Per range: the site's (protocols: those using it) and the IdP
+	// groups' in use (protocols="").
+	usage := h.core.IPAM.Usage()
+	b.WriteString("# HELP vpngw_pool_used Allocated addresses per range.\n# TYPE vpngw_pool_used gauge\n")
+	for _, u := range usage {
+		fmt.Fprintf(&b, "vpngw_pool_used{pool=%q,protocols=%q} %d\n", u.Prefix, strings.Join(u.Protocols, ","), u.Used)
 	}
-	b.WriteString("# HELP vpngw_pool_size Addresses per pool.\n# TYPE vpngw_pool_size gauge\n")
-	for _, p := range config.Protocols {
-		if pool := h.core.IPAM.Pool(p); pool != nil {
-			fmt.Fprintf(&b, "vpngw_pool_size{protocol=%q} %d\n", p, pool.Size())
-		}
+	b.WriteString("# HELP vpngw_pool_size Addresses per range.\n# TYPE vpngw_pool_size gauge\n")
+	for _, u := range usage {
+		fmt.Fprintf(&b, "vpngw_pool_size{pool=%q,protocols=%q} %d\n", u.Prefix, strings.Join(u.Protocols, ","), u.Size)
 	}
 	b.WriteString("# HELP vpngw_backend_up Backend process running.\n# TYPE vpngw_backend_up gauge\n")
 	for _, p := range h.procs {

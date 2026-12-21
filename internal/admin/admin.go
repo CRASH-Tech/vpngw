@@ -340,10 +340,10 @@ func (a *Admin) auditCSV(w http.ResponseWriter, r *http.Request) {
 // --- status ---
 
 type poolStatus struct {
-	Protocol string
-	Prefix   string
-	Used     int
-	Size     int
+	Label  string // the protocols of a site range, or "Group pool"
+	Prefix string
+	Used   int
+	Size   int
 }
 
 func (a *Admin) status(w http.ResponseWriter, r *http.Request) {
@@ -352,10 +352,16 @@ func (a *Admin) status(w http.ResponseWriter, r *http.Request) {
 		procs = append(procs, p.Status())
 	}
 	var pools []poolStatus
-	for _, proto := range config.Protocols {
-		if p := a.Core.IPAM.Pool(proto); p != nil {
-			pools = append(pools, poolStatus{proto, p.Prefix().String(), p.Used(), p.Size()})
+	for _, u := range a.Core.IPAM.Usage() {
+		label := "Group pool"
+		if len(u.Protocols) > 0 {
+			names := make([]string, len(u.Protocols))
+			for i, p := range u.Protocols {
+				names[i] = config.ProtocolTitle(p)
+			}
+			label = strings.Join(names, ", ")
 		}
+		pools = append(pools, poolStatus{label, u.Prefix.String(), u.Used, u.Size})
 	}
 	lastOK, idpErr := a.OIDC.Health()
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)

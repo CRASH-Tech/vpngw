@@ -39,7 +39,10 @@ ALLOWED, EXCLUDED, FORBIDDEN = E("E2E_ALLOWED", "10.4.0.1"), E("E2E_EXCLUDED", "
 ADMIN, APASS = E("E2E_ADMIN_USER", "superadmin"), E("E2E_ADMIN_PASS", "")
 INET_GROUP = E("E2E_INET_GROUP", "vpn-internet")
 REMOTE = E("E2E_REMOTE_TARGET", "")
-POOLS = {"anyconnect": "10.250.0.", "openvpn": "10.250.16.", "ikev2": "10.250.32."}
+# VPN_POOLS unset: one range for all protocols, 10.250.0.0/18; the
+# gateway's own end of the tunnels is its first host.
+POOLS = {"anyconnect": "10.250.", "openvpn": "10.250.", "ikev2": "10.250."}
+POOL_GW = "10.250.0.1"
 HERE = os.path.dirname(os.path.abspath(__file__))
 TMP = tempfile.mkdtemp(prefix="vpngw-e2e-")
 CLIENTS = []
@@ -354,7 +357,7 @@ def main():
         c = Client("iso-" + proto)
         ip = connect(c, proto, ADMIN, APASS)
         dev = "tun0" if proto != "ikev2" else "eth0"
-        gw = POOLS[proto] + "1"
+        gw = POOL_GW
         for t in (ALLOWED, "10.4.5.1", "192.0.2.1", peer_ip or "", gw, peer_fake):
             if t:
                 c.ex("ip", "route", "replace", t + "/32", "dev", dev, "src", ip or "")

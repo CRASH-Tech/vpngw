@@ -187,11 +187,13 @@ func (c *Core) Authorize(cr Credentials, p *Principal) (*Session, error) {
 			return nil, fmt.Errorf("prepare profile: %w", err)
 		}
 	}
-	pool := c.IPAM.Pool(cr.Protocol)
-	if pool == nil {
-		return nil, deny("no address pool for %s", cr.Protocol)
+	if cp := prof.ClientPool; cp.IsValid() && c.PoolConflict != nil {
+		// A pool problem refuses the login: no fallback to the site's.
+		if err := c.PoolConflict(cp); err != nil {
+			return nil, deny("the group pool %s %v", cp, err)
+		}
 	}
-	ip, err := pool.Allocate(cr.Protocol + ":" + cr.Login)
+	ip, _, err := c.IPAM.Allocate(cr.Protocol, prof.ClientPool, cr.Protocol+":"+cr.Login)
 	if err != nil {
 		return nil, deny("%v", err)
 	}
@@ -203,7 +205,7 @@ func (c *Core) Authorize(cr Credentials, p *Principal) (*Session, error) {
 		s.UserID, s.Email = p.User.ID, p.User.Email
 	}
 	if err := c.FW.AddSession(fwSession(ip, s.Username, prof)); err != nil {
-		pool.Release(ip)
+		c.IPAM.Release(ip)
 		return nil, fmt.Errorf("firewall: %w", err)
 	}
 	c.mu.Lock()

@@ -143,7 +143,9 @@ func (b *Backend) clientProfile() (string, error) {
 }
 
 func (b *Backend) generate() (string, error) {
-	pool := b.Core.IPAM.Pool(config.AnyConnect).Prefix()
+	// Only nominal: sessions get their addresses from RADIUS, from any
+	// range; ocserv's own end of every link is this range's first host.
+	pool := b.Core.IPAM.First(config.AnyConnect).Prefix()
 	return backend.Render("ocserv.conf.tmpl", map[string]any{
 		"Dir": b.Dir, "RunDir": b.RunDir, "TCPPort": TCPPort, "UDPPort": 443,
 		"CertFile": b.CertFile, "KeyFile": b.KeyFile,

@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -76,7 +77,7 @@ var Defs = []Def{
 	{Key: "EMERGENCY_GATEWAY", Group: "Admin", Help: "Internet exit node for the administrator (like vpnGateway)."},
 	{Key: "EMERGENCY_DOMAINS", Group: "Admin", Help: "Domains the administrator reaches through EMERGENCY_GATEWAY (like vpnDomains)."},
 
-	{Key: "VPN_POOLS", Default: "anyconnect=10.250.0.0/20,openvpn=10.250.16.0/20,ikev2=10.250.32.0/20", Group: "Network", Restart: true, Help: "Client address pool per protocol."},
+	{Key: "VPN_POOLS", Default: DefaultPools, Group: "Network", Restart: true, Help: "Client address ranges: one for all protocols, or per protocol with several each (anyconnect=10.250.0.0/24 10.250.3.0/24, openvpn=10.250.1.0/24); the next range is used when one is full. An IdP group's vpnPool takes precedence."},
 	{Key: "VPN_EGRESS_IFACE", Group: "Network", Help: "NAT interface. Empty: default route."},
 	{Key: "VPN_DOMAIN_POOL", Default: "198.18.0.0/16", Group: "Network", Restart: true, Help: "Addresses the gateway's DNS gives to vpnDomains names; the first one is the DNS server."},
 	{Key: "VPN_DNS", Group: "Network", Help: "DNS servers for clients without group DNS."},
@@ -465,11 +466,8 @@ func CheckEnv(environ []string) []string {
 	}
 	if dp, err := netip.ParsePrefix(env["VPN_DOMAIN_POOL"]); err == nil {
 		if pools, err := ParsePools(env["VPN_POOLS"]); err == nil {
-			for _, p := range pools {
-				if p.Overlaps(dp) {
-					problems = append(problems, fmt.Sprintf("VPN_DOMAIN_POOL: overlaps the client pool %s", p))
-					break
-				}
+			if p, ok := pools.Overlaps(dp); ok {
+				problems = append(problems, fmt.Sprintf("VPN_DOMAIN_POOL: overlaps the client pool %s", p))
 			}
 		}
 	}
@@ -556,44 +554,108 @@ func ProtocolTitle(p string) string {
 	return p
 }
 
-// ParsePools parses "proto=cidr,..." into a map.
-func ParsePools(s string) (map[string]netip.Prefix, error) {
-	out := map[string]netip.Prefix{
-		AnyConnect: netip.MustParsePrefix("10.250.0.0/20"),
-		OpenVPN:    netip.MustParsePrefix("10.250.16.0/20"),
-		IKEv2:      netip.MustParsePrefix("10.250.32.0/20"),
-	}
-	for _, item := range SplitList(s) {
-		k, v, ok := strings.Cut(item, "=")
-		if !ok {
-			return nil, fmt.Errorf("pool %q: expected proto=cidr", item)
-		}
-		k = strings.ToLower(strings.TrimSpace(k))
-		if _, known := out[k]; !known {
-			return nil, fmt.Errorf("pool %q: unknown protocol", k)
-		}
-		p, err := netip.ParsePrefix(strings.TrimSpace(v))
-		if err != nil || !p.Addr().Is4() {
-			return nil, fmt.Errorf("pool %q: invalid IPv4 prefix", v)
-		}
-		if p.Bits() > 29 {
-			return nil, fmt.Errorf("pool %q: prefix too small", v)
-		}
-		out[k] = p.Masked()
-	}
-	ps := []netip.Prefix{out[AnyConnect], out[OpenVPN], out[IKEv2]}
-	for i := range ps {
-		for j := i + 1; j < len(ps); j++ {
-			if ps[i].Overlaps(ps[j]) {
-				return nil, fmt.Errorf("pools %s and %s overlap", ps[i], ps[j])
+// DefaultPools is VPN_POOLS when unset: one range for all protocols.
+const DefaultPools = "10.250.0.0/18"
+
+// Pools are the site's client address ranges: each protocol's ranges in
+// the order they are used (the next when the previous is full). A range
+// given for all protocols is the same range, one allocator, in each list.
+type Pools map[string][]netip.Prefix
+
+// Ranges returns every range once, in protocol order.
+func (p Pools) Ranges() []netip.Prefix {
+	var out []netip.Prefix
+	seen := map[netip.Prefix]bool{}
+	for _, proto := range Protocols {
+		for _, r := range p[proto] {
+			if !seen[r] {
+				seen[r] = true
+				out = append(out, r)
 			}
 		}
+	}
+	return out
+}
+
+// Overlaps returns the first range overlapping n.
+func (p Pools) Overlaps(n netip.Prefix) (netip.Prefix, bool) {
+	for _, r := range p.Ranges() {
+		if r.Overlaps(n) {
+			return r, true
+		}
+	}
+	return netip.Prefix{}, false
+}
+
+// ParsePool checks one client address range (policy.ParsePool).
+func ParsePool(s string) (netip.Prefix, error) { return policy.ParsePool(s) }
+
+// ParsePools parses VPN_POOLS: ranges for all protocols ("10.250.0.0/18"),
+// ranges per protocol ("anyconnect=10.250.0.0/24 10.250.3.0/24,
+// openvpn=10.250.1.0/24"), or both: a protocol without ranges of its own
+// uses those for all. Ranges after "proto=" belong to that protocol up to
+// the next "proto=".
+func ParsePools(s string) (Pools, error) {
+	if strings.TrimSpace(s) == "" {
+		s = DefaultPools
+	}
+	var all []netip.Prefix
+	own := Pools{}
+	cur := ""
+	var seen []netip.Prefix
+	for _, item := range SplitList(s) {
+		v := item
+		if k, rest, ok := strings.Cut(item, "="); ok {
+			k = strings.ToLower(strings.TrimSpace(k))
+			if !slices.Contains(Protocols, k) {
+				return nil, fmt.Errorf("%q: unknown protocol (anyconnect, openvpn or ikev2)", k)
+			}
+			if _, dup := own[k]; dup {
+				return nil, fmt.Errorf("%s is given twice", k)
+			}
+			cur, v = k, rest
+			own[k] = nil
+			if strings.TrimSpace(v) == "" {
+				continue
+			}
+		}
+		p, err := ParsePool(v)
+		if err != nil {
+			return nil, err
+		}
+		for _, q := range seen {
+			if q.Overlaps(p) {
+				return nil, fmt.Errorf("ranges %s and %s overlap", q, p)
+			}
+		}
+		seen = append(seen, p)
+		if cur == "" {
+			all = append(all, p)
+		} else {
+			own[cur] = append(own[cur], p)
+		}
+	}
+	out := Pools{}
+	var missing []string
+	for _, proto := range Protocols {
+		rs := own[proto]
+		if len(rs) == 0 {
+			rs = all
+		}
+		if len(rs) == 0 {
+			missing = append(missing, proto)
+		}
+		out[proto] = rs
+	}
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("no range for %s: give each protocol a range, or a range for all", strings.Join(missing, ", "))
 	}
 	return out, nil
 }
 
-// Pools returns the configured pools.
-func (c *Config) Pools() map[string]netip.Prefix {
+// Pools returns the configured pools (the default when VPN_POOLS is
+// invalid: the settings check reports it).
+func (c *Config) Pools() Pools {
 	p, err := ParsePools(c.Str("VPN_POOLS"))
 	if err != nil {
 		p, _ = ParsePools("")
@@ -757,10 +819,8 @@ func (c *Config) DomainPool() (netip.Prefix, netip.Addr) {
 		return netip.Prefix{}, netip.Addr{}
 	}
 	p = p.Masked()
-	for _, pool := range c.Pools() {
-		if pool.Overlaps(p) {
-			return netip.Prefix{}, netip.Addr{}
-		}
+	if _, ok := c.Pools().Overlaps(p); ok {
+		return netip.Prefix{}, netip.Addr{}
 	}
 	return p, p.Addr().Next()
 }
