@@ -279,11 +279,26 @@ func (m *Manager) localNets() []netip.Prefix {
 	return out
 }
 
-// allowElems formats site_allow elements: "gp-dc1" . 10.6.0.0/16.
+// allowElems formats site_allow elements: "gp-dc1" . 10.6.0.0/16. A network
+// inside another one of the same site is left out: interval elements of
+// the set must not overlap (e.g. 10.6.0.0/16 next to 0.0.0.0/0).
 func allowElems(allows []Allowance) string {
 	el := make([]string, 0, len(allows))
-	for _, a := range allows {
-		el = append(el, fmt.Sprintf("%q . %s", a.Dev, a.Prefix.Masked()))
+	seen := map[string]bool{}
+	for i, a := range allows {
+		p := a.Prefix.Masked()
+		covered := false
+		for j, o := range allows {
+			q := o.Prefix.Masked()
+			if i != j && o.Dev == a.Dev && q.Bits() <= p.Bits() && q.Contains(p.Addr()) && (q.Bits() < p.Bits() || j < i) {
+				covered = true // inside q (or the same as an earlier one)
+				break
+			}
+		}
+		if e := fmt.Sprintf("%q . %s", a.Dev, p); !covered && !seen[e] {
+			seen[e] = true
+			el = append(el, e)
+		}
 	}
 	sort.Strings(el)
 	return strings.Join(el, ", ")

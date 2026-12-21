@@ -94,7 +94,11 @@ func TestTransit(t *testing.T) {
 func TestSiteAllow(t *testing.T) {
 	m := New(Options{Pools: []netip.Prefix{netip.MustParsePrefix("10.250.0.0/20")}, DryRun: true,
 		Allowances: func() []Allowance {
-			return []Allowance{{Dev: "gp-dc2", Prefix: netip.MustParsePrefix("10.6.0.0/16")}, {Dev: "gp-dc3", Prefix: netip.MustParsePrefix("0.0.0.0/0")}}
+			// Networks inside another one of the same site (and repeats)
+			// must not reach the interval set: nft refuses overlaps.
+			return []Allowance{{Dev: "gp-dc2", Prefix: netip.MustParsePrefix("10.6.0.0/16")}, {Dev: "gp-dc3", Prefix: netip.MustParsePrefix("10.7.0.0/16")},
+				{Dev: "gp-dc3", Prefix: netip.MustParsePrefix("0.0.0.0/0")}, {Dev: "gp-dc2", Prefix: netip.MustParsePrefix("10.6.1.0/24")},
+				{Dev: "gp-dc2", Prefix: netip.MustParsePrefix("10.6.0.0/16")}}
 		},
 	})
 	_ = m.Init()
