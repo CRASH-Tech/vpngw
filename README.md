@@ -225,8 +225,10 @@ clients do not read the system trust store, so `.ovpn` profiles carry the
 root of the chain (taken from the system CA bundle, e.g. ISRG Root X1) and pin
 the certificate's subject CN (`verify-x509-name`). If the certificate is
 self-signed, has no CN or its root is unknown, OpenVPN falls back to an
-internal CA. Profiles downloaded before such a switch must be downloaded
-again. DH parameters (2048-bit) are generated on first start in the
+internal CA (made on first start, valid 20 years); its server certificate
+is issued and renewed by vpngw itself, 30 days before it expires (checked
+daily, OpenVPN restarts and clients reconnect with their token). Profiles
+downloaded before such a switch must be downloaded again. DH parameters (2048-bit) are generated on first start in the
 background; ECDHE is used until they are ready.
 
 ## How it works

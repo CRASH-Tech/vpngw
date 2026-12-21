@@ -75,7 +75,7 @@ func (b *Backend) Setup() error {
 	if err := os.MkdirAll(b.Dir, 0o700); err != nil {
 		return err
 	}
-	if err := b.ensureInternalCert(); err != nil {
+	if _, err := b.ensureInternalCert(); err != nil {
 		return err
 	}
 	srvKey := filepath.Join(b.Dir, "tls-crypt-v2-server.key")
@@ -99,22 +99,51 @@ func (b *Backend) Setup() error {
 	return nil
 }
 
+// certRenewBefore: the internal server certificate is renewed this long
+// before it expires (checked at start and daily, see keepCert).
+const certRenewBefore = 30 * 24 * time.Hour
+
 // ensureInternalCert keeps a server certificate from the internal CA: valid
 // for 30 more days and issued by the current CA (the CA is recreated with a
-// new database; profiles carry the new one).
-func (b *Backend) ensureInternalCert() error {
+// new database; profiles carry the new one). renewed: a new one was issued.
+func (b *Backend) ensureInternalCert() (renewed bool, err error) {
 	crt, key := filepath.Join(b.Dir, "server.crt"), filepath.Join(b.Dir, "server.key")
-	if fileValid(crt, 30*24*time.Hour) && b.issuedByCA(crt) {
-		return nil
+	if fileValid(crt, certRenewBefore) && b.issuedByCA(crt) {
+		return false, nil
 	}
 	c, k, err := b.CA.IssueServer(b.Cfg.Str("VPN_HOSTNAME"), 5*365*24*time.Hour)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := os.WriteFile(key, k, 0o600); err != nil {
-		return err
+		return false, err
 	}
-	return os.WriteFile(crt, c, 0o644)
+	return true, os.WriteFile(crt, c, 0o644)
+}
+
+// keepCert renews the internal server certificate while OpenVPN runs
+// (checked daily) and restarts OpenVPN when it uses it; clients reconnect
+// with their session token.
+func (b *Backend) keepCert(ctx context.Context, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		renewed, err := b.ensureInternalCert()
+		switch {
+		case err != nil:
+			slog.Error("renew the OpenVPN server certificate", "err", err)
+		case renewed:
+			slog.Info("renewed the OpenVPN server certificate (internal CA)")
+			if b.Proc != nil && !b.trust().Public {
+				b.Proc.Restart()
+			}
+		}
+	}
 }
 
 func (b *Backend) issuedByCA(path string) bool {
@@ -295,6 +324,7 @@ func (b *Backend) Process() *supervisor.Process {
 
 // Run keeps the management connection alive.
 func (b *Backend) Run(ctx context.Context) {
+	go b.keepCert(ctx, 24*time.Hour)
 	for ctx.Err() == nil {
 		if err := b.manage(ctx); err != nil && ctx.Err() == nil {
 			slog.Debug("openvpn management disconnected", "err", err)

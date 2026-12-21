@@ -2,6 +2,7 @@ package openvpn
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -13,6 +14,11 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"vpngw/internal/config"
+	"vpngw/internal/pki"
+	"vpngw/internal/secret"
+	"vpngw/internal/store"
 )
 
 type testCert struct {
@@ -69,4 +75,41 @@ func TestPublicTrust(t *testing.T) {
 	if _, _, err := publicTrust(append(append([]byte{}, noCN.pem...), inter.pem...), bundle); err == nil {
 		t.Fatal("a certificate without CN cannot be pinned by name")
 	}
+}
+
+// The internal server certificate is renewed while OpenVPN runs once it has
+// less than 30 days left, and kept otherwise.
+func TestKeepCert(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	box, _ := secret.NewBox(secret.RandomBytes(32))
+	ca, err := pki.LoadOrCreate(st, box)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &Backend{CA: ca, Cfg: config.NewFromMap(map[string]string{"VPN_HOSTNAME": "vpn.example.com"}), Dir: t.TempDir()}
+	crt := filepath.Join(b.Dir, "server.crt")
+	if renewed, err := b.ensureInternalCert(); err != nil || !renewed {
+		t.Fatalf("first certificate: %v %v", renewed, err)
+	}
+	if renewed, _ := b.ensureInternalCert(); renewed {
+		t.Fatal("a valid certificate was renewed")
+	}
+	short, key, _ := ca.IssueServer("vpn.example.com", 10*24*time.Hour)
+	_ = os.WriteFile(crt, short, 0o644)
+	_ = os.WriteFile(filepath.Join(b.Dir, "server.key"), key, 0o600)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go b.keepCert(ctx, 10*time.Millisecond)
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if data, _ := os.ReadFile(crt); !bytes.Equal(data, short) && fileValid(crt, certRenewBefore) {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("a certificate with 10 days left was not renewed")
 }

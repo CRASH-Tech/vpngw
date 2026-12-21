@@ -555,7 +555,7 @@ today, and what A does with it.
       the new key. Neighbours that are down or declared in their
       environment (`TUNNEL_PEER_*_PUBLIC_KEY`) are listed before the change,
       with what to do there.
-- [ ] A5 OpenVPN server certificate renewed while running: a daily check
+- [x] A5 OpenVPN server certificate renewed while running: a daily check
       reissues it 30 days before expiry (or when the CA or `VPN_HOSTNAME`
       changed) and restarts OpenVPN.
 - [ ] A6 Stale overrides: an override stores the generated config it was
