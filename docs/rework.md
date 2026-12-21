@@ -67,7 +67,7 @@ there.
 ## Tasks
 
 Done so far (2026-12-21): the plan, [addressing.md](addressing.md); N1; N2; U0;
-U1 (code; the lab check below is open);
+U1;
 OpenVPN
 with an address outside its `server` subnet checked on Linux (works, see
 *Daemons*); the test cluster and the image registry checked (below).
@@ -228,8 +228,17 @@ stay until U3. Users are addressed by name (`/ui/access/users/alice`).
 - [x] Search (Ctrl+K): users by name or e-mail, sessions by address or user.
 - [x] Tests: API (auth, CSRF, sessions, users, journal, traffic buckets),
       UI helpers (vitest).
-- [ ] Lab: every page in both themes with real sessions (uishot.py),
-      disconnect and revoke from the new UI.
+- [x] Lab, 2026-12-21: on all four gateways. An AnyConnect client of
+      vpn-test3 (10.250.0.2) shows on its Sessions page live, with the
+      check (firewall entry and mark, every network: this site's, behind
+      vpn-test2/vpn-test4, the internet, a requested 10.203.0.10 via
+      vpn-test4), on the Mesh tab of vpn-test, and in Home's node list of
+      vpn-test (within the 30 s of a node record). Disconnect without the
+      CSRF header is refused, with it the session ends and is journaled;
+      revoke of testuser on vpn-test3 turns it revoked, the next portal
+      sign-in issues a new password. Users, a user's tabs (networks with
+      the mesh paths, traffic, sessions, activity), Journal and Home render
+      in both themes ([test/e2e/uishot.py](../test/e2e/uishot.py)).
 
 ### U2, N3, U3
 
