@@ -29,6 +29,7 @@ func (a *Admin) registerAPI() {
 	a.registerAccessAPI()
 	a.registerGroupsAPI()
 	a.registerMeshAPI()
+	a.registerGatewayAPI()
 	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusNotFound, "no such API call: "+r.Method+" "+r.URL.Path)
 	})

@@ -103,6 +103,10 @@ func main() {
 		}
 	}
 	if err := run(); err != nil {
+		if errors.Is(err, errRestart) {
+			fmt.Fprintln(os.Stderr, "vpngw: restarting:", err)
+			os.Exit(exitRestart)
+		}
 		// Plain text: configuration problems are a readable list.
 		fmt.Fprintln(os.Stderr, "vpngw:", err)
 		os.Exit(1)
@@ -685,7 +689,13 @@ func run() error {
 			}
 			return dp.Mappings()
 		},
-		ExitClients: fw.ExitClients,
+		ExitClients:        fw.ExitClients,
+		FirewallHasSession: fw.HasSession,
+		RestartGateway: func() {
+			slog.Warn("restarting at an administrator's request")
+			restartRequested.Store(true)
+			cancel()
+		},
 	})
 	health := &healthHandler{st: st, procs: procs, oc: oc, core: c, tls: tlsm, tun: tun}
 	srv.Mux.Handle("GET /healthz", health)
@@ -782,8 +792,20 @@ func run() error {
 	}
 	c.Shutdown()
 	time.Sleep(500 * time.Millisecond)
+	if restartRequested.Load() {
+		return errRestart
+	}
 	return nil
 }
+
+// errRestart ends the gateway for a restart the panel asked for: it exits
+// with exitRestart, so a restart policy brings it back (on-failure too).
+var (
+	errRestart       = errors.New("restart requested in the panel")
+	restartRequested atomic.Bool
+)
+
+const exitRestart = 75 // EX_TEMPFAIL
 
 func strongswanConns(sw *strongswan.Backend) func() []string {
 	if sw == nil {

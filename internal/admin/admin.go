@@ -44,6 +44,11 @@ type Hooks struct {
 	ExitClients func() map[netip.Prefix]map[string]int
 	// DomainMappings lists the names the domain proxy has resolved.
 	DomainMappings func() []dnsproxy.Mapping
+	// FirewallHasSession reports whether the firewall knows a VPN address.
+	FirewallHasSession func(netip.Addr) bool
+	// RestartGateway stops the gateway so that its supervisor (Docker's
+	// restart policy, Kubernetes) starts it again.
+	RestartGateway func()
 }
 
 // Admin holds the admin handlers.
@@ -54,6 +59,10 @@ type Admin struct {
 	upMu   sync.Mutex // userProblems, cached
 	upAt   time.Time
 	upList []Problem
+
+	// started are the settings the gateway runs with (a change of one that
+	// needs a restart waits for it).
+	started map[string]string
 }
 
 // Register adds admin routes to the portal mux.
