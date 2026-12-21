@@ -83,6 +83,10 @@ const paths: Record<string, string> = {
   minimize: 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5',
   zoom: 'M3 4h18v16H3zM7 10V8h2M15 8h2v2M17 14v2h-2M9 16H7v-2',
   previews: 'M3 4h18v16H3zM15 4v16M15 10h6M15 15h6',
+  // Drawn for vpngw: the mesh map, a mesh node, the firewall.
+  map: 'M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2zM9 4v14M15 6v14',
+  node: 'M12 9a3 3 0 100 6 3 3 0 000-6zM12 3v6M12 15v6M4.5 7.5l5 3M14.5 13.5l5 3M4.5 16.5l5-3M14.5 10.5l5-3',
+  firewall: 'M3 5h18v14H3zM3 9.7h18M3 14.3h18M9 5v4.7M15 5v4.7M6 9.7v4.6M12 9.7v4.6M18 9.7v4.6M9 14.3V19M15 14.3V19',
 }
 </script>
 

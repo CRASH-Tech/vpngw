@@ -179,10 +179,9 @@ func (a *Admin) summary(ctx context.Context) Summary {
 		}
 	}
 	if a.TLS != nil {
+		// Renewal is the deployment's job: only a certificate that does not work counts.
 		if info := a.TLS.Info(); info.Error != "" {
 			add("services", "error", "Certificate problem", info.Error)
-		} else if !info.NotAfter.IsZero() && time.Until(info.NotAfter) < 7*24*time.Hour {
-			add("services", "warning", "Certificate expires "+info.NotAfter.UTC().Format("2006-01-02"), "")
 		}
 		for _, e := range a.TLS.Uncovered() {
 			add("services", "warning", "The certificate does not cover "+e, "Clients connecting to this name see a certificate error.")
