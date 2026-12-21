@@ -57,8 +57,8 @@ there.
 
 ## Tasks
 
-Done so far (2026-12-21): the plan, [addressing.md](addressing.md); N1
-except the group pool on the lab; OpenVPN
+Done so far (2026-12-21): the plan, [addressing.md](addressing.md); N1;
+OpenVPN
 with an address outside its `server` subnet checked on Linux (works, see
 *Daemons*); the test cluster and the image registry checked (below).
 
@@ -94,8 +94,14 @@ with an address outside its `server` subnet checked on Linux (works, see
       10.250.17.1) with traffic both ways, the sixth AnyConnect session is
       refused ("address pool exhausted: 10.250.18.0/29" in the journal and
       in the client).
-- [ ] Lab: a group pool (`vpnPool` needs the Authentik scope mapping from
-      [authentik.md](authentik.md) and the attribute on a test group).
+- [x] Lab, 2026-12-21: a group pool on vpn-test (a test group with
+      `vpnPool: 10.241.0.0/24`, the scope mapping passing `vpnPool`): all
+      three protocols get 10.241.0.x and reach vpn-test3 through the mesh;
+      the range is in `@pools` while it has sessions and leaves with the
+      last; the plain login takes it too; `vpnPool: 10.250.0.0/24` is
+      refused with "the group pool 10.250.0.0/24 overlaps the site pool
+      10.250.0.0/18" (journal and client). Portal sign-in without a browser:
+      [test/e2e/authentik_login.py](../test/e2e/authentik_login.py).
 - [ ] Later, with the user: OpenVPN on Windows and macOS with an address
       outside `server`; DCO.
 
