@@ -6,6 +6,8 @@ export class ApiError extends Error {
     message: string,
     public status: number,
     public reauth = false,
+    // The whole answer: some refusals say more (fields of a form).
+    public data: Record<string, unknown> = {},
   ) {
     super(message)
   }
@@ -27,13 +29,16 @@ export function toLogin(login = '/login') {
 async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' }
   if (method !== 'GET') headers['X-CSRF-Token'] = csrf
-  if (body !== undefined) headers['Content-Type'] = 'application/json'
-  const res = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), credentials: 'same-origin' })
+  // A form (files) goes as it is; anything else as JSON.
+  const form = body instanceof FormData
+  if (body !== undefined && !form) headers['Content-Type'] = 'application/json'
+  const payload = body === undefined ? undefined : form ? body : JSON.stringify(body)
+  const res = await fetch(url, { method, headers, body: payload, credentials: 'same-origin' })
   const data = await res.json().catch(() => ({ error: `${res.status} ${res.statusText}` }))
   if (!res.ok) {
     // An ended session leaves the page; a change that needs a recent sign-in says so to the caller.
     if (res.status === 401 && data.login && !data.reauth) toLogin(data.login)
-    throw new ApiError(data.error ?? `${res.status} ${res.statusText}`, res.status, !!data.reauth)
+    throw new ApiError(data.error ?? `${res.status} ${res.statusText}`, res.status, !!data.reauth, data)
   }
   return data as T
 }

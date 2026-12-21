@@ -3,6 +3,7 @@ import { loadSession, session } from '@/api/session'
 import { toLogin } from '@/api/client'
 import { navItems } from '@/lib/nav'
 
+// The page of each sidebar item.
 const built: Record<string, () => Promise<unknown>> = {
   home: () => import('@/views/HomeView.vue'),
   problems: () => import('@/views/ProblemsView.vue'),
@@ -15,6 +16,9 @@ const built: Record<string, () => Promise<unknown>> = {
   links: () => import('@/views/LinksView.vue'),
   networks: () => import('@/views/NetworksView.vue'),
   trace: () => import('@/views/TraceView.vue'),
+  services: () => import('@/views/ServicesView.vue'),
+  firewall: () => import('@/views/FirewallView.vue'),
+  settings: () => import('@/views/SettingsView.vue'),
 }
 
 // Pages of one thing, under a page of the sidebar (which stays lit).
@@ -23,13 +27,16 @@ const details: RouteRecordRaw[] = [
   { path: 'access/users/:name', name: 'user', component: () => import('@/views/UserView.vue'), meta: { title: 'User' } },
   { path: 'access/groups/:name', name: 'group', component: () => import('@/views/GroupView.vue'), meta: { title: 'Group' } },
   { path: 'mesh/nodes/:name', name: 'node', component: () => import('@/views/NodeView.vue'), meta: { title: 'Node' } },
+  { path: 'settings/configs/:name', name: 'config', component: () => import('@/views/ConfigView.vue'), meta: { title: 'Config' } },
 ]
 
-// Every page of the sidebar; those not built yet say where they are for now.
+for (const i of navItems) if (!built[i.route]) throw new Error(`no page for the sidebar item ${i.route}`)
+
+// Every page of the sidebar.
 const pages: RouteRecordRaw[] = navItems.map((i) => ({
   path: i.path.replace(/^\//, ''),
   name: i.route,
-  component: built[i.route] ?? (() => import('@/views/MovingView.vue')),
+  component: built[i.route]!,
   meta: { title: i.title },
 }))
 

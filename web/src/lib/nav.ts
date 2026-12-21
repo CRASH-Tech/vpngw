@@ -1,13 +1,11 @@
-// The sidebar: sections and their pages (docs/rework.md, Web UI). A page that
-// has not moved to this UI yet says so and links to the classic panel.
+// The sidebar: sections and their pages (docs/rework.md, Web UI).
 
 export interface NavItem {
   route: string // route name; also the page a problem names (Problem.page)
   title: string
   icon: string
   path: string
-  classic?: string // the page of the classic panel while this one is not built
-  about?: string // what the page will show
+  about?: string // what the page shows
 }
 
 export interface NavGroup {
@@ -52,14 +50,14 @@ export const navGroups: NavGroup[] = [
     title: 'Gateway',
     icon: 'vm',
     items: [
-      { route: 'services', title: 'Services', icon: 'machines', path: '/gateway/services', classic: '/admin/status', about: 'VPN daemons, the certificate, the identity provider, the database.' },
-      { route: 'firewall', title: 'Firewall', icon: 'firewall', path: '/gateway/firewall', classic: '/admin/status', about: 'Counters, the ruleset and blocked addresses.' },
+      { route: 'services', title: 'Services', icon: 'machines', path: '/gateway/services', about: 'VPN daemons, the certificate, the identity provider, the database.' },
+      { route: 'firewall', title: 'Firewall', icon: 'firewall', path: '/gateway/firewall', about: 'Counters, the ruleset and blocked addresses.' },
       { route: 'journal', title: 'Journal', icon: 'audit', path: '/gateway/journal', about: 'Sign-ins, sessions, refusals and admin actions.' },
     ],
   },
   {
     id: 'bottom',
-    items: [{ route: 'settings', title: 'Settings', icon: 'settings', path: '/settings', classic: '/admin/settings', about: 'Settings by meaning, the variable name in small print; daemon configs under Advanced.' }],
+    items: [{ route: 'settings', title: 'Settings', icon: 'settings', path: '/settings', about: 'Settings by meaning, the variable name in small print; daemon configs under Advanced.' }],
   },
 ]
 

@@ -32,4 +32,9 @@ describe('search', () => {
     expect(r).not.toContain('net:10.202.0.0/24')
     expect(searchResults('10.255.250.3', navGroups, [], [], m)[0].key).toBe('node:vpn-test3')
   })
+  it('finds settings by title and variable name', () => {
+    const st = [{ key: 'TUNNEL_EXPORTS', title: 'Exported networks', section: 'mesh' }]
+    expect(searchResults('exported', navGroups, [], [], undefined, st)[0]).toMatchObject({ key: 'setting:TUNNEL_EXPORTS', to: { name: 'settings', query: { key: 'TUNNEL_EXPORTS' } } })
+    expect(searchResults('tunnel exp', navGroups, [], [], undefined, st).map((x) => x.key)).toContain('setting:TUNNEL_EXPORTS')
+  })
 })

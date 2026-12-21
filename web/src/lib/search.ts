@@ -3,7 +3,7 @@ import { proto } from './format'
 import { contains, parsePrefix } from './meshmap'
 
 // What search (Ctrl K) finds: pages; with a query, users, this node's
-// sessions, nodes of the mesh and its networks too.
+// sessions, nodes of the mesh, its networks and settings too.
 export interface SearchResult {
   key: string
   title: string
@@ -24,6 +24,12 @@ interface UserLike {
   full_name?: string
 }
 
+interface SettingLike {
+  key: string
+  title: string
+  section: string
+}
+
 interface SessionLike {
   user: string
   login: string
@@ -34,7 +40,14 @@ interface SessionLike {
 
 const LIMIT = 8
 
-export function searchResults(query: string, groups: NavGroup[], users: UserLike[], sessions: SessionLike[], mesh: MeshLike = { nodes: [], networks: [] }): SearchResult[] {
+export function searchResults(
+  query: string,
+  groups: NavGroup[],
+  users: UserLike[],
+  sessions: SessionLike[],
+  mesh: MeshLike = { nodes: [], networks: [] },
+  settings: SettingLike[] = [],
+): SearchResult[] {
   const s = query.trim().toLowerCase()
   const pages: SearchResult[] = groups
     .flatMap((g) => g.items.map((i) => ({ ...i, section: g.title ?? '' })))
@@ -60,5 +73,11 @@ export function searchResults(query: string, groups: NavGroup[], users: UserLike
     .filter((p) => (isAddr ? contains(p, s) : p.includes(s)))
     .slice(0, LIMIT)
     .map((p) => ({ key: `net:${p}`, title: p, hint: isAddr ? `network holding ${s}` : 'network', icon: 'environments', mono: true, to: { name: 'networks', query: { q: p } } }))
-  return /^[\d./]+$/.test(s) ? [...found, ...nodes, ...nets, ...people, ...pages] : [...people, ...nodes, ...found, ...nets, ...pages]
+  // A setting by its title or variable name (spaces for underscores).
+  const key = s.replace(/\s+/g, '_')
+  const sets: SearchResult[] = settings
+    .filter((x) => x.title.toLowerCase().includes(s) || x.key.toLowerCase().includes(key))
+    .slice(0, LIMIT)
+    .map((x) => ({ key: `setting:${x.key}`, title: x.title, hint: `setting ${x.key}`, icon: 'settings', to: { name: 'settings', query: { key: x.key } } }))
+  return /^[\d./]+$/.test(s) ? [...found, ...nodes, ...nets, ...people, ...pages, ...sets] : [...people, ...nodes, ...found, ...nets, ...pages, ...sets]
 }
