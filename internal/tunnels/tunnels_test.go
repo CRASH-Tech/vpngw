@@ -5,9 +5,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"vpngw/internal/config"
-	"vpngw/internal/goproxy/keys"
+	"vpngw/internal/mesh"
+	"vpngw/internal/mesh/keys"
 	"vpngw/internal/secret"
 	"vpngw/internal/store"
 )
@@ -20,7 +22,7 @@ func newManager(t *testing.T) *Manager {
 	t.Cleanup(func() { st.Close() })
 	box, _ := secret.NewBox(secret.RandomBytes(32))
 	cfg := config.NewFromMap(map[string]string{"VPN_HOSTNAME": "vpn.example.com", "TUNNEL_ADDRESS": "10.255.250.1/32"})
-	return &Manager{Cfg: cfg, Store: st, Box: box, Dir: t.TempDir()}
+	return &Manager{Cfg: cfg, Store: st, Box: box}
 }
 
 func pub(t *testing.T) string {
@@ -68,11 +70,25 @@ func TestPeersAndRoutes(t *testing.T) {
 	if f, ok := m.Find("GP-LAT"); !ok || f.Name != "lat" {
 		t.Fatal("vpnGateway may name the interface too")
 	}
-	// Conversion for goproxy: own interface, any source (nftables filters).
-	gp := goproxyPeers(peers, true)
-	if gp[0].Interface != "gp-envdc" || gp[0].IP != "10.255.250.2" || gp[1].IP != "" ||
-		strings.Join(gp[0].Routes, " ") != "0.0.0.0/0" || strings.Join(gp[1].Routes, " ") != "0.0.0.0/0" {
-		t.Fatalf("goproxy peers %+v", gp)
+	// Conversion for the node: own interface, handed-out address, PSK
+	// (TUNNEL_PSK by default), endpoints with the default transport.
+	mp := m.meshPeers(peers)
+	if mp[0].Interface != "gp-envdc" || mp[0].IP.String() != "10.255.250.2" || mp[1].IP.IsValid() ||
+		mp[1].PSK != mesh.DerivePSK("secret") || mp[0].PSK != mesh.DerivePSK("") ||
+		len(mp[1].Endpoints) != 1 || mp[1].Endpoints[0] != (mesh.Endpoint{Transport: "udp", Addr: "203.0.113.10:444"}) {
+		t.Fatalf("mesh peers %+v", mp)
+	}
+	// Several endpoints, each with its transport or the site's default.
+	multi := Peer{Name: "multi", PublicKey: pub(t), Endpoint: "dc.example.com:444, tls://dc2.example.com:8444", Transport: "aead"}
+	if err := m.Validate(multi, pools); err != nil {
+		t.Fatal(err)
+	}
+	if eps, _ := multi.Endpoints("udp"); len(eps) != 2 || eps[0].Transport != "aead" || eps[1] != (mesh.Endpoint{Transport: "tls", Addr: "dc2.example.com:8444"}) {
+		t.Fatalf("endpoints %+v", eps)
+	}
+	// Disabled sites are not given to the node.
+	if len(m.meshPeers([]Peer{{Name: "off", PublicKey: pub(t), Disabled: true}})) != 0 {
+		t.Fatal("disabled site given to the node")
 	}
 
 	bad := []Peer{
@@ -84,6 +100,9 @@ func TestPeersAndRoutes(t *testing.T) {
 		{Name: "out", PublicKey: pub(t), Endpoint: "203.0.113.11:444", Address: netip.MustParseAddr("10.255.250.9")},
 		{Name: "all", PublicKey: pub(t), Subnets: []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}},
 		{Name: "key", PublicKey: "bad", Exit: true},
+		{Name: "ep", PublicKey: pub(t), Endpoint: "dc.example.com"},
+		{Name: "ep2", PublicKey: pub(t), Endpoint: "quic://dc.example.com:444"},
+		{Name: "ep3", PublicKey: pub(t), Endpoint: ":444"},
 	}
 	for _, b := range bad {
 		if err := m.Validate(b, pools); err == nil {
@@ -153,12 +172,17 @@ func TestNodeKeyPersisted(t *testing.T) {
 		t.Fatal("generated key must persist")
 	}
 	cfg, err := m.nodeConfig()
-	if err != nil || cfg.PushRoutes != "false" || cfg.InterfaceName != "gp0" || cfg.Transport != "udp" {
+	if err != nil || cfg.Address.String() != "10.255.250.1/32" || len(cfg.Listen) != 0 || cfg.DeadAfter != 5*time.Second {
 		t.Fatalf("node config %+v %v", cfg, err)
 	}
+	m.Cfg = config.NewFromMap(map[string]string{"VPN_HOSTNAME": "vpn.example.com", "TUNNEL_ADDRESS": "10.255.250.1/32",
+		"TUNNEL_LISTEN": "0.0.0.0:444, tls://:8444"})
+	if cfg, err := m.nodeConfig(); err != nil || len(cfg.Listen) != 2 || cfg.Listen[1] != (mesh.Endpoint{Transport: "tls", Addr: "0.0.0.0:8444"}) {
+		t.Fatalf("listeners %+v %v", cfg.Listen, err)
+	}
 	rc := m.RemoteConfig(Peer{Name: "lat", NAT: true, Subnets: []netip.Prefix{netip.MustParsePrefix("10.20.0.0/16")},
-		Allow: []netip.Prefix{netip.MustParsePrefix("10.6.0.0/16"), netip.MustParsePrefix("0.0.0.0/0")}}, "vpn.example.com:444")
-	for _, want := range []string{"TUNNEL_PEER_VPN_ENDPOINT: vpn.example.com:444\n", "TUNNEL_PEER_VPN_SUBNETS: 10.6.0.0/16\n",
+		Allow: []netip.Prefix{netip.MustParsePrefix("10.6.0.0/16"), netip.MustParsePrefix("0.0.0.0/0")}})
+	for _, want := range []string{"TUNNEL_PEER_VPN_ENDPOINT: \"udp://vpn.example.com:444, tls://vpn.example.com:8444\"\n", "TUNNEL_PEER_VPN_SUBNETS: 10.6.0.0/16\n",
 		"TUNNEL_PEER_VPN_EXIT: true", "TUNNEL_PEER_VPN_ALLOW: 10.20.0.0/16\n", "TUNNEL_PSK: \"<the shared PSK>\"\n"} {
 		if !strings.Contains(rc, want) {
 			t.Errorf("remote config lacks %q:\n%s", want, rc)
@@ -203,7 +227,7 @@ func TestCheckEnv(t *testing.T) {
 	t.Setenv("TUNNEL_PEER_POOL_SUBNETS", "10.250.1.0/24")
 	t.Setenv("TUNNEL_PEER_GOOD_SUBNET", "10.5.0.0/16")
 	t.Setenv("TUNNEL_PEER_NOKEY_ENDPOINT", "dc.example.com:444")
-	m.Cfg = config.NewFromMap(map[string]string{"TUNNEL_ADDRESS": "10.255.250.1/32", "TUNNEL_TRANSIT_GATEWAY": "NOPE"})
+	m.Cfg = config.NewFromMap(map[string]string{"TUNNEL_ADDRESS": "10.255.250.1/32", "TUNNEL_TRANSIT_GATEWAY": "NOPE", "TUNNEL_LISTEN": "0.0.0.0"})
 	all := strings.Join(append(CheckEnv(m.Cfg, pools), m.CheckTransitGateway()...), "\n")
 	for _, w := range []string{
 		"TUNNEL_PEER_ALL: networks behind the site: 0.0.0.0/0",
@@ -213,6 +237,7 @@ func TestCheckEnv(t *testing.T) {
 		"unknown setting TUNNEL_PEER_GOOD_SUBNET (did you mean TUNNEL_PEER_GOOD_SUBNETS?)",
 		"TUNNEL_PEER_NOKEY_PUBLIC_KEY: required",
 		"TUNNEL_TRANSIT_GATEWAY: no site NOPE",
+		"TUNNEL_LISTEN: 0.0.0.0: need host:port",
 	} {
 		if !strings.Contains(all, w) {
 			t.Errorf("missing %q in:\n%s", w, all)

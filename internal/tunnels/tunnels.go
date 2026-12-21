@@ -1,8 +1,7 @@
-// Package tunnels runs the embedded goproxy node that links this gateway
-// with remote sites (data centers). Every peer gets a TUN of its own
-// (gp-<name>); the subnets configured for a peer are routed into it for VPN
-// clients, and a peer can be the internet exit of clients whose vpnGateway
-// names it.
+// Package tunnels runs the mesh node that links this gateway with remote
+// sites (data centers). Every peer gets a TUN of its own (gp-<name>); the
+// subnets configured for a peer are routed into it for VPN clients, and a
+// peer can be the internet exit of clients whose vpnGateway names it.
 package tunnels
 
 import (
@@ -10,13 +9,10 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"log"
 	"log/slog"
 	"net"
 	"net/netip"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,9 +20,8 @@ import (
 	"time"
 
 	"vpngw/internal/config"
-	gpconfig "vpngw/internal/goproxy/config"
-	"vpngw/internal/goproxy/keys"
-	"vpngw/internal/goproxy/node"
+	"vpngw/internal/mesh"
+	"vpngw/internal/mesh/keys"
 	"vpngw/internal/secret"
 	"vpngw/internal/store"
 )
@@ -35,8 +30,8 @@ import (
 type Peer struct {
 	Name      string
 	PublicKey string
-	Endpoint  string         // host:port to connect to; empty = the site connects to us
-	Transport string         // empty = TUNNEL_TRANSPORT
+	Endpoint  string         // where we connect, tried in order: "host:port, tls://host2:port"; empty = the site connects to us
+	Transport string         // for endpoints without one; empty = TUNNEL_TRANSPORT
 	PSK       string         // empty = TUNNEL_PSK
 	Subnets   []netip.Prefix // networks behind the site, routed into its tunnel
 	Exit      bool           // the site may carry our users' internet (vpnGateway)
@@ -52,7 +47,15 @@ type Peer struct {
 }
 
 // Incoming reports whether the site connects to us.
-func (p *Peer) Incoming() bool { return p.Endpoint == "" }
+func (p *Peer) Incoming() bool { return strings.TrimSpace(p.Endpoint) == "" }
+
+// Endpoints parses the site's endpoints; def is TUNNEL_TRANSPORT.
+func (p *Peer) Endpoints(def string) ([]mesh.Endpoint, error) {
+	if p.Transport != "" {
+		def = p.Transport
+	}
+	return mesh.ParseEndpoints(p.Endpoint, def)
+}
 
 // Interface returns the name of the peer's TUN.
 func (p *Peer) Interface() string { return IfaceName(p.Name) }
@@ -98,7 +101,6 @@ type Manager struct {
 	Cfg   *config.Config
 	Store *store.Store
 	Box   *secret.Box
-	Dir   string // goproxy data directory
 
 	// OnChange is called after peers or their interfaces changed so routing
 	// can be brought in line.
@@ -106,7 +108,7 @@ type Manager struct {
 
 	addrMu  sync.Mutex
 	mu      sync.Mutex
-	node    *node.Node
+	node    *mesh.Node
 	stop    chan struct{}
 	done    chan struct{}
 	lastErr string
@@ -218,6 +220,11 @@ func envPeers() ([]Peer, []string) {
 // panel.
 func CheckEnv(cfg *config.Config, pools []netip.Prefix) []string {
 	peers, problems := envPeers()
+	for _, key := range []string{"TUNNEL_LISTEN", "TUNNEL_PUBLIC_ENDPOINTS"} {
+		if _, err := mesh.ParseEndpoints(cfg.Str(key), mesh.UDP); err != nil {
+			problems = append(problems, key+": "+err.Error())
+		}
+	}
 	var own netip.Addr
 	if p, err := netip.ParsePrefix(cfg.Str("TUNNEL_ADDRESS")); err == nil {
 		own = p.Addr()
@@ -299,7 +306,7 @@ func (m *Manager) Peers() []Peer {
 
 // NodeAddress is this node's tunnel address: TUNNEL_ADDRESS, or by default
 // 10.255.250.1 for a node that only connects out (sites assign it an
-// address, or plain goproxy nodes expect this one) and 10.255.x.1 with x
+// address) and 10.255.x.1 with x
 // derived from the node key for a node that accepts sites. Sites see the
 // latter as the source of its traffic, so it must not be their own default
 // (the packets would carry a local source address and be dropped).
@@ -415,20 +422,23 @@ func (m *Manager) Validate(p Peer, pools []netip.Prefix) error {
 // checkPeer checks a peer's own settings; own is this node's tunnel
 // address (zero: unknown, not checked).
 func checkPeer(p Peer, pools []netip.Prefix, own netip.Addr) error {
-	if !gpconfig.ValidPeerName(p.Name) {
+	if !mesh.ValidPeerName(p.Name) {
 		return errors.New("name: letters, digits, '-' and '_' only, at most 32 characters")
 	}
 	if _, err := keys.ParsePublicKey(p.PublicKey); err != nil {
 		return errors.New("public key: not a valid key (44 base64 characters, from the site's Tunnels page)")
 	}
-	if p.Endpoint != "" {
-		host, port, err := net.SplitHostPort(p.Endpoint)
-		if n, perr := strconv.Atoi(port); err != nil || host == "" || perr != nil || n < 1 || n > 65535 {
-			return fmt.Errorf("endpoint %q: use host:port, e.g. dc1.example.com:444", p.Endpoint)
-		}
-	}
-	if p.Transport != "" && p.Transport != "udp" && p.Transport != "aead" && p.Transport != "tls" {
+	if p.Transport != "" && !mesh.ValidTransport(p.Transport) {
 		return errors.New("transport must be udp, aead or tls")
+	}
+	eps, err := p.Endpoints(mesh.UDP)
+	if err != nil {
+		return fmt.Errorf("address of the site: %v (use host:port, e.g. dc1.example.com:444, or several: dc1.example.com:444, tls://dc1-backup.example.com:8444)", err)
+	}
+	for _, e := range eps {
+		if host, _, _ := net.SplitHostPort(e.Addr); host == "0.0.0.0" {
+			return fmt.Errorf("address of the site %s: needs a host", e.Addr)
+		}
 	}
 	if p.Address.IsValid() {
 		if !p.Incoming() {
@@ -571,68 +581,88 @@ func (m *Manager) PublicKey() string {
 	return k.Public().String()
 }
 
-func (m *Manager) nodeConfig() (*gpconfig.NodeConfig, error) {
+// Listen returns where this node accepts sites (TUNNEL_LISTEN).
+func (m *Manager) Listen() ([]mesh.Endpoint, error) {
+	return mesh.ParseEndpoints(m.Cfg.Str("TUNNEL_LISTEN"), m.Cfg.Str("TUNNEL_TRANSPORT"))
+}
+
+// PublicEndpoints is how other sites reach this node: TUNNEL_PUBLIC_ENDPOINTS,
+// or VPN_HOSTNAME with the ports of TUNNEL_LISTEN.
+func (m *Manager) PublicEndpoints() []mesh.Endpoint {
+	if v := m.Cfg.Str("TUNNEL_PUBLIC_ENDPOINTS"); v != "" {
+		eps, _ := mesh.ParseEndpoints(v, m.Cfg.Str("TUNNEL_TRANSPORT"))
+		return eps
+	}
+	listen, _ := m.Listen()
+	host := m.Cfg.Str("VPN_HOSTNAME")
+	if host == "" {
+		host = m.Cfg.Str("PORTAL_HOSTNAME")
+	}
+	var out []mesh.Endpoint
+	for _, l := range listen {
+		_, port, _ := net.SplitHostPort(l.Addr)
+		out = append(out, mesh.Endpoint{Transport: l.Transport, Addr: net.JoinHostPort(host, port)})
+	}
+	return out
+}
+
+func (m *Manager) nodeConfig() (mesh.Config, error) {
 	k, err := m.privateKey()
 	if err != nil {
-		return nil, fmt.Errorf("tunnel key: %w", err)
+		return mesh.Config{}, fmt.Errorf("tunnel key: %w", err)
 	}
-	transport := m.Cfg.Str("TUNNEL_TRANSPORT")
-	if transport != "udp" && transport != "aead" && transport != "tls" {
-		return nil, fmt.Errorf("TUNNEL_TRANSPORT must be udp, aead or tls")
+	if !mesh.ValidTransport(m.Cfg.Str("TUNNEL_TRANSPORT")) {
+		return mesh.Config{}, fmt.Errorf("TUNNEL_TRANSPORT must be udp, aead or tls")
 	}
 	if v := m.Cfg.Str("TUNNEL_ADDRESS"); v != "" {
 		if p, err := netip.ParsePrefix(v); err != nil || !p.Addr().Is4() {
-			return nil, fmt.Errorf("TUNNEL_ADDRESS must be an IPv4 CIDR")
+			return mesh.Config{}, fmt.Errorf("TUNNEL_ADDRESS must be an IPv4 CIDR")
 		}
 	}
+	listen, err := m.Listen()
+	if err != nil {
+		return mesh.Config{}, fmt.Errorf("TUNNEL_LISTEN: %w", err)
+	}
 	addr, _ := m.NodeAddress()
-	name := strings.Map(func(r rune) rune {
-		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' {
-			return r
-		}
-		return '-'
-	}, m.siteName())
-	return &gpconfig.NodeConfig{
-		PrivateKey:       k.String(),
-		Name:             strings.ToUpper(name),
-		DataDir:          m.Dir,
-		InterfaceName:    m.Cfg.Str("TUNNEL_IFNAME"),
-		Address:          addr.String(),
-		MTU:              m.Cfg.Int("TUNNEL_MTU"),
-		FwMark:           0x676f,
-		PushRoutes:       "false", // vpngw routes clients itself
-		LogConns:         m.Cfg.Bool("TUNNEL_LOG_CONNECTIONS"),
-		Listen:           m.Cfg.Str("TUNNEL_LISTEN"),
-		Transport:        transport,
-		TLS:              gpconfig.TLSServerConfig{Host: "www.microsoft.com"},
-		FallbackMode:     "off",
-		FallbackStatus:   403,
-		ObfsMaxPad:       255,
-		ObfsCover:        true,
-		DefaultPSK:       m.Cfg.Str("TUNNEL_PSK"),
-		DefaultInsecure:  m.Cfg.Bool("TUNNEL_TLS_INSECURE"),
-		DefaultKeepalive: 25,
+	return mesh.Config{
+		PrivateKey: k,
+		Name:       m.siteName(),
+		Address:    addr,
+		MTU:        m.Cfg.Int("TUNNEL_MTU"),
+		FwMark:     0x676f,
+		Listen:     listen,
+		TLSHost:    "www.microsoft.com",
+		MaxPad:     255,
+		Cover:      true,
+		DeadAfter:  m.Cfg.Dur("TUNNEL_DEAD_AFTER"),
+		LogConns:   m.Cfg.Bool("TUNNEL_LOG_CONNECTIONS"),
+		Logf:       func(f string, a ...any) { slog.Info(fmt.Sprintf(f, a...), "proc", "tunnels") },
 	}, nil
 }
 
-// goproxyPeers converts peers for the node.
-func goproxyPeers(peers []Peer, insecure bool) []gpconfig.Peer {
-	var out []gpconfig.Peer
+// meshPeers converts the enabled peers for the node.
+func (m *Manager) meshPeers(peers []Peer) []mesh.PeerConfig {
+	def := m.Cfg.Str("TUNNEL_TRANSPORT")
+	var out []mesh.PeerConfig
 	for _, p := range peers {
-		gp := gpconfig.Peer{
-			Name: p.Name, PublicKey: p.PublicKey, Endpoint: p.Endpoint, NAT: p.NAT, Disabled: p.Disabled,
-			Interface: p.Interface(), Transport: p.Transport, PSK: p.PSK, KeepaliveSec: p.Keepalive,
-			TLS: gpconfig.TLSClientConfig{Insecure: insecure},
+		if p.Disabled {
+			continue
 		}
-		// Routes of a peer with its own interface are only the sources it may
-		// use. Accept any: the other side may send from its subnets, the
-		// internet (exit), its tunnel address or its clients' addresses, and
-		// nftables decides per interface what a site may reach (site_allow).
-		gp.Routes = []string{"0.0.0.0/0"}
+		pub, err := keys.ParsePublicKey(p.PublicKey)
+		if err != nil {
+			continue // validated before it was saved
+		}
+		psk := p.PSK
+		if psk == "" {
+			psk = m.Cfg.Str("TUNNEL_PSK")
+		}
+		eps, _ := p.Endpoints(def)
+		pc := mesh.PeerConfig{Name: p.Name, PublicKey: pub, PSK: mesh.DerivePSK(psk), Endpoints: eps, Interface: p.Interface(),
+			NAT: p.NAT, Interval: time.Duration(p.Keepalive) * time.Second, TLSInsecure: m.Cfg.Bool("TUNNEL_TLS_INSECURE")}
 		if p.Incoming() && p.Address.IsValid() {
-			gp.IP = p.Address.String() // handed out in the handshake
+			pc.IP = p.Address // handed out in the handshake
 		}
-		out = append(out, gp)
+		out = append(out, pc)
 	}
 	return out
 }
@@ -640,41 +670,6 @@ func goproxyPeers(peers []Peer, insecure bool) []gpconfig.Peer {
 // Enabled reports whether a node is needed.
 func (m *Manager) Enabled() bool {
 	return len(m.Peers()) > 0 || m.Cfg.Str("TUNNEL_LISTEN") != ""
-}
-
-// EnsureAddresses gives every peer interface the node's tunnel address.
-// goproxy creates them without one, and the kernel's reverse-path filter
-// (loose included) drops traffic arriving on an interface without an IPv4
-// address unless the route back points into that very interface — which is
-// never true for replies from the internet through an exit site.
-func (m *Manager) EnsureAddresses() {
-	pfx, _ := m.NodeAddress()
-	addr := pfx.Addr().String() + "/32"
-	for _, p := range m.Peers() {
-		if p.Disabled {
-			continue
-		}
-		ifc, err := net.InterfaceByName(p.Interface())
-		if err != nil {
-			continue
-		}
-		if hasIPv4(ifc) {
-			continue
-		}
-		if out, err := exec.Command("ip", "-4", "addr", "add", addr, "dev", ifc.Name).CombinedOutput(); err != nil {
-			slog.Warn("tunnel interface address", "dev", ifc.Name, "err", strings.TrimSpace(string(out)))
-		}
-	}
-}
-
-func hasIPv4(ifc *net.Interface) bool {
-	addrs, _ := ifc.Addrs()
-	for _, a := range addrs {
-		if n, ok := a.(*net.IPNet); ok && n.IP.To4() != nil {
-			return true
-		}
-	}
-	return false
 }
 
 func warnRPFilter() {
@@ -690,21 +685,7 @@ func (m *Manager) Run(ctx context.Context) {
 	m.mu.Lock()
 	m.kick = make(chan struct{}, 1)
 	m.mu.Unlock()
-	log.SetFlags(0)
-	log.SetOutput(goproxyLog{})
 	warnRPFilter()
-	go func() {
-		t := time.NewTicker(30 * time.Second)
-		defer t.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-				m.EnsureAddresses()
-			}
-		}
-	}()
 	backoff := time.Second
 	for ctx.Err() == nil {
 		if !m.Enabled() {
@@ -750,17 +731,9 @@ func (m *Manager) runOnce(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(m.Dir, 0o700); err != nil {
-		return err
-	}
-	// The peer set comes from vpngw; never start with a stale file.
-	_ = os.Remove(filepath.Join(m.Dir, "peers.json"))
-	n, err := node.New(cfg)
+	n, err := mesh.New(cfg, m.meshPeers(m.Peers()))
 	if err != nil {
 		return err
-	}
-	if err := n.SetFilePeers(goproxyPeers(m.Peers(), cfg.DefaultInsecure)); err != nil {
-		return fmt.Errorf("peers: %w", err)
 	}
 	stop := make(chan struct{})
 	n.OnStarted = func() {
@@ -768,7 +741,7 @@ func (m *Manager) runOnce(ctx context.Context) error {
 		m.lastErr = ""
 		m.started = time.Now()
 		m.mu.Unlock()
-		slog.Info("tunnel node started", "public_key", n.Info().PublicKey, "peers", len(m.Peers()))
+		slog.Info("tunnel node started", "public_key", n.PublicKey().String(), "peers", len(m.Peers()))
 		if m.OnChange != nil {
 			go m.OnChange()
 		}
@@ -828,7 +801,7 @@ func (m *Manager) Apply() {
 		m.Restart()
 		return
 	}
-	if err := n.SetFilePeers(goproxyPeers(m.Peers(), m.Cfg.Bool("TUNNEL_TLS_INSECURE"))); err != nil {
+	if err := n.SetPeers(m.meshPeers(m.Peers())); err != nil {
 		slog.Error("apply tunnel peers", "err", err)
 		m.setErr(err.Error())
 	}
@@ -840,11 +813,9 @@ func (m *Manager) Apply() {
 // PeerStatus is a peer with its live state.
 type PeerStatus struct {
 	Peer
-	InterfaceUp bool
-	Connected   bool
-	Links       []node.LinkInfo
-	RxBytes     uint64
-	TxBytes     uint64
+	Live      mesh.PeerStatus // from the node (empty while it is not running)
+	State     string          // mesh.StateUp, StateDegraded, StateDown, StateWaiting or "disabled"
+	Connected bool            // a session is up
 	// From is the public address a connected incoming site uses.
 	From string
 }
@@ -855,8 +826,10 @@ type Status struct {
 	Error     string
 	Since     time.Time
 	PublicKey string
-	Info      node.Info
+	Info      mesh.Info
 	Peers     []PeerStatus
+	Rejects   []mesh.Reject
+	Refused   map[string]uint64 // refused attempts by kind since the node started
 }
 
 // Status returns the node and peer state.
@@ -866,27 +839,31 @@ func (m *Manager) Status() Status {
 	st := Status{Running: n != nil, Error: m.lastErr, Since: m.started}
 	m.mu.Unlock()
 	st.PublicKey = m.PublicKey()
-	live := map[string]node.PeerInfo{}
+	live := map[string]mesh.PeerStatus{}
 	if n != nil {
 		st.Info = n.Info()
-		for _, pi := range n.Peers() {
-			live[pi.Name] = pi
+		st.Rejects = n.Rejects()
+		st.Refused = n.RefusedTotals()
+		for _, ps := range n.Peers() {
+			live[ps.Name] = ps
 		}
 	}
 	for _, p := range m.Peers() {
-		ps := PeerStatus{Peer: p}
-		if pi, ok := live[p.Name]; ok {
-			ps.InterfaceUp = pi.InterfaceUp
-			ps.Links = pi.Links
-			ps.Connected = len(pi.Links) > 0
-			for _, l := range pi.Links {
-				ps.RxBytes += l.RxBytes
-				ps.TxBytes += l.TxBytes
-				if l.Direction == "in" {
-					ps.From = l.Remote
-					if h, _, err := net.SplitHostPort(l.Remote); err == nil {
-						ps.From = h
-					}
+		ps := PeerStatus{Peer: p, Live: live[p.Name]}
+		switch {
+		case p.Disabled:
+			ps.State = "disabled"
+		case ps.Live.State == "":
+			ps.State = mesh.StateDown
+		default:
+			ps.State = ps.Live.State
+		}
+		ps.Connected = ps.State == mesh.StateUp || ps.State == mesh.StateDegraded
+		for _, l := range ps.Live.Links {
+			if l.Direction == "in" {
+				ps.From = l.Remote
+				if h, _, err := net.SplitHostPort(l.Remote); err == nil {
+					ps.From = h
 				}
 			}
 		}
@@ -895,8 +872,13 @@ func (m *Manager) Status() Status {
 	return st
 }
 
-// RemoteConfig returns the goproxy environment for the remote site's node.
-func (m *Manager) RemoteConfig(p Peer, publicEndpoint string) string {
+// RemoteConfig returns the environment for the other site's gateway.
+func (m *Manager) RemoteConfig(p Peer) string {
+	var eps []string
+	for _, e := range m.PublicEndpoints() {
+		eps = append(eps, e.String())
+	}
+	publicEndpoint := strings.Join(eps, ", ")
 	var b strings.Builder
 	st := m.Status()
 	host := m.Cfg.Str("VPN_HOSTNAME")
@@ -914,7 +896,7 @@ func (m *Manager) RemoteConfig(p Peer, publicEndpoint string) string {
 	line(pre+"PUBLIC_KEY", st.PublicKey, "")
 	if p.Incoming() {
 		if publicEndpoint != "" {
-			line(pre+"ENDPOINT", publicEndpoint, "")
+			line(pre+"ENDPOINT", strconv.Quote(publicEndpoint), "")
 		} else {
 			line(pre+"ENDPOINT", `"<this gateway:port>"`, "set TUNNEL_LISTEN here first")
 		}
@@ -955,14 +937,4 @@ func (m *Manager) RemoteConfig(p Peer, publicEndpoint string) string {
 		b.WriteString("# hosts of the site use it as gateway: TUNNEL_TRANSIT_SOURCES: <their networks>\n")
 	}
 	return b.String()
-}
-
-type goproxyLog struct{}
-
-func (goproxyLog) Write(p []byte) (int, error) {
-	msg := strings.TrimSpace(string(p))
-	if msg != "" {
-		slog.Info(msg, "proc", "tunnels")
-	}
-	return len(p), nil
 }

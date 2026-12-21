@@ -71,7 +71,7 @@ func TestTunnelGateway(t *testing.T) {
 		t.Fatalf("tunnel gateway route missing:\n%s", all)
 	}
 	if strings.Contains(all, `"gp-dc1"`) {
-		t.Fatal("tunnel interfaces must not be masqueraded by nftables (goproxy NATs them)")
+		t.Fatal("tunnel interfaces must not be masqueraded by nftables (the mesh node NATs them)")
 	}
 }
 

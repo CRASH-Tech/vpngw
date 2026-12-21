@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// TunnelPeer is a remote site (goproxy node) configured in the admin panel.
+// TunnelPeer is a remote site configured in the admin panel.
 type TunnelPeer struct {
 	Name      string
 	PublicKey string

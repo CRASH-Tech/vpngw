@@ -12,7 +12,7 @@ test:
 	go test ./cmd/... ./internal/... ./templates/...
 
 lint:
-	gofmt -l cmd internal templates | grep -v '^internal/goproxy/' | tee /dev/stderr | (! read)
+	@out=$$(gofmt -l cmd internal templates); if [ -n "$$out" ]; then echo "not gofmt-formatted:"; echo "$$out"; exit 1; fi
 	go vet ./cmd/... ./internal/... ./templates/...
 
 image:
@@ -25,10 +25,9 @@ run-dev: image
 e2e: image
 	./test/e2e/run.sh
 
-# Two sites in containers: an exit node and a gateway for its hosts.
+# Sites in containers: an exit node, a gateway for its hosts, link failover.
 e2e-sites: image
 	docker build -q -t vpngw-testclient test/e2e/client
-	docker build -q -t goproxy:dev go-proxy
 	./test/e2e/sites.sh
 
 clean:

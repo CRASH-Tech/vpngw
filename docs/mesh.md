@@ -1,0 +1,256 @@
+# Mesh of sites — design
+
+Status: stages 0 and 1 done (links: probes, failover, reasons, path MTU —
+see [tunnels.md](tunnels.md#link-health)); stages 2–5 proposed. Replaces the
+peer model of [tunnels.md](tunnels.md) once implemented.
+
+## Goals
+
+1. **Join with one string.** A node prints a join string; pasting it on
+   another node links the two. No keys, PSKs, MTUs or networks are copied by
+   hand.
+2. **Sites announce their networks.** What is behind a node is said by the
+   node itself, not mirrored by hand on every other node.
+3. **The operator still steers traffic.** For networks announced by several
+   sites: pin one, never use another, or let them back each other up and
+   share the clients.
+4. **Full mesh with transit.** A reaches C through B without a direct A–C
+   tunnel. Any number of sites.
+5. **Redundancy.** Several addresses per link, fast failure detection,
+   automatic failover of paths and exits.
+6. **Mesh map.** Interactive picture of nodes, links, load, networks and
+   clients; clicking a user shows the paths their traffic can take and its
+   traffic.
+
+Non-goals: certificates (the deployment system provides them); compatibility
+with standalone goproxy nodes — every node runs vpngw.
+
+## Overview
+
+```
+          ┌──────── control: link-state, probes, queries ────────┐
+   VPN    │                                                      │
+ clients ─┤ ingress node ══ link ══ transit node ══ link ══ exit node ── network / internet
+          │   policy picks            forwards by               delivers
+          │   the exit node           destination node          (export ACL)
+```
+
+- A **node** is one vpngw. Its identity is its public key; its name
+  (`NODE_NAME`) must be unique in the mesh.
+- A **link** is an encrypted tunnel between two nodes (today's peer, without
+  networks). Links are created by join strings.
+- An **export** is a network a node offers to the mesh: its LANs, or
+  `0.0.0.0/0` (it is an internet exit). Exports carry an ACL: which nodes may
+  use them.
+- The **ingress node** (where a VPN client or routed host is) chooses the
+  **exit node** for each destination by policy. Transit nodes do not look at
+  IP destinations: they forward by destination node. Overlapping networks at
+  different sites are therefore no problem.
+
+## Code ownership
+
+`internal/goproxy` becomes part of the application (`internal/mesh`):
+`scripts/sync-goproxy.sh` and the "do not edit" rule go away, and so do the
+parts only a standalone goproxy needed (its web UI, peers file, `PUSH_ROUTES`,
+`MASQUERADE`, env peers). Kept: Noise IKpsk2 handshake with Elligator2,
+transports `udp`, `aead`, `tls`, padding/cover traffic, TUN handling.
+
+The wire protocol has a version (2 since stage 1, told in the handshake).
+Stage 1 stays compatible: control messages look like cover traffic to older
+nodes, which are linked without probes. From stage 2 on, nodes refuse links
+with another major version and say so in the panel; upgrading the mesh then
+means upgrading every node.
+
+## Links
+
+- Each link has a list of endpoints (`host:port`, possibly via different
+  ISPs) and an ordered list of transports, e.g. `udp` then `tls` when UDP is
+  blocked. The dialer tries them in order and stays on the first that works;
+  it moves back to a preferred one when it recovers.
+- Either side may dial; a node with `TUNNEL_LISTEN` accepts. Two nodes that
+  both listen keep one session (the one from the lower key wins).
+- **Probes** on the control channel about every second (with jitter): RTT,
+  loss over the last 30 s. A link is *down* after `TUNNEL_DEAD_AFTER` (5 s)
+  without an answer, *degraded* above 5 % loss or after a few seconds
+  without one. Probes replace "a session exists" as the meaning of *up*.
+- **Down reasons** shown in the panel: name does not resolve, port refused
+  (ICMP), no answer (wrong key, firewall on the path or at the site), protocol
+  version mismatch, handshake rejected.
+- **MTU** is negotiated in the handshake (minimum of both) and, over `udp`,
+  checked with probes of increasing size; the link uses what passes.
+  `TUNNEL_MTU` becomes an upper bound.
+
+## Joining
+
+On node A (*Mesh → Invite*): A creates a one-time join key pair, valid for
+one hour by default, and prints:
+
+```
+vpngw-join:<base64url of {name, endpoints, transports, A's public key, join private key, expires}>
+```
+
+On node B: paste it into *Mesh → Join* or start B with `TUNNEL_JOIN=<string>`
+(nodes without OIDC have no portal users but still have the panel).
+
+1. B connects to A with the **join key** as its static key. A knows the join
+   public key as a pending invitation, so the normal handshake admits it; no
+   extra port or HTTP endpoint.
+2. Over the encrypted session B sends its permanent public key and name; A
+   checks the name is free in the mesh, stores the link, sends a fresh PSK.
+3. B reconnects with its own key; the invitation is burned. A failed or
+   expired invitation is visible in A's journal.
+
+The string is a secret until used: whoever has it can join the mesh. More
+links between already joined nodes (for redundancy) are made the same way.
+
+## Routing: link-state
+
+Every node floods a **node record** over all its links, signed with its key,
+with a sequence number, every 30 s and on any change; records expire after
+3 minutes without refresh:
+
+- name, version, overlay address, whether it accepts links (endpoints);
+- its links: neighbour, state, RTT, loss, throughput;
+- its exports: network, ACL (all nodes, or listed nodes), whether `0.0.0.0/0`;
+- summary: number of sessions, pools (for conflict warnings).
+
+Every node thus has the whole topology and computes shortest paths to every
+other node (cost from RTT and loss, with hysteresis so paths do not flap).
+
+**Forwarding.** Data frames carry the source and destination node. A node
+forwards a frame to the next hop towards its destination; the destination
+delivers it into the kernel. Transit costs no IP lookups and needs no
+knowledge of the networks.
+
+**Kernel side.** Each remote node that is an exit for some policy, or sends
+us traffic, gets a TUN `gp-<node>` (created on demand). What the kernel routes
+into `gp-X` goes to node X wherever it is; what X sends to us comes out of
+`gp-X`, so the existing reply routing (conntrack mark per tunnel) and NAT keep
+working unchanged.
+
+**Addresses.** Each node has an overlay address `10.255.x.y` derived from its
+key (conflicts are detected and resolved through the records). Traffic
+leaving the ingress node is masqueraded to its overlay address, as with
+`NAT=true` today; the exit node identifies the source node by it.
+
+**Export ACL.** The exit node accepts traffic for an export only from nodes
+its ACL allows (default: every node of the mesh). The mesh is one trust
+domain: a joined node is our infrastructure.
+
+## Policy: choosing the exit
+
+Candidates for a destination are the nodes exporting a network that contains
+it (longest prefix first), reachable now, whose ACL admits us. Policy then
+filters and orders them.
+
+### Gateway rules (*Mesh → Policy*, or `TUNNEL_POLICY`)
+
+| Network | Mode | Sites | Effect |
+|---|---|---|---|
+| `192.168.1.0/24` | pin | office-a | only office-a, even if others export it; nothing if it is down |
+| `*` | deny | test-site | never use test-site as an exit |
+| `10.20.0.0/16` | failover | dc1, dc2 | dc1; dc2 only while dc1 is down |
+| `0.0.0.0/0` | balance | lat, nl | clients are spread over lat and nl; each client stays on one |
+
+Without a rule: one candidate is used; several candidates are **balance**.
+
+### Group overrides (IdP)
+
+A group can override the gateway rules for its members (same syntax), e.g.:
+
+```json
+{ "vpnRoutes": ["10.6.0.0/16", "0.0.0.0/0"],
+  "vpnPolicy": { "0.0.0.0/0": "failover lat nl", "10.6.0.0/16": "pin lat" } }
+```
+
+`vpnGateway: lat,nl` stays as a shorthand for `"0.0.0.0/0": "balance lat nl"`
+(`vpnGateway: lat` = pin lat, as today). What a user may reach is still only
+`vpnRoutes`; policy decides where it goes, never widens access.
+
+### Stickiness and failover
+
+- **balance** assigns each client one exit: rendezvous hashing of the user
+  name (VPN clients) or source address (routed hosts) over the candidates.
+  Adding or losing a node moves only the clients of that node.
+- When the client's exit (or every path to it) is down, the client moves to
+  the next candidate. Open connections break (the address the destination
+  sees changes); new ones work at once.
+- **Failback:** a client returns to its original exit only after it has been
+  up for `TUNNEL_FAILBACK_HOLD` (default 5 minutes), so a flapping node does
+  not move clients back and forth.
+- No candidate left: traffic is dropped, never sent through the host's
+  default route (as today).
+
+### Data plane
+
+vpngw keeps an nftables map *client → exit index* for VPN sessions and a
+`jhash` on the source address for routed hosts; marks select a routing table
+per exit node with `dev gp-<node>`. This is the present `vpnGateway` mechanism
+generalised from one exit per group to one per client and destination group.
+
+## Mesh map (*Mesh → Map*)
+
+One SVG page, no external scripts, updated live over SSE. Any node shows the
+whole mesh (from the link-state records).
+
+- **Nodes:** state (up / degraded / unreachable), exit badge, number of
+  exported networks, sessions. Positions can be dragged and are saved.
+- **Links:** width = throughput, colour = loss/RTT, label = RTT; dashed when
+  down.
+- **Node panel:** exports and what each means for this node (active, backup,
+  denied by rule, blocked by ACL), links, traffic.
+- **Link panel:** RTT, loss and throughput over the last hour.
+- **Show users:** VPN users appear around their ingress node (users of other
+  gateways are fetched from those nodes over the control channel on demand).
+- **User panel:** click a user → every path their traffic can take is
+  highlighted: per allowed network, the exit in use (solid) and the backups
+  (dashed), the hops through the mesh, and the user's traffic per exit
+  (per-client counters in nftables).
+- **Trace:** enter a destination (or pick a group) → the exit and path, with
+  the rule that chose it.
+
+## Configuration in the environment
+
+Panel and environment stay equivalent, the environment fixed:
+
+```sh
+TUNNEL_LISTEN=0.0.0.0:444
+TUNNEL_ENDPOINTS=gw1.example.com:444,gw1-isp2.example.com:444   # how others reach us
+TUNNEL_EXPORTS=10.6.0.0/16 0.0.0.0/0          # what we offer to the mesh
+TUNNEL_EXPORT_ACL=*                            # or node names
+TUNNEL_JOIN=vpngw-join:...                     # join on first start
+TUNNEL_POLICY="0.0.0.0/0 balance lat nl; 192.168.1.0/24 pin office-a"
+TUNNEL_FAILBACK_HOLD=5m
+```
+
+`TUNNEL_PEER_<NAME>_SUBNETS/EXIT/ALLOW` disappear (replaced by exports and
+policy); `TUNNEL_PEER_<NAME>_PUBLIC_KEY/ENDPOINT` remain for links set up
+without a join string.
+
+## Metrics
+
+`vpngw_mesh_link_up`, `_rtt_seconds`, `_loss_ratio`, `_bytes_total`,
+`_reconnects_total` per link; `vpngw_mesh_node_reachable` per node;
+`vpngw_mesh_exit_clients` per exit; `vpngw_mesh_failovers_total`.
+
+## Stages
+
+| # | Stage | Result |
+|---|---|---|
+| 0 | Own the code (done) | goproxy moved to `internal/mesh`, standalone-only parts removed |
+| 1 | Links (done) | control channel, probes, down reasons, several endpoints and transports, MTU negotiation and path MTU search, metrics |
+| 2 | Mesh routing | link-state records, forwarding by destination node, TUN per remote node, exports and ACL replace SUBNETS/EXIT/ALLOW |
+| 3 | Policy | gateway rules, group overrides, per-client stickiness, failover/failback; panel pages and user page updated |
+| 4 | Join | invitations, join strings, `TUNNEL_JOIN` |
+| 5 | Map | topology, load, panels, users and their paths, trace |
+
+Each stage ships with e2e scenarios in containers (`make e2e-sites`, grown to
+four nodes): transit A→B→C, two sites with the same network (pin, deny,
+balance), exit failover and failback, link failover between endpoints, join.
+
+## Open questions
+
+- Does a joined node need approval on the inviting node, or is the one-time
+  string enough? (Proposed: the string is enough.)
+- Should gateway rules be shared mesh-wide (flooded like records), or stay per
+  node with the IdP as the shared part? (Proposed: per node first.)

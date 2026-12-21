@@ -104,8 +104,13 @@ func (a *Admin) renderTunnels(w http.ResponseWriter, r *http.Request, status int
 	if gw := a.Cfg.Str("TUNNEL_TRANSIT_GATEWAY"); gw != "" {
 		data["TransitGatewayInfo"] = a.gatewayInfo(gw)
 	}
+	var public []string
+	for _, e := range t.PublicEndpoints() {
+		public = append(public, e.String())
+	}
+	data["PublicEndpoints"] = public
 	if form == nil {
-		form = &peerForm{NAT: true}
+		form = &peerForm{NAT: true, PublicKey: strings.TrimSpace(r.URL.Query().Get("key"))}
 		if name := r.URL.Query().Get("edit"); name != "" {
 			for _, p := range st.Peers {
 				if strings.EqualFold(p.Name, name) && p.Source == "admin" {
@@ -126,14 +131,8 @@ func (a *Admin) renderTunnels(w http.ResponseWriter, r *http.Request, status int
 	if name := r.URL.Query().Get("config"); name != "" {
 		for _, p := range st.Peers {
 			if strings.EqualFold(p.Name, name) {
-				endpoint := ""
-				if l := a.Cfg.Str("TUNNEL_LISTEN"); l != "" {
-					if _, port, ok := strings.Cut(l, ":"); ok {
-						endpoint = a.Cfg.Str("VPN_HOSTNAME") + ":" + port
-					}
-				}
 				data["ConfigPeer"] = p.Name
-				data["RemoteConfig"] = t.RemoteConfig(p.Peer, endpoint)
+				data["RemoteConfig"] = t.RemoteConfig(p.Peer)
 			}
 		}
 	}

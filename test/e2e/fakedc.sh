@@ -1,30 +1,40 @@
 #!/bin/sh
-# Starts a goproxy node in a container as a fake remote site: network
-# 10.4.0.0/16 (targets 10.4.0.1 and the excluded 10.4.5.1) and an internet
-# exit through the container's own NAT. The gateway connects to it as peer
-# "fakedc"; its node key comes from deploy/dev/.env (TUNNEL_PRIVATE_KEY).
+# Starts a fake remote site in containers: a vpngw in tunnels-only mode that
+# accepts the gateway as site "VPNGW" and lets it reach network 10.4.0.0/16
+# and the internet (through the container's own NAT), and a host behind it
+# with the targets 10.4.0.1 and the excluded 10.4.5.1. The gateway connects
+# to it as peer "fakedc"; the site's key is kept in test/e2e/.state.
 #   fakedc.sh up <gateway-public-key> | down | ip
+# Requires the images vpngw:latest and vpngw-testclient.
 set -e
 NAME=vpngw-fakedc
+LAN=vpngw-fakedc-lan
 case "$1" in
 up)
   [ -n "$2" ] || { echo "usage: $0 up <gateway public key>"; exit 2; }
-  docker build -q -t goproxy:dev "$(dirname "$0")/../../go-proxy" >/dev/null
-  docker stop -t 1 $NAME >/dev/null 2>&1 || true
+  "$0" down
   STATE="$(dirname "$0")/.state"; mkdir -p "$STATE"
-  [ -s "$STATE/fakedc.key" ] || docker run --rm goproxy:dev genkey > "$STATE/fakedc.key"
+  [ -s "$STATE/fakedc.key" ] || docker run --rm vpngw:latest genkey > "$STATE/fakedc.key"
   KEY=$(cat "$STATE/fakedc.key")
-  docker run -d --rm --name $NAME --cap-add NET_ADMIN --device /dev/net/tun \
-    -e GOPROXY_PRIVATE_KEY="$KEY" -e GOPROXY_LISTEN=0.0.0.0:5555 -e GOPROXY_TRANSPORT=udp -e GOPROXY_PSK=fakedc-psk \
-    -e GOPROXY_TUN_ADDRESS=10.4.254.1/24 -e GOPROXY_PUSH_ROUTES=true -e GOPROXY_MASQUERADE=eth0 -e GOPROXY_MASQUERADE_IPS="10.4.254.0/24 10.255.250.1/32" \
-    -e GOPROXY_PEER_VPNGW_PUBLIC_KEY="$2" -e GOPROXY_PEER_VPNGW_ROUTES=10.255.250.1/32 \
-    --entrypoint sh goproxy:dev -c 'ip addr add 10.4.0.1/32 dev lo; ip addr add 10.4.5.1/32 dev lo; exec goproxy node' >/dev/null
-  # Bulk TCP target behind the site (MTU checks).
+  docker network create --subnet 10.4.0.0/16 -o com.docker.network.bridge.inhibit_ipv4=true $LAN >/dev/null
+  docker create --rm --name $NAME --cap-add NET_ADMIN --device /dev/net/tun \
+    --sysctl net.ipv4.ip_forward=1 --sysctl net.ipv4.conf.all.rp_filter=2 \
+    -e PORTAL_HOSTNAME=fakedc.example.com -e EMERGENCY_USER=admin -e EMERGENCY_PASS=fakedc-admin -e DATA_DIR=/tmp/data \
+    -e TUNNEL_PRIVATE_KEY="$KEY" -e TUNNEL_LISTEN=0.0.0.0:5555 -e TUNNEL_PSK=fakedc-psk -e TUNNEL_MTU=1260 \
+    -e TUNNEL_PEER_VPNGW_PUBLIC_KEY="$2" -e "TUNNEL_PEER_VPNGW_ALLOW=10.4.0.0/16 0.0.0.0/0" vpngw:latest >/dev/null
+  docker network connect --ip 10.4.254.1 $LAN $NAME
+  docker start $NAME >/dev/null
+  # The host behind the site, with a bulk TCP target (MTU checks).
+  docker run -d --rm --name $NAME-host --network $LAN --ip 10.4.0.1 --cap-add NET_ADMIN vpngw-testclient >/dev/null
+  docker exec $NAME-host sh -c 'ip addr add 10.4.5.1/32 dev eth0 && ip route replace default via 10.4.254.1'
   STATE_ABS=$(cd "$STATE" && pwd)
-  CGO_ENABLED=0 go build -C "$(dirname "$0")/fsrv" -o "$STATE_ABS/fsrv" . && docker cp "$STATE_ABS/fsrv" $NAME:/fsrv >/dev/null && docker exec -d $NAME /fsrv 10.4.0.1:8080
-  echo "$KEY" | docker run --rm -i goproxy:dev pubkey
+  CGO_ENABLED=0 go build -C "$(dirname "$0")/fsrv" -o "$STATE_ABS/fsrv" . && docker cp "$STATE_ABS/fsrv" $NAME-host:/fsrv >/dev/null && docker exec -d $NAME-host /fsrv 10.4.0.1:8080
+  echo "$KEY" | docker run --rm -i vpngw:latest pubkey
   ;;
-down) docker stop -t 1 $NAME >/dev/null 2>&1 || true ;;
-ip) docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' $NAME ;;
+down)
+  docker stop -t 1 $NAME $NAME-host >/dev/null 2>&1 || true
+  docker network rm $LAN >/dev/null 2>&1 || true
+  ;;
+ip) docker inspect -f '{{.NetworkSettings.Networks.bridge.IPAddress}}' $NAME ;;
 *) echo "usage: $0 up <pubkey>|down|ip"; exit 2 ;;
 esac

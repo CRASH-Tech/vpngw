@@ -16,7 +16,8 @@
         {{if $d.KeyConfigured}}<span class="faint">set with TUNNEL_PRIVATE_KEY</span>
         {{else}}<form method="post" action="/admin/tunnels/regenerate-key" class="inline-form" data-confirm="Generate a new key pair for this node? All tunnels stay down until every site is given the new public key."><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn small danger">Regenerate</button></form>{{end}}</div></dd>
       <dt>Tunnel address</dt><dd><span class="mono">{{$d.Address}}</span>{{if $d.AddressAuto}} <span class="pill">automatic</span>{{end}}</dd>
-      <dt>Listen</dt><dd class="mono">{{if $d.Listen}}{{$d.Listen}} ({{$d.Transport}}){{else}}—{{end}}</dd>
+      <dt>Listen</dt><dd class="mono">{{range $st.Info.Listen}}<div>{{.}}</div>{{else}}{{if $d.Listen}}{{$d.Listen}}{{else}}—{{end}}{{end}}</dd>
+      {{if $d.PublicEndpoints}}<dt>Reached at</dt><dd class="mono">{{range $d.PublicEndpoints}}<div>{{.}}</div>{{end}}</dd>{{end}}
     </dl>
   </section>
   <section class="card glass">
@@ -45,20 +46,35 @@
   <div class="table-wrap"><table class="peers">
     <thead><tr><th>Site</th><th>State</th><th>Connection</th><th>Behind the site</th><th>May reach here</th><th class="num">Traffic</th><th></th></tr></thead>
     <tbody>
-    {{range $st.Peers}}
+    {{range $st.Peers}}{{$lv := .Live}}
     <tr>
       <td><span class="nowrap"><b>{{.Name}}</b>{{if eq .Source "env"}} <span class="pill">env</span>{{end}}</span>
-        <div class="faint mono nowrap">{{.Interface}}</div></td>
-      <td>{{if .Disabled}}<span class="pill">disabled</span>
-          {{else if .Connected}}{{range .Links}}<div><span class="pill ok"><span class="dot"></span>{{.Direction}}</span> <span class="faint">{{.Remote}} · {{ago .Since}}{{if .LastRx}} · rx {{ago .LastRx}}{{end}}</span></div>{{end}}
+        <div class="faint mono nowrap">{{.Interface}}{{if $lv.MTU}} · mtu {{$lv.MTU}}{{end}}</div></td>
+      <td>{{if eq .State "disabled"}}<span class="pill">disabled</span>
+          {{else if eq .State "up"}}<span class="pill ok"><span class="dot"></span>up</span>
+          {{else if eq .State "degraded"}}<span class="pill warn"><span class="dot"></span>degraded</span>
+          {{else if eq .State "waiting"}}<span class="pill bad"><span class="dot"></span>down</span>
           {{else}}<span class="pill bad"><span class="dot"></span>down</span>{{end}}
-          {{if and (not .Disabled) (not .InterfaceUp)}}<div><span class="pill warn">no interface</span></div>{{end}}</td>
-      <td>{{if .Endpoint}}<div class="faint">we connect to{{if .Transport}} · {{.Transport}}{{end}}</div><div class="mono nowrap">{{.Endpoint}}</div>{{range .Links}}{{if .TunnelIP}}<div class="faint mt-4" title="Address this site assigned to us inside the tunnel">tunnel address</div><div class="mono nowrap">{{.TunnelIP}}</div>{{end}}{{end}}
-          {{else}}{{if .From}}<div class="faint">connects from{{if .Transport}} · {{.Transport}}{{end}}</div><div class="mono nowrap">{{.From}}</div>{{else}}<div class="faint">waits for the site to connect</div>{{end}}
+          {{if .Connected}}{{range $lv.Links}}{{if .Active}}
+            {{if .Probes}}<div class="faint nowrap mt-4" title="Round-trip time (smoothed) and probes lost over the last 30 s">RTT {{ms .SRTT}} · loss {{percent .Loss}}</div>
+            {{else}}<div class="faint mt-4" title="The site runs an older version without probes">no probes (old version)</div>{{end}}
+            {{if and .PathMTU (lt .PathMTU .MTU)}}<div class="mt-4"><span class="pill warn" title="Larger packets are lost on the path between the sites; the tunnel uses {{.PathMTU}}. Lower TUNNEL_MTU to {{.PathMTU}} on both sides to make it permanent.">path MTU {{.PathMTU}}</span></div>{{end}}
+          {{end}}{{end}}
+          <div class="faint mt-4">up {{ago $lv.LastUp}}{{if $lv.Reconnects}} · {{$lv.Reconnects}} reconnect{{if gt $lv.Reconnects 1}}s{{end}}{{end}}</div>
+          {{else if ne .State "disabled"}}
+            {{if $lv.LastError}}<div class="mt-4" title="{{$lv.LastError.Err}}">{{$lv.LastError.Text}}</div>
+            {{else if eq .State "waiting"}}<div class="faint mt-4">waits for the site to connect</div>{{end}}
+            <div class="faint mt-4">{{if isZero $lv.DownSince}}{{else}}down {{dur (since $lv.DownSince)}}{{end}}{{if not (isZero $lv.LastUp)}} · last up {{ago $lv.LastUp}}{{else}} · never connected{{end}}</div>
+          {{end}}
+          {{if and (ne .State "disabled") (not $lv.InterfaceUp) $st.Running}}<div><span class="pill warn">no interface</span></div>{{end}}</td>
+      <td>{{if .Endpoint}}<div class="faint">we connect to</div>
+            {{range $lv.Endpoints}}<div class="mono nowrap">{{if .Current}}<span class="pill ok" title="in use">●</span> {{end}}{{.Endpoint}}</div>{{with .Error}}<div class="faint small" title="{{.Err}}">{{.Text}}</div>{{end}}{{else}}<div class="mono">{{.Endpoint}}</div>{{end}}
+            {{range $lv.Links}}{{if .TunnelIP}}<div class="faint mt-4" title="Address this site assigned to us inside the tunnel">tunnel address</div><div class="mono nowrap">{{.TunnelIP}}</div>{{end}}{{end}}
+          {{else}}{{if .From}}<div class="faint">connects from</div><div class="mono nowrap">{{.From}}</div>{{else}}<div class="faint">waits for the site to connect</div>{{end}}
           <div class="faint mt-4" title="Address this node assigns to the site inside the tunnel">tunnel address</div><div class="mono nowrap">{{.Address}}</div>{{end}}</td>
       <td>{{range .Subnets}}<span class="tag">{{.}}</span>{{end}}{{if .Exit}}<span class="pill ok">internet exit</span>{{end}}{{if not (or .Subnets .Exit)}}<span class="faint">—</span>{{end}}</td>
       <td>{{range .Allow}}{{if eq .Bits 0}}<span class="pill warn">our internet</span>{{else}}<span class="tag">{{.}}</span>{{end}}{{else}}<span class="faint">nothing</span>{{end}}</td>
-      <td class="num"><div>↓ {{bytes .RxBytes}}</div><div class="faint">↑ {{bytes .TxBytes}}</div></td>
+      <td class="num"><div>↓ {{bytes $lv.RxBytes}}</div><div class="faint">↑ {{bytes $lv.TxBytes}}</div></td>
       <td><div class="actions">
         <a class="btn small" href="/admin/tunnels?config={{.Name}}#remote">Other side</a>
         {{if eq .Source "admin"}}
@@ -71,6 +87,21 @@
     {{else}}<tr><td colspan="7" class="muted">No sites yet.</td></tr>{{end}}
     </tbody></table></div>
 </section>
+
+{{if $st.Rejects}}
+<section class="card glass section">
+  <h2>Refused connections</h2>
+  <p class="muted">Connection attempts this node turned down. A site with a key unknown here may simply not be added yet; one that does not reach "unknown key" has another public key for this node.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>From</th><th>Reason</th><th>Key</th><th class="num">Times</th><th>Last</th><th></th></tr></thead>
+    <tbody>{{range $st.Rejects}}
+    <tr><td class="mono nowrap">{{.From}} <span class="faint">{{.Transport}}</span></td><td>{{.Reason}}</td>
+      <td>{{if .Key}}<span class="mono key-wrap">{{.Key}}</span>{{else}}<span class="faint">—</span>{{end}}</td>
+      <td class="num">{{.Count}}</td><td class="nowrap">{{ago .Last}}</td>
+      <td>{{if .Key}}<a class="btn small" href="/admin/tunnels?key={{.Key}}#edit">Add as site</a>{{end}}</td></tr>
+    {{end}}</tbody></table></div>
+</section>
+{{end}}
 
 {{if $d.RemoteConfig}}
 <section class="card glass section" id="remote">
@@ -93,8 +124,8 @@
       <legend>1 · Connection</legend>
       <div><label for="pf-name">Name</label><input id="pf-name" name="name" value="{{$f.Name}}" {{if $f.Edit}}readonly{{else}}required placeholder="dc1"{{end}}>
         <p class="hint">Used in <code>vpnGateway</code> and the interface name (gp-…).</p></div>
-      <div><label for="pf-ep">Address of the site</label><input id="pf-ep" name="endpoint" value="{{$f.Endpoint}}" placeholder="dc1.example.com:444">
-        <p class="hint">host:port if we connect to it. Empty if it connects to us{{if not $d.Listen}} (needs TUNNEL_LISTEN){{end}} — it then gets a tunnel address automatically.</p></div>
+      <div><label for="pf-ep">Address of the site</label><input id="pf-ep" name="endpoint" value="{{$f.Endpoint}}" placeholder="dc1.example.com:444, tls://dc1-backup.example.com:8444">
+        <p class="hint">host:port if we connect to it; several are tried in order (e.g. via another ISP) and the first one comes back when it works again. Empty if it connects to us{{if not $d.Listen}} (needs TUNNEL_LISTEN){{end}} — it then gets a tunnel address automatically.</p></div>
       <div class="span-2"><label for="pf-pub">Public key of the site</label>
         <input id="pf-pub" name="public_key" value="{{$f.PublicKey}}" required autocomplete="off" spellcheck="false">
         <p class="hint">Copy it from the site's Tunnels page (This node → Public key).</p></div>

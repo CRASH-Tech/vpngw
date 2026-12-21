@@ -103,6 +103,9 @@ var funcs = template.FuncMap{
 	"rate":         func(v float64) string { return humanBytes(uint64(v)) + "/s" },
 	"ago":          ago,
 	"dur":          humanDuration,
+	"ms":           humanLatency,
+	"since":        time.Since,
+	"percent":      humanPercent,
 	"ts":           func(t time.Time) string { return fmtTS(t) },
 	"proto":        config.ProtocolTitle,
 	"join":         strings.Join,
@@ -427,6 +430,26 @@ func humanDuration(d time.Duration) string {
 		return fmt.Sprintf("%dh %dm", int(d.Hours()), int(d.Minutes())%60)
 	}
 	return fmt.Sprintf("%dd %dh", int(d.Hours())/24, int(d.Hours())%24)
+}
+
+// humanLatency shows a round-trip time: "0.4 ms", "23 ms", "1.2 s".
+func humanLatency(d time.Duration) string {
+	switch {
+	case d < time.Millisecond:
+		return fmt.Sprintf("%.1f ms", float64(d)/float64(time.Millisecond))
+	case d < time.Second:
+		return fmt.Sprintf("%d ms", d.Milliseconds())
+	}
+	return fmt.Sprintf("%.1f s", d.Seconds())
+}
+
+// humanPercent shows a share: "0%", "0.5%", "12%".
+func humanPercent(f float64) string {
+	p := f * 100
+	if p > 0 && p < 1 {
+		return fmt.Sprintf("%.1f%%", p)
+	}
+	return fmt.Sprintf("%.0f%%", p)
 }
 
 func ago(t time.Time) string {

@@ -31,8 +31,8 @@ import (
 	"vpngw/internal/core"
 	"vpngw/internal/dnsproxy"
 	"vpngw/internal/firewall"
-	gpkeys "vpngw/internal/goproxy/keys"
 	"vpngw/internal/logx"
+	meshkeys "vpngw/internal/mesh/keys"
 	"vpngw/internal/oidc"
 	"vpngw/internal/pki"
 	"vpngw/internal/policy"
@@ -63,7 +63,7 @@ func main() {
 			return
 		case "genkey", "keypair":
 			// Tunnel node keys: vpngw keypair prints a private and a public key.
-			k, err := gpkeys.GeneratePrivateKey()
+			k, err := meshkeys.GeneratePrivateKey()
 			if err != nil {
 				fmt.Fprintln(os.Stderr, err)
 				os.Exit(1)
@@ -76,7 +76,7 @@ func main() {
 			return
 		case "pubkey":
 			b, _ := io.ReadAll(os.Stdin)
-			k, err := gpkeys.ParsePrivateKey(strings.TrimSpace(string(b)))
+			k, err := meshkeys.ParsePrivateKey(strings.TrimSpace(string(b)))
 			if err != nil {
 				fmt.Fprintln(os.Stderr, err)
 				os.Exit(1)
@@ -198,7 +198,7 @@ func run() error {
 	}
 
 	// 3. Tunnels to remote sites and the firewall that routes into them.
-	tun := &tunnels.Manager{Cfg: cfg, Store: st, Box: box, Dir: filepath.Join(dataDir, "tunnels")}
+	tun := &tunnels.Manager{Cfg: cfg, Store: st, Box: box}
 	if problems := tun.CheckTransitGateway(); len(problems) > 0 {
 		return configError(problems)
 	}
@@ -253,10 +253,7 @@ func run() error {
 			return out
 		},
 	})
-	tun.OnChange = func() {
-		tun.EnsureAddresses()
-		fw.Reconcile()
-	}
+	tun.OnChange = fw.Reconcile
 	if err := fw.Init(); err != nil {
 		return fmt.Errorf("firewall: %w", err)
 	}
@@ -485,7 +482,7 @@ func run() error {
 		},
 		PeerRoutes: fw.PeerRoutesStatus,
 	})
-	health := &healthHandler{st: st, procs: procs, oc: oc, core: c, tls: tlsm}
+	health := &healthHandler{st: st, procs: procs, oc: oc, core: c, tls: tlsm, tun: tun}
 	srv.Mux.Handle("GET /healthz", health)
 	srv.Mux.Handle("GET /metrics", metricsAuth(cfg, health.metrics))
 	handler := srv.SecurityHeaders(srv.Mux)

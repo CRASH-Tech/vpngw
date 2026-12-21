@@ -26,9 +26,11 @@ application generates it, starts the servers and reloads them.
 - Session revalidation against the IdP every 5 minutes, grace period when the
   IdP is down (fail closed afterwards), back-channel logout, immediate
   firewall updates when groups change.
-- Tunnels to remote sites (embedded goproxy): subnets behind each site are
+- Tunnels to remote sites (mesh node): subnets behind each site are
   routed into its tunnel for every client allowed to reach them; `vpnGateway`
-  sends a group's internet through a chosen site — see [docs/tunnels.md](docs/tunnels.md).
+  sends a group's internet through a chosen site; several addresses per
+  site with failover, probes (RTT, loss, path MTU) and the reason a site is
+  down — see [docs/tunnels.md](docs/tunnels.md).
 - Domain proxy: a group with `vpnDomains` (or routed hosts with
   `TUNNEL_TRANSIT_DOMAINS`) sends only those sites through its `vpnGateway`. The gateway's DNS answers them with addresses of a routed pool
   and forwards their connections; other traffic stays outside the tunnel.
@@ -234,7 +236,7 @@ background; ECDHE is used until they are ready.
 - `internal/oidc`, `internal/radius`, `internal/eap`, `internal/policy`,
   `internal/ipam`, `internal/firewall`, `internal/backend/{ocserv,openvpn,strongswan}`,
   `internal/portal`, `internal/admin`, `internal/store`, `internal/tlsmgr`, `internal/supervisor`.
-- `internal/tunnels` + `internal/goproxy` — links to remote sites (goproxy, vendored by `scripts/sync-goproxy.sh`).
+- `internal/tunnels` + `internal/mesh` — links to remote sites: the node (Noise sessions over UDP, TCP or TLS, probes, failover between a site's addresses) and its configuration.
 - `templates/` — backend config templates, HTML pages and static assets.
 
 ## Development
@@ -276,6 +278,10 @@ health (backends, IdP, certificate, pools, sessions per protocol) it has:
 | `vpngw_user_last_connect_timestamp_seconds` | `user`, `protocol` | last session established |
 | `vpngw_session_traffic_bytes` | `user`, `login`, `protocol`, `vpn_ip`, `client_ip`, `direction` | traffic of a live session |
 | `vpngw_session_start_timestamp_seconds` | same, without `direction` | start of a live session |
+| `vpngw_mesh_link_up`, `_degraded` | `site` | a tunnel to the site is up; it loses probes or answers late |
+| `vpngw_mesh_link_rtt_seconds`, `_loss_ratio`, `_path_mtu` | `site` | smoothed round-trip time, probes lost over 30 s, measured path MTU |
+| `vpngw_mesh_link_bytes_total`, `_reconnects_total` | `site` (`direction`) | traffic with the site; established tunnels lost |
+| `vpngw_mesh_refused_total` | `reason` | refused tunnel connections: `unknown_key`, `wrong_node_key`, `hello` |
 
 The `_total` counters count since the gateway started; use `increase()` or
 `rate()` in queries, e.g. traffic per user over 30 days:

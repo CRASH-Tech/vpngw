@@ -1,19 +1,21 @@
 # Tunnels to remote sites
 
-vpngw embeds a [goproxy](../go-proxy) node (copied into `internal/goproxy`
-by `scripts/sync-goproxy.sh`). It links the gateway with remote sites
-(data centers); VPN clients connected with AnyConnect, OpenVPN or IKEv2 reach
-the sites' networks through these tunnels.
+vpngw links the gateway with remote sites (data centers) through its mesh
+node (`internal/mesh`): encrypted, obfuscated tunnels (Noise IKpsk2 over
+UDP, TCP or TLS). VPN clients connected with AnyConnect, OpenVPN or IKEv2
+reach the sites' networks through these tunnels. Where this is heading is in
+[mesh.md](mesh.md).
 
 ## Model
 
 A **site** (peer) is another gateway — a data center or an office. Each one
 answers three questions:
 
-1. **Connection** — its public key and either its address (`host:port`, we
-   connect to it) or nothing (it connects to us; needs `TUNNEL_LISTEN`).
-   Tunnel addresses are automatic on both sides (see *Addresses and NAT*);
-   there is nothing to enter.
+1. **Connection** — its public key and either its addresses (`host:port`, we
+   connect to it; several are tried in order, see *Link health*) or nothing
+   (it connects to us; needs `TUNNEL_LISTEN`). Tunnel addresses are
+   automatic on both sides (see *Addresses and NAT*); there is nothing to
+   enter.
 2. **Behind the site** (`SUBNETS`, `EXIT`) — networks we reach through it, and
    whether it may carry our users' internet (internet exit).
 3. **May reach here** (`ALLOW`) — our networks the site may use through this
@@ -128,14 +130,16 @@ variables; sites from the environment are read-only in the panel.
 ```sh
 TUNNEL_PRIVATE_KEY=...            # optional; generated and kept encrypted when empty
 TUNNEL_PSK=...                    # default PSK
-TUNNEL_TRANSPORT=udp              # udp | aead | tls
+TUNNEL_TRANSPORT=udp              # udp | aead | tls, for addresses written without one
 TUNNEL_MTU=1320                   # see "MTU" below
-TUNNEL_LISTEN=0.0.0.0:444         # optional: let sites connect to us
+TUNNEL_LISTEN=0.0.0.0:444         # optional: let sites connect to us; several: 0.0.0.0:444, tls://0.0.0.0:8444
+TUNNEL_PUBLIC_ENDPOINTS=...       # optional: how sites reach us (default: VPN_HOSTNAME with the TUNNEL_LISTEN ports)
+TUNNEL_DEAD_AFTER=5s              # a tunnel answering no probe this long is dropped and dialled again
 TUNNEL_TRANSIT_SOURCES=...        # optional: local hosts that use this node as gateway
 
-# a site we connect to
+# a site we connect to: its addresses are tried in order
 TUNNEL_PEER_DC1_PUBLIC_KEY=<public key of the site>
-TUNNEL_PEER_DC1_ENDPOINT=dc1.example.com:444
+TUNNEL_PEER_DC1_ENDPOINT="dc1.example.com:444, tls://dc1-isp2.example.com:8444"
 TUNNEL_PEER_DC1_SUBNETS=10.20.0.0/16   # behind the site
 TUNNEL_PEER_DC1_EXIT=true              # may carry our internet (vpnGateway: dc1)
 
@@ -144,7 +148,8 @@ TUNNEL_PEER_OFFICE_PUBLIC_KEY=<public key of the site>
 TUNNEL_PEER_OFFICE_ALLOW=10.6.0.0/16   # what it may reach here; 0.0.0.0/0 = internet
 ```
 
-Less common, per site: `_TRANSPORT`, `_PSK`, `_KEEPALIVE`, `_ADDRESS` (fixed
+Less common, per site: `_TRANSPORT` (for addresses written without one),
+`_PSK`, `_KEEPALIVE`, `_ADDRESS` (fixed
 tunnel address for a site that connects to us), `_NAT=false` (VPN clients keep
 their pool addresses at the site, see below), `_DISABLED`.
 
@@ -162,8 +167,8 @@ site's networks need no `vpnGateway` — e.g. `vpnRoutes: [10.20.0.0/16]`.
 Tunnel addresses need no configuration:
 
 - A node's own address defaults to `10.255.250.1` if it only connects out
-  (the other side assigns it an address, or a plain goproxy node lists this
-  one in its `ROUTES`), and to `10.255.x.1` with `x` derived from its key if
+  (the other side assigns it an address), and to `10.255.x.1` with `x`
+  derived from its key if
   it accepts sites (`TUNNEL_LISTEN`): sites see that address as the source of
   its traffic, so it must not equal their own. `TUNNEL_ADDRESS` sets it
   explicitly.
@@ -178,32 +183,75 @@ Tunnel addresses need no configuration:
   has to be routed back by address.
 - With `NAT` (default) VPN clients and transit hosts arrive at the site as
   this gateway's tunnel address. Without `NAT` they keep their own addresses;
-  a vpngw on the other side handles that too, a plain goproxy node needs
-  routes for them.
+  a vpngw on the other side handles that too.
+
+## Link health
+
+Inside every tunnel the two nodes exchange probes about once a second (with
+jitter, so they do not form a fixed heartbeat):
+
+- **State** of a site in *Tunnels*: *up*; *degraded* when it loses more than
+  5 % of the probes over the last 30 s or stopped answering for a few
+  seconds; *down* with the reason; *waiting* for a site that connects to us.
+  RTT and loss are shown for the session in use.
+- **Dead links.** A tunnel that answers no probe for `TUNNEL_DEAD_AFTER`
+  (5 s) is dropped and dialled again. When the host learns at once that the
+  site is gone (ICMP port unreachable), the link goes down immediately.
+- **Several addresses.** A site may have several endpoints, each with its
+  transport (`host:port, tls://host2:8444`), e.g. through two ISPs or with
+  TLS as a fallback where UDP is blocked. They are tried in order; while a
+  later one is in use, the earlier ones are tried again every 30 s and the
+  tunnel moves back to the first that answers. *Tunnels* shows each address
+  with its last error and the one in use.
+- **Why a site is down**, as the dialling side sees it: the name does not
+  resolve; nothing listens on the port (ICMP); no route; *no answer* (the
+  site does not know this node's key or has another key itself, or a
+  firewall drops the traffic); the site closed the connection in the
+  handshake (TCP transports: unknown key); *PSK mismatch* (the site knows our
+  key but uses another PSK); TLS errors; probes no longer answered.
+- **Refused connections**, as the listening side sees them, are listed in
+  *Tunnels* with the address they came from: *unknown key* (with the key, and
+  a button to add it as a site) or *not for this node's key* (the other side
+  has another public key for this node). Clock differences above 90 s are
+  refused too (replay protection): keep NTP running.
+- **Older nodes** (before probes) are linked as before; their sessions show
+  *no probes* and are only dropped when silent for 90 s.
+
+Metrics (`/metrics`): `vpngw_mesh_link_up`, `vpngw_mesh_link_degraded`,
+`vpngw_mesh_link_rtt_seconds`, `vpngw_mesh_link_loss_ratio`,
+`vpngw_mesh_link_path_mtu`, `vpngw_mesh_link_bytes_total`,
+`vpngw_mesh_link_reconnects_total` (label `site`) and
+`vpngw_mesh_refused_total` (label `reason`).
 
 ## MTU
 
 With the `udp` transport a tunnel packet is the inner packet plus 52 bytes
-(IP, UDP, counter, tag), and random padding fills it up to the MTU. So
-`TUNNEL_MTU` must not exceed the path MTU between the two nodes minus 52, on
-**both** sides — goproxy does not negotiate the MTU from client to server.
-Symptoms of a too large MTU: ping works, TCP downloads stall. Example: a path
-MTU of 1320 needs `TUNNEL_MTU=1260` on both sides.
+(IP, UDP, counter, tag), and random padding fills it up to the MTU.
+`TUNNEL_MTU` is the largest inner packet; the two sides tell each other
+theirs in the handshake and the tunnel uses the smaller one (the site's
+interface `gp-*` gets it). Symptoms of a too large MTU: ping works, TCP
+downloads stall.
 
 What happens with packets of each size:
 
-- Inside the tunnel every interface `gp-*` has `TUNNEL_MTU`. TCP connections
-  through it get their MSS clamped to fit, and larger packets with DF set get
-  "fragmentation needed" back, so path MTU discovery works for VPN clients
-  (OpenVPN, AnyConnect, IKEv2) and routed hosts alike.
+- Inside the tunnel every interface `gp-*` has the tunnel's MTU. TCP
+  connections through it get their MSS clamped to fit, and larger packets
+  with DF set get "fragmentation needed" back, so path MTU discovery works
+  for VPN clients (OpenVPN, AnyConnect, IKEv2) and routed hosts alike.
 - The tunnel's own UDP packets are sent without DF. On a path narrower than
-  `TUNNEL_MTU` + 52 they are fragmented on the way and still arrive, but more
-  slowly; if something on the path drops fragments, large packets vanish (the
-  symptoms above). Set `TUNNEL_MTU` to the path MTU minus 52 in that case.
+  the MTU + 52 they are fragmented on the way and still arrive, but more
+  slowly.
+- If something on the path drops fragments, full-size packets vanish. Over
+  `udp` the node finds this out itself: probes of increasing size (padded
+  like data) find the largest size that crosses, and the interface MTU and
+  MSS are lowered to it (*Tunnels* shows *path MTU*; the log says "the path
+  carries N-byte packets"). The size is confirmed every minute and a larger
+  one looked for every ten. Set `TUNNEL_MTU` to that value on both sides to
+  avoid the search after each restart.
 
-`make e2e` and `make e2e-sites` check both: 1260-byte packets pass, larger
+`make e2e` and `make e2e-sites` check this: 1260-byte packets pass, larger
 ones are signalled, 10 MB TCP transfers complete, also over a path narrower
-than the tunnel.
+than the tunnel and over one that drops fragments.
 
 ## Host requirements
 
@@ -211,10 +259,3 @@ than the tunnel.
   interface the node's tunnel address, otherwise the kernel drops replies
   arriving on an interface without an address.
 - The container needs `/dev/net/tun` and `NET_ADMIN` (already required).
-
-## Updating goproxy
-
-```sh
-scripts/sync-goproxy.sh ./go-proxy     # copies node packages, rewrites imports
-go test ./internal/goproxy/... ./internal/tunnels/...
-```

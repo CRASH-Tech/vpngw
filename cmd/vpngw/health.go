@@ -13,11 +13,13 @@ import (
 
 	"vpngw/internal/config"
 	"vpngw/internal/core"
+	"vpngw/internal/mesh"
 	"vpngw/internal/oidc"
 	"vpngw/internal/secret"
 	"vpngw/internal/store"
 	"vpngw/internal/supervisor"
 	"vpngw/internal/tlsmgr"
+	"vpngw/internal/tunnels"
 )
 
 type netipPrefix = netip.Prefix
@@ -25,6 +27,7 @@ type netipPrefix = netip.Prefix
 func slogLogger() *log.Logger { return log.New(slogWriter{}, "", 0) }
 
 type healthHandler struct {
+	tun   *tunnels.Manager
 	st    *store.Store
 	procs []*supervisor.Process
 	oc    *oidc.Client
@@ -155,7 +158,76 @@ func (h *healthHandler) metrics(w http.ResponseWriter, _ *http.Request) {
 	}
 	fmt.Fprintf(&b, "# HELP vpngw_blocked_keys Logins/IPs blocked after failures.\n# TYPE vpngw_blocked_keys gauge\nvpngw_blocked_keys %d\n", len(h.core.Limiter().BlockedKeys()))
 	writeUserMetrics(&b, h.core.UserStats(), h.core.Sessions())
+	if h.tun != nil {
+		writeTunnelMetrics(&b, h.tun.Status())
+	}
 	_, _ = w.Write([]byte(b.String()))
+}
+
+// writeTunnelMetrics adds the links to the other sites.
+func writeTunnelMetrics(b *strings.Builder, st tunnels.Status) {
+	var peers []tunnels.PeerStatus
+	for _, p := range st.Peers {
+		if !p.Disabled {
+			peers = append(peers, p)
+		}
+	}
+	if len(peers) == 0 && !st.Running {
+		return
+	}
+	gauge := func(name, help string, f func(p tunnels.PeerStatus) (float64, bool)) {
+		fmt.Fprintf(b, "# HELP %s %s\n# TYPE %s gauge\n", name, help, name)
+		for _, p := range peers {
+			if v, ok := f(p); ok {
+				fmt.Fprintf(b, "%s{site=%s} %g\n", name, label(p.Name), v)
+			}
+		}
+	}
+	bit := func(v bool) float64 {
+		if v {
+			return 1
+		}
+		return 0
+	}
+	gauge("vpngw_mesh_link_up", "A session with the site is up (1) or not (0).", func(p tunnels.PeerStatus) (float64, bool) { return bit(p.Connected), true })
+	gauge("vpngw_mesh_link_degraded", "The site answers, but loses probes or answers late.", func(p tunnels.PeerStatus) (float64, bool) {
+		return bit(p.State == mesh.StateDegraded), true
+	})
+	probed := func(p tunnels.PeerStatus) bool {
+		for _, l := range p.Live.Links {
+			if l.Active && l.Probes {
+				return true
+			}
+		}
+		return false
+	}
+	gauge("vpngw_mesh_link_rtt_seconds", "Smoothed round-trip time to the site.", func(p tunnels.PeerStatus) (float64, bool) {
+		return p.Live.RTT.Seconds(), p.Connected && probed(p)
+	})
+	gauge("vpngw_mesh_link_loss_ratio", "Share of probes lost over the last 30 s.", func(p tunnels.PeerStatus) (float64, bool) {
+		return p.Live.Loss, p.Connected && probed(p)
+	})
+	gauge("vpngw_mesh_link_path_mtu", "Largest packet the path to the site carries (measured, udp).", func(p tunnels.PeerStatus) (float64, bool) {
+		for _, l := range p.Live.Links {
+			if l.Active && l.PathMTU > 0 {
+				return float64(l.PathMTU), true
+			}
+		}
+		return 0, false
+	})
+	b.WriteString("# HELP vpngw_mesh_link_bytes_total Traffic with the site (received: from it, sent: to it).\n# TYPE vpngw_mesh_link_bytes_total counter\n")
+	for _, p := range peers {
+		fmt.Fprintf(b, "vpngw_mesh_link_bytes_total{site=%s,direction=\"received\"} %d\n", label(p.Name), p.Live.RxBytes)
+		fmt.Fprintf(b, "vpngw_mesh_link_bytes_total{site=%s,direction=\"sent\"} %d\n", label(p.Name), p.Live.TxBytes)
+	}
+	b.WriteString("# HELP vpngw_mesh_link_reconnects_total Established sessions with the site that were lost.\n# TYPE vpngw_mesh_link_reconnects_total counter\n")
+	for _, p := range peers {
+		fmt.Fprintf(b, "vpngw_mesh_link_reconnects_total{site=%s} %d\n", label(p.Name), p.Live.Reconnects)
+	}
+	b.WriteString("# HELP vpngw_mesh_refused_total Refused connection attempts by reason (unknown_key, wrong_node_key, hello).\n# TYPE vpngw_mesh_refused_total counter\n")
+	for _, k := range []string{"unknown_key", "wrong_node_key", "hello"} {
+		fmt.Fprintf(b, "vpngw_mesh_refused_total{reason=%q} %d\n", k, st.Refused[k])
+	}
 }
 
 // writeUserMetrics adds who connected, over which protocol, and how much

@@ -7,7 +7,10 @@
 #            lets hosts of site A reach its network back; its hosts reach
 #            site.test (in site A's "internet") through the domain proxy
 # Both keep the default (automatic) TUNNEL_ADDRESS; B connects to A and gets
-# its tunnel address from A.
+# its tunnel address from A. B knows two addresses of A, the first of which
+# is dead. Then the links themselves: an unknown site is refused with its
+# key, a blocked link is dropped by its probes and comes back, and a path
+# that loses IP fragments makes B lower the tunnel MTU.
 # Requires the image vpngw:latest and vpngw-testclient (test/e2e/client).
 set -u
 P=vpngw-sites
@@ -15,7 +18,7 @@ fail=0
 check() { if eval "$2"; then echo "PASS $1"; else echo "FAIL $1"; fail=1; fi; }
 
 cleanup() {
-  docker stop -t 1 $P-a $P-b $P-host-b $P-target $P-closed $P-inet >/dev/null 2>&1
+  docker stop -t 1 $P-a $P-b $P-c $P-host-b $P-target $P-closed $P-inet >/dev/null 2>&1
   for n in wan lan-a lan-b net-x; do docker network rm $P-$n >/dev/null 2>&1; done
 }
 cleanup
@@ -28,10 +31,12 @@ docker network create --subnet 10.77.0.0/24 -o com.docker.network.bridge.inhibit
 # "Internet" of site A: a network only site A is connected to.
 docker network create --subnet 10.88.0.0/24 -o com.docker.network.bridge.inhibit_ipv4=true $P-net-x >/dev/null
 
-KEY_A=$(docker run --rm goproxy:dev genkey)
-KEY_B=$(docker run --rm goproxy:dev genkey)
-PUB_A=$(echo "$KEY_A" | docker run --rm -i goproxy:dev pubkey)
-PUB_B=$(echo "$KEY_B" | docker run --rm -i goproxy:dev pubkey)
+KEY_A=$(docker run --rm vpngw:latest genkey)
+KEY_B=$(docker run --rm vpngw:latest genkey)
+KEY_C=$(docker run --rm vpngw:latest genkey)
+PUB_A=$(echo "$KEY_A" | docker run --rm -i vpngw:latest pubkey)
+PUB_B=$(echo "$KEY_B" | docker run --rm -i vpngw:latest pubkey)
+PUB_C=$(echo "$KEY_C" | docker run --rm -i vpngw:latest pubkey)
 PSK=sites-test-psk
 
 node() { # name ip lan lan-ip env...
@@ -52,7 +57,7 @@ node a 172.31.240.10 lan-a 10.66.0.2 \
 # Site B: gateway for its hosts to site A's network; A may reach 10.77.0.0/24.
 node b 172.31.240.20 lan-b 10.77.0.2 \
   -e TUNNEL_PRIVATE_KEY=$KEY_B -e TUNNEL_TRANSIT_SOURCES=10.77.0.0/24 -e TUNNEL_TRANSIT_GATEWAY=SITEA \
-  -e TUNNEL_PEER_SITEA_PUBLIC_KEY=$PUB_A -e TUNNEL_PEER_SITEA_ENDPOINT=172.31.240.10:444 -e TUNNEL_PEER_SITEA_SUBNETS=10.66.0.0/23 \
+  -e TUNNEL_PEER_SITEA_PUBLIC_KEY=$PUB_A -e "TUNNEL_PEER_SITEA_ENDPOINT=172.31.240.99:444, 172.31.240.10:444" -e TUNNEL_PEER_SITEA_SUBNETS=10.66.0.0/23 \
   -e TUNNEL_PEER_SITEA_ALLOW=10.77.0.0/24 -e TUNNEL_PEER_SITEA_EXIT=true \
   -e "TUNNEL_TRANSIT_DOMAINS=site.test !private.site.test" -e TUNNEL_TRANSIT_DOMAINS_GATEWAY=SITEA -e TUNNEL_TRANSIT_DOMAINS_DNS=10.88.0.10
 
@@ -78,6 +83,8 @@ docker exec -d $P-inet /fsrv -dns 10.88.0.10:53 site.test=10.88.0.10
 
 sleep 12
 check "tunnel A<->B established" "docker logs $P-b 2>&1 | grep -q 'SITEA\] connected'"
+check "B skipped A's dead first address" "docker logs $P-b 2>&1 | grep -q 'SITEA\] connect to udp://172.31.240.99:444 failed'"
+check "B uses A's second address, with probes" "docker logs $P-b 2>&1 | grep -q 'SITEA\] connected to udp://172.31.240.10:444 (.*probes on)'"
 check "site A gave site B an automatic tunnel address" "docker logs $P-b 2>&1 | grep -q 'SITEA\] connected.*tunnel IP 10\.255\.'"
 check "host of site B reaches 10.66.0.10 behind site A" "docker exec $P-host-b ping -c3 -W3 10.66.0.10 >/dev/null"
 check "site A NATs tunnel traffic into its LAN" "docker exec $P-a nft list chain inet vpngw postrouting | grep -E 'site_allow counter packets [1-9]' >/dev/null"
@@ -107,6 +114,35 @@ check "domain proxy: its connections reach the name's real address through the e
 check "domain proxy: an excluded subdomain (!private.site.test) is not given a pool address" "! docker exec $P-host-b dig +short +time=3 @198.18.0.1 www.private.site.test A | grep -q '^198\.18\.'"
 check "domain proxy: unknown names are not given pool addresses" "! docker exec $P-host-b dig +short +time=3 @198.18.0.1 other.test A | grep -q '^198\.18\.'"
 check "domain proxy: site A without TUNNEL_TRANSIT_DOMAINS gives its hosts no pool addresses" "! docker exec $P-target dig +short +time=3 @198.18.0.1 www.site.test A | grep -q '^198\.18\.'"
+
+# A site A does not know: refused, and A shows its key.
+docker run -d --rm --name $P-c --network $P-wan --ip 172.31.240.30 --cap-add NET_ADMIN --device /dev/net/tun \
+  -e PORTAL_HOSTNAME=c.example.com -e EMERGENCY_USER=admin -e EMERGENCY_PASS=admin-pass -e DATA_DIR=/tmp/data \
+  -e TUNNEL_PSK=$PSK -e TUNNEL_PRIVATE_KEY=$KEY_C -e TUNNEL_PEER_SITEA_PUBLIC_KEY=$PUB_A -e TUNNEL_PEER_SITEA_ENDPOINT=172.31.240.10:444 \
+  vpngw:latest >/dev/null
+sleep 10
+check "A refused the unknown site C and names its key" "docker logs $P-a 2>&1 | grep -q 'refused udp from 172.31.240.30: unknown key.*$PUB_C'"
+check "C says A does not answer" "docker logs $P-c 2>&1 | grep -q 'SITEA\] connect to udp://172.31.240.10:444 failed: no answer'"
+docker stop -t 1 $P-c >/dev/null 2>&1
+
+# A blocked link is dropped by its probes, and comes back once unblocked.
+docker exec $P-a sh -c "nft add table ip e2eblock && nft add chain ip e2eblock in '{ type filter hook input priority -300; }' && nft add rule ip e2eblock in udp dport 444 drop"
+sleep 9
+check "B dropped the silent link to A" "docker logs $P-b 2>&1 | grep -q 'SITEA\] no answer to probes for'"
+check "the hosts lose each other meanwhile" "! docker exec $P-host-b ping -c2 -W2 10.66.0.10 >/dev/null"
+docker exec $P-a nft delete table ip e2eblock
+back=1; for i in $(seq 1 30); do docker exec $P-host-b ping -c1 -W2 10.66.0.10 >/dev/null 2>&1 && { back=0; break; }; sleep 2; done
+check "B reconnected after the block (in $((i * 2))s)" "[ $back = 0 ]"
+
+# The path drops IP fragments (B's full-size tunnel packets need two over
+# the 1300-byte WAN): B's size probes are lost, so it lowers the tunnel MTU
+# and bulk TCP towards site A still completes.
+docker exec $P-a sh -c "nft add table ip e2efrag && nft add chain ip e2efrag pre '{ type filter hook prerouting priority -450; }' && nft add rule ip e2efrag pre ip frag-off '&' 0x1fff '!=' 0 drop"
+low=1; for i in $(seq 1 60); do docker logs $P-b 2>&1 | grep -q 'SITEA\] the path carries [0-9]*-byte packets' && { low=0; break; }; sleep 2; done
+MTU_B=$(docker exec $P-b cat /sys/class/net/gp-sitea/mtu)
+check "B found the smaller path MTU and lowered the tunnel MTU ($MTU_B, in $((i * 2))s)" "[ $low = 0 ] && [ $MTU_B -le 1248 ] && [ $MTU_B -ge 1200 ]"
+check "MTU: 10 MB over TCP from site B to site A's host over the lowered MTU" "[ \"\$(docker exec $P-target curl -s -m 60 -o /dev/null -w '%{size_download}' http://10.77.0.10:8080/10M)\" = 10000000 ]"
+docker exec $P-a nft delete table ip e2efrag
 
 [ -n "${KEEP:-}" ] || cleanup
 exit $fail

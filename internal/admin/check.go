@@ -127,9 +127,9 @@ func (a *Admin) sessionCheck(w http.ResponseWriter, r *http.Request) {
 	if a.Hooks.Tunnels != nil {
 		for _, p := range a.Hooks.Tunnels.Status().Peers {
 			var rx time.Time
-			for _, l := range p.Links {
-				if l.LastRx != nil && l.LastRx.After(rx) {
-					rx = *l.LastRx
+			for _, l := range p.Live.Links {
+				if l.LastRx.After(rx) {
+					rx = l.LastRx
 				}
 			}
 			sites[p.Interface()] = struct {
