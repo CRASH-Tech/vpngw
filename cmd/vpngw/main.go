@@ -798,6 +798,9 @@ func run() error {
 	}
 	c.Shutdown()
 	time.Sleep(500 * time.Millisecond)
+	if ovpn != nil {
+		openvpn.RemoveDevice()
+	}
 	if restartRequested.Load() {
 		return errRestart
 	}

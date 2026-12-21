@@ -257,6 +257,19 @@ func (b *Backend) setupDevice() error {
 	return nil
 }
 
+// RemoveDevice deletes the tun device when the gateway stops: it is
+// persistent (made by setupDevice), and in the host's network namespace
+// (Docker's host mode, hostNetwork in Kubernetes) it would stay behind with
+// the pool's address on it. The device goes once OpenVPN has let it go.
+func RemoveDevice() {
+	if _, err := os.Stat("/sys/class/net/" + Device); err != nil {
+		return
+	}
+	if out, err := exec.Command("ip", "tuntap", "del", "dev", Device, "mode", "tun").CombinedOutput(); err != nil {
+		slog.Warn("cannot remove the OpenVPN device", "dev", Device, "err", err, "out", strings.TrimSpace(string(out)))
+	}
+}
+
 // route adds or removes a session's /32 route into the device.
 func route(op string, ip netip.Addr) error {
 	out, err := exec.Command("ip", "route", op, ip.String()+"/32", "dev", Device).CombinedOutput()
