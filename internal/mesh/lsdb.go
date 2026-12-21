@@ -29,6 +29,9 @@ type Record struct {
 	Exports []string       `json:"e,omitempty"`   // networks it offers; 0.0.0.0/0 = internet exit
 	ACL     []string       `json:"acl,omitempty"` // nodes (names or keys) that may use them; empty = all
 	Public  []string       `json:"ep,omitempty"`  // how other nodes reach it (endpoints)
+	Pools   []string       `json:"p,omitempty"`   // its VPN client ranges in use
+	Transit []string       `json:"ts,omitempty"`  // hosts routed through it
+	Routed  []string       `json:"rs,omitempty"`  // sources it takes untranslated (ROUTED_SOURCES)
 	Stats   *RecordSummary `json:"x,omitempty"`
 }
 
@@ -51,12 +54,28 @@ type RecordSummary struct {
 func (r *Record) pub() (keys.PublicKey, error) { return keys.ParsePublicKey(r.Key) }
 
 // exports parses the exports (invalid ones are skipped).
-func (r *Record) exports() []netip.Prefix {
+func (r *Record) exports() []netip.Prefix { return parsePrefixes(r.Exports) }
+
+// sources parses the ranges the node announces.
+func (r *Record) sources() Sources {
+	return Sources{Pools: parsePrefixes(r.Pools), Transit: parsePrefixes(r.Transit), Routed: parsePrefixes(r.Routed)}
+}
+
+// parsePrefixes parses IPv4 networks; invalid ones are skipped.
+func parsePrefixes(ss []string) []netip.Prefix {
 	var out []netip.Prefix
-	for _, e := range r.Exports {
+	for _, e := range ss {
 		if p, err := netip.ParsePrefix(e); err == nil && p.Addr().Is4() {
 			out = append(out, p.Masked())
 		}
+	}
+	return out
+}
+
+func prefixStrings(ps []netip.Prefix) []string {
+	var out []string
+	for _, p := range ps {
+		out = append(out, p.String())
 	}
 	return out
 }

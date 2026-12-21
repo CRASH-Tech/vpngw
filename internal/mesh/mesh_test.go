@@ -1,6 +1,7 @@
 package mesh
 
 import (
+	"bytes"
 	"net/netip"
 	"slices"
 	"sync/atomic"
@@ -146,4 +147,66 @@ func TestSetExports(t *testing.T) {
 	})
 	a.SetExports([]netip.Prefix{netip.MustParsePrefix("10.1.0.0/16")}, nil)
 	waitFor(t, "B allowed", 3*time.Second, func() bool { return nodeStatus(b.Node, "A").AllowsUs })
+}
+
+// awaitPacket sends pkt into src's TUN until a packet carrying payload comes
+// out of dst's, and returns it.
+func awaitPacket(t *testing.T, src, dst *fakeDev, pkt []byte, payload string) []byte {
+	t.Helper()
+	deadline := time.After(3 * time.Second)
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	src.in <- pkt
+	for {
+		select {
+		case got := <-dst.out:
+			if bytes.Contains(got, []byte(payload)) {
+				return got
+			}
+		case <-tick.C:
+			src.in <- pkt
+		case <-deadline:
+			t.Fatalf("packet %q did not arrive", payload)
+		}
+	}
+}
+
+// A source B lists in its routed sources reaches B with its own address,
+// and B's replies reach it untouched; other sources leave with A's overlay
+// address. B's sources reach A in its record.
+func TestRoutedSources(t *testing.T) {
+	a, b := newMeshNode(t, "A", "10.255.0.1"), newMeshNode(t, "B", "10.255.0.2")
+	b.start(t, []PeerConfig{a.neighbour(false)}, "10.2.0.0/24")
+	a.start(t, []PeerConfig{b.neighbour(true)})
+	src := Sources{Pools: []netip.Prefix{netip.MustParsePrefix("10.250.0.0/18")}, Transit: []netip.Prefix{netip.MustParsePrefix("10.21.0.0/24")},
+		Routed: []netip.Prefix{netip.MustParsePrefix("10.241.0.0/16")}}
+	b.SetSources(src)
+	waitFor(t, "A sees B's sources", 5*time.Second, func() bool {
+		s := nodeStatus(a.Node, "B")
+		return len(s.Sources.Routed) == 1 && len(s.Sources.Pools) == 1 && len(s.Sources.Transit) == 1
+	})
+	ab, ba := a.devs.get(t, "gp-b"), b.devs.get(t, "gp-a")
+
+	got := awaitPacket(t, ab, ba, ipv4("10.241.0.5", "10.2.0.10", "routed"), "routed")
+	if s := netip.AddrFrom4([4]byte(got[12:16])); s.String() != "10.241.0.5" {
+		t.Fatalf("routed source arrived as %s", s)
+	}
+	got = awaitPacket(t, ba, ab, ipv4("10.2.0.10", "10.241.0.5", "reply"), "reply")
+	if d := netip.AddrFrom4([4]byte(got[16:20])); d.String() != "10.241.0.5" {
+		t.Fatalf("reply to a routed source arrived for %s", d)
+	}
+	got = awaitPacket(t, ab, ba, ipv4("10.250.0.5", "10.2.0.10", "natted"), "natted")
+	if s := netip.AddrFrom4([4]byte(got[12:16])); s.String() != "10.255.0.1" {
+		t.Fatalf("other source arrived as %s", s)
+	}
+	back := ipv4("10.2.0.10", "10.255.0.1", "back")
+	copy(back[20:22], got[22:24]) // from the port it was sent to
+	copy(back[22:24], got[20:22]) // to the translated port
+	got = awaitPacket(t, ba, ab, back, "back")
+	if d := netip.AddrFrom4([4]byte(got[16:20])); d.String() != "10.250.0.5" {
+		t.Fatalf("reply to a translated source arrived for %s", d)
+	}
+	if own := nodeStatus(b.Node, "B").Sources; len(own.Routed) != 1 {
+		t.Fatalf("B's own sources: %+v", own)
+	}
 }

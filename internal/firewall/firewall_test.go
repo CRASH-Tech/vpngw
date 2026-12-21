@@ -52,10 +52,10 @@ func newFW(t *testing.T, pl *fakePlanner, opt Options) *Manager {
 func logSince(m *Manager, n int) string { return strings.Join(m.Log[n:], "\n") }
 
 func TestScripts(t *testing.T) {
-	m := newFW(t, &fakePlanner{}, Options{EgressIface: "eth0"})
+	m := newFW(t, &fakePlanner{}, Options{})
 	base := m.Log[0]
 	for _, want := range []string{"delete table inet vpngw", "ip saddr @pools ip saddr vmap @sess", "ip saddr @pools counter name dropped drop",
-		"c2c_dropped drop", `oifname { "eth0" } counter masquerade`} {
+		"c2c_dropped drop", `ip saddr @pools ip daddr != @pools oifname != "gp-*" counter masquerade`} {
 		if !strings.Contains(base, want) {
 			t.Errorf("base script lacks %q:\n%s", want, base)
 		}
@@ -67,7 +67,7 @@ func TestScripts(t *testing.T) {
 	all := strings.Join(m.Log, "\n")
 	for _, want := range []string{"add set inet vpngw a_abc", "add element inet vpngw a_abc { 10.4.0.0/16 }", "10.250.0.2 : jump p_abc",
 		"sessmark { 10.250.0.2 : 0x76670001 }", "rule add priority 15011 fwmark 0x76670001 lookup 15101",
-		"rule add priority 15251 fwmark 0x76670001 lookup 15301", "route replace default dev wan2 table 15301", `"wan2"`,
+		"rule add priority 15251 fwmark 0x76670001 lookup 15301", "route replace default dev wan2 table 15301",
 		"priority 15250 fwmark 0x76670000/0xffff0000 lookup main suppress_prefixlength 0",
 		"route replace 10.6.0.0/16 dev gp-dc1 table 15101"} {
 		if !strings.Contains(all, want) {
@@ -93,13 +93,13 @@ func TestScripts(t *testing.T) {
 }
 
 func TestTunnelExit(t *testing.T) {
-	m := newFW(t, &fakePlanner{}, Options{EgressIface: "eth0"})
+	m := newFW(t, &fakePlanner{}, Options{})
 	_ = m.AddSession(Session{IP: netip.MustParseAddr("10.250.0.9"), Profile: "rp-x", Allow: []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}, Key: "u", Policy: "dc1"})
 	all := strings.Join(m.Log, "\n")
 	if !strings.Contains(all, "route replace default dev gp-dc1 table 15301") {
 		t.Fatalf("tunnel exit route missing:\n%s", all)
 	}
-	if strings.Contains(all, `"gp-dc1"`) {
+	if !strings.Contains(all, `ip saddr @pools ip daddr != @pools oifname != "gp-*" counter masquerade`) {
 		t.Fatal("tunnel interfaces must not be masqueraded by nftables (the mesh node NATs them)")
 	}
 	// The host as exit: no default route of the set, the host's.
@@ -241,5 +241,41 @@ func TestLocalNetworks(t *testing.T) {
 	}
 	if strings.Contains(all, "local_nets { 0.0.0.0/0") || strings.Contains(all, ", 0.0.0.0/0 }") {
 		t.Error("0.0.0.0/0 is never a local network")
+	}
+}
+
+// Routed sources keep their addresses towards this site's own networks
+// (before any masquerade); other nodes' listed sources are routed into
+// their interfaces in the main table, and taken away when they go.
+func TestRoutedSources(t *testing.T) {
+	routes := []Allowance{{Dev: "gp-vpn-test", Prefix: netip.MustParsePrefix("10.250.0.0/18")}, {Dev: "gp-vpn-test2", Prefix: netip.MustParsePrefix("10.221.0.0/24")}}
+	m := New(Options{Pools: []netip.Prefix{netip.MustParsePrefix("10.242.0.0/20")}, DryRun: true,
+		LocalNetworks: func() []netip.Prefix { return []netip.Prefix{netip.MustParsePrefix("10.210.0.0/24")} },
+		RoutedSources: func() []netip.Prefix {
+			return []netip.Prefix{netip.MustParsePrefix("10.250.0.0/16"), netip.MustParsePrefix("10.221.0.0/24")}
+		},
+		SourceRoutes: func() []Allowance { return routes },
+	})
+	_ = m.Init()
+	all := strings.Join(m.Log, "\n")
+	keep := `ip saddr @routed_src ip daddr @local_nets oifname != "gp-*" counter name routed_kept accept`
+	masq := `ip saddr @pools ip daddr != @pools oifname != "gp-*" counter masquerade`
+	for _, want := range []string{keep, masq, "add element inet vpngw routed_src { 10.250.0.0/16, 10.221.0.0/24 }",
+		"route replace 10.221.0.0/24 dev gp-vpn-test2 metric 7667 proto 118", "route replace 10.250.0.0/18 dev gp-vpn-test metric 7667 proto 118"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("missing %q in:\n%s", want, all)
+		}
+	}
+	if strings.Index(all, keep) > strings.Index(all, masq) {
+		t.Error("routed sources must be accepted before they are masqueraded")
+	}
+	routes = routes[1:]
+	n := len(m.Log)
+	m.Reconcile()
+	if l := logSince(m, n); !strings.Contains(l, "route del 10.250.0.0/18 metric 7667 proto 118") {
+		t.Errorf("a route no longer wanted must go:\n%s", l)
+	}
+	if got := m.SourceRoutes(); len(got) != 1 || got[netip.MustParsePrefix("10.221.0.0/24")] != "gp-vpn-test2" {
+		t.Errorf("installed: %v", got)
 	}
 }

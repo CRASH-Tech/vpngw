@@ -78,7 +78,6 @@ var Defs = []Def{
 	{Key: "EMERGENCY_DOMAINS", Group: "Admin", Help: "Domains the administrator reaches through EMERGENCY_GATEWAY (like vpnDomains)."},
 
 	{Key: "VPN_POOLS", Default: DefaultPools, Group: "Network", Restart: true, Help: "Client address ranges: one for all protocols, or per protocol with several each (anyconnect=10.250.0.0/24 10.250.3.0/24, openvpn=10.250.1.0/24); the next range is used when one is full. An IdP group's vpnPool takes precedence."},
-	{Key: "VPN_EGRESS_IFACE", Group: "Network", Help: "NAT interface. Empty: default route."},
 	{Key: "VPN_DOMAIN_POOL", Default: "198.18.0.0/16", Group: "Network", Restart: true, Help: "Addresses the gateway's DNS gives to vpnDomains names; the first one is the DNS server."},
 	{Key: "VPN_DNS", Group: "Network", Help: "DNS servers for clients without group DNS."},
 	{Key: "VPN_DNS_DOMAIN", Group: "Network", Help: "DNS search domain."},
@@ -103,6 +102,7 @@ var Defs = []Def{
 	{Key: "TUNNEL_ADDRESS", Group: "Tunnels", Restart: true, Help: "This node's overlay address, unique in the mesh: clients' traffic reaches other nodes from it. Empty: 10.255.x.y derived from the node key."},
 	{Key: "TUNNEL_EXPORTS", Group: "Tunnels", Help: "Networks this node offers to the mesh (its LANs); 0.0.0.0/0 makes it an internet exit. Other nodes route them here."},
 	{Key: "TUNNEL_EXPORT_ACL", Group: "Tunnels", Help: "Nodes (names or public keys) that may use TUNNEL_EXPORTS. Empty: every node of the mesh."},
+	{Key: "ROUTED_SOURCES", Group: "Tunnels", Help: "Sources that reach this node's networks with their own addresses (no NAT): other nodes' VPN pools or routed hosts, this node's own pools. The LAN routes them back to this node. Everything else, and the internet always, is translated."},
 	{Key: "TUNNEL_LISTEN", Group: "Tunnels", Restart: true, Help: "Accept sites on host:port, several allowed: 0.0.0.0:444, tls://0.0.0.0:8444. Empty: connect out only."},
 	{Key: "TUNNEL_PUBLIC_ENDPOINTS", Group: "Tunnels", Help: "How other sites reach this node, for their settings: host:port, tls://host2:port. Empty: VPN_HOSTNAME with the TUNNEL_LISTEN ports."},
 	{Key: "TUNNEL_TRANSPORT", Default: "udp", Group: "Tunnels", Restart: true, Help: "udp, aead or tls: for addresses written without one."},
@@ -274,10 +274,13 @@ func Validate(d *Def, v string) error {
 		_, err := ParsePools(v)
 		return err
 	}
-	if d.Key == "TUNNEL_TRANSIT_SOURCES" || d.Key == "TUNNEL_LOCAL_NETWORKS" || d.Key == "METRICS_ALLOWED_NETWORKS" {
+	if d.Key == "TUNNEL_TRANSIT_SOURCES" || d.Key == "TUNNEL_LOCAL_NETWORKS" || d.Key == "METRICS_ALLOWED_NETWORKS" || d.Key == "ROUTED_SOURCES" {
 		for _, item := range SplitList(v) {
 			if p, err := netip.ParsePrefix(item); err != nil || !p.Addr().Is4() {
 				return fmt.Errorf("%q: need IPv4 CIDRs", item)
+			}
+			if p, _ := netip.ParsePrefix(item); d.Key == "ROUTED_SOURCES" && p.Bits() < 8 {
+				return fmt.Errorf("%q: a source range, /8 or longer (the internet is always translated)", item)
 			}
 		}
 		return nil
@@ -429,7 +432,7 @@ func SplitList(s string) []string {
 // settingPrefixes are the first words of setting names: an unknown
 // variable starting with one of them is most likely a typo.
 var settingPrefixes = []string{"VPN_", "OIDC_", "TUNNEL_", "OPENVPN_", "IKEV2_", "ANYCONNECT_", "PORTAL_", "EMERGENCY_",
-	"ACME_", "TLS_", "ADMIN_", "AUTH_", "ENABLE_", "SESSION_", "METRICS_", "NODE_"}
+	"ACME_", "TLS_", "ADMIN_", "AUTH_", "ENABLE_", "SESSION_", "METRICS_", "NODE_", "ROUTED_"}
 
 // CheckEnv validates the environment: every setting's value, and unknown
 // variables that look like settings. Tunnel peers (TUNNEL_PEER_*) are
@@ -794,6 +797,18 @@ func (c *Config) Endpoints() []Endpoint {
 
 // TransitSources returns TUNNEL_TRANSIT_SOURCES.
 func (c *Config) TransitSources() []netip.Prefix { return c.prefixes("TUNNEL_TRANSIT_SOURCES") }
+
+// ValidateSetting checks a value of a known setting.
+func ValidateSetting(key, value string) error {
+	d, ok := defIndex[key]
+	if !ok {
+		return fmt.Errorf("unknown setting %s", key)
+	}
+	return Validate(d, value)
+}
+
+// RoutedSources returns ROUTED_SOURCES.
+func (c *Config) RoutedSources() []netip.Prefix { return c.prefixes("ROUTED_SOURCES") }
 
 // MetricsNetworks returns METRICS_ALLOWED_NETWORKS.
 func (c *Config) MetricsNetworks() []netip.Prefix { return c.prefixes("METRICS_ALLOWED_NETWORKS") }

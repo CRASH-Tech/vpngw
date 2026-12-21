@@ -31,7 +31,13 @@
       <label for="ex-acl" class="mt-8">For nodes</label>
       <input id="ex-acl" name="acl" value="{{$d.ACL}}" placeholder="every node of the mesh"{{if $d.ACLFixed}} disabled title="Set in the environment (TUNNEL_EXPORT_ACL)"{{end}}>
       <p class="hint">Names or public keys; empty = every node.</p>
-      {{if and $d.ExportsFixed $d.ACLFixed}}<p class="faint">Set in the environment.</p>{{else}}<button class="btn small mt-8">Apply</button>{{end}}
+      <label for="ex-routed" class="mt-8">Routed sources (no NAT)</label>
+      <input id="ex-routed" name="routed" value="{{$d.Routed}}" placeholder="none: everything is translated"{{if $d.RoutedFixed}} disabled title="Set in the environment (ROUTED_SOURCES)"{{end}}>
+      <p class="hint">VPN pools or routed hosts (of any node, this one included) that reach this node's networks with their own addresses (ROUTED_SOURCES). The LAN must route them back here; the internet is always translated.</p>
+      {{if $d.Routed}}{{range $d.LANRoutes}}<p class="mt-4">LAN routers{{range .Networks}} <span class="mono">{{.}}</span>{{end}} need: <span class="mono">{{range $i, $s := .Sources}}{{if $i}}, {{end}}{{$s}}{{end}} via {{.Via}}</span> <span class="faint">({{.Dev}})</span></p>{{end}}
+      {{range $d.SourceRoutes}}<p class="faint mono mt-4">{{.Prefix}} → {{.Dev}} (node {{.Node}})</p>{{end}}
+      {{range $d.RoutedProblems}}<div class="alert bad mt-8">{{.}}</div>{{end}}{{end}}
+      {{if and $d.ExportsFixed $d.ACLFixed $d.RoutedFixed}}<p class="faint">Set in the environment.</p>{{else}}<button class="btn small mt-8">Apply</button>{{end}}
     </form>
     <h3 class="mt-16">Internet for routed hosts</h3>
     <p class="faint">{{if $d.TransitSources}}<span class="mono">{{$d.TransitSources}}</span> reach the internet via:{{else}}Set TUNNEL_TRANSIT_SOURCES to route hosts through this node.{{end}}</p>

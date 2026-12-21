@@ -112,22 +112,21 @@ func (n *Node) makeRecord(now time.Time, links []RecordLink) selfRecord {
 	exports := slices.Clone(n.exports)
 	acl := slices.Clone(n.acl)
 	public := slices.Clone(n.public)
+	src := n.sources
 	n.expMu.Unlock()
 	r := Record{Key: n.PublicKey().String(), Name: n.cfg.Name, Seq: now.UnixNano(), Addr: n.cfg.Address.Addr().String(),
-		Version: n.cfg.Version, Links: links, ACL: acl, Public: public}
-	for _, e := range exports {
-		r.Exports = append(r.Exports, e.String())
-	}
+		Version: n.cfg.Version, Links: links, ACL: acl, Public: public,
+		Exports: prefixStrings(exports), Pools: prefixStrings(src.Pools), Transit: prefixStrings(src.Transit), Routed: prefixStrings(src.Routed)}
 	if ses := n.sessions.Load(); ses > 0 {
 		r.Stats = &RecordSummary{Sessions: int(ses)}
 	}
-	// What changes routing elsewhere: which links, exports, ACL. RTT and
-	// counters go out with the periodic refresh.
+	// What changes routing elsewhere: which links, exports, ACL, sources.
+	// RTT and counters go out with the periodic refresh.
 	var sig strings.Builder
 	for _, l := range links {
 		fmt.Fprintf(&sig, "%s/%s/%d;", l.Key, l.State, l.MTU)
 	}
-	fmt.Fprintf(&sig, "|%v|%v|%v", r.Exports, r.ACL, r.Public)
+	fmt.Fprintf(&sig, "|%v|%v|%v|%v|%v|%v", r.Exports, r.ACL, r.Public, r.Pools, r.Transit, r.Routed)
 	raw, _ := json.Marshal(r)
 	return selfRecord{rec: r, raw: raw, sig: sig.String()}
 }
@@ -302,6 +301,8 @@ func (n *Node) syncRemotes(recs map[keys.PublicKey]lsEntry, routes map[keys.Publ
 			if a, err := netip.ParseAddr(e.rec.Addr); err == nil && a.Is4() {
 				r.addr.Store(u32(a.As4()))
 			}
+			routed := e.rec.sources().Routed
+			r.routed.Store(&routed)
 		}
 		if a := r.addr.Load(); a != 0 {
 			next.byAddr[a] = r
@@ -346,7 +347,8 @@ func (n *Node) routingSig() string {
 	ks := make([]string, 0, len(set.byKey))
 	for k, r := range set.byKey {
 		e, _ := n.db.get(k)
-		ks = append(ks, fmt.Sprintf("%s=%s/%v/%v/%v", r.name, r.iface, r.rt.Load() != nil, e.rec.Exports, e.rec.ACL))
+		ks = append(ks, fmt.Sprintf("%s=%s/%v/%v/%v/%v/%v/%v", r.name, r.iface, r.rt.Load() != nil, e.rec.Exports, e.rec.ACL,
+			e.rec.Pools, e.rec.Transit, e.rec.Routed))
 	}
 	sort.Strings(ks)
 	b.WriteString(strings.Join(ks, ";"))
@@ -358,6 +360,19 @@ func trunc(s string, n int) string {
 		return s[:n]
 	}
 	return s
+}
+
+// SetSources changes the ranges this node announces (its pools, routed
+// hosts and the sources it takes untranslated) and floods the new record.
+func (n *Node) SetSources(s Sources) {
+	n.expMu.Lock()
+	n.sources = cloneSources(s)
+	n.expMu.Unlock()
+	n.kick()
+}
+
+func cloneSources(s Sources) Sources {
+	return Sources{Pools: slices.Clone(s.Pools), Transit: slices.Clone(s.Transit), Routed: slices.Clone(s.Routed)}
 }
 
 // SetExports changes what this node offers to the mesh and who may use it,

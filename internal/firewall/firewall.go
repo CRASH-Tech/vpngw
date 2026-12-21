@@ -16,7 +16,6 @@ import (
 	"os"
 	"os/exec"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -30,7 +29,6 @@ const (
 // Options configure the firewall.
 type Options struct {
 	Pools          []netip.Prefix
-	EgressIface    string // empty: interface of the default route
 	ClientToClient bool
 	DockerCompat   bool
 	DryRun         bool // print scripts instead of running nft/ip (tests)
@@ -49,6 +47,13 @@ type Options struct {
 	// Allowances returns what each tunnel interface may reach through this
 	// node (masqueraded); other new connections from tunnels are dropped.
 	Allowances func() []Allowance
+	// RoutedSources returns the sources that reach this site's own
+	// networks (LocalNetworks) with their own addresses (ROUTED_SOURCES):
+	// neither VPN clients nor traffic from tunnels are translated for them.
+	RoutedSources func() []netip.Prefix
+	// SourceRoutes returns where routed sources of other nodes are routed
+	// (the main table, into their tunnel interface).
+	SourceRoutes func() []Allowance
 	// DomainPool holds the addresses the domain proxy's DNS gives out;
 	// connections to them are translated to the real addresses (MapDomain).
 	// DNSServer (in the pool) port 53 goes to the local DNSPort.
@@ -83,14 +88,13 @@ type sessState struct {
 type Manager struct {
 	mu         sync.Mutex
 	opt        Options
-	egress     string
 	profiles   map[string]*profileState
 	sessions   map[netip.Addr]*sessState
 	sets       map[string]*routeSet               // route sets by key
 	hostSets   [buckets]*routeSet                 // routed hosts' buckets
 	domSets    [buckets]*routeSet                 // their domain proxy connections (nil: hostSets)
 	moves      uint64                             // clients moved to another exit
-	natSig     string                             // interfaces NATed now
+	srcRoutes  map[netip.Prefix]string            // routed sources of other nodes → interface (main table)
 	replies    map[string]int                     // tunnel interface → reply table index
 	transitSig string                             // transit sources applied to DOCKER-USER
 	domainNAT  map[netip.Addr]netip.Addr          // domain pool address → real address
@@ -133,28 +137,6 @@ func (m *Manager) nft(script string) error {
 	return err
 }
 
-// EgressIface returns the interface used for NAT.
-func (m *Manager) EgressIface() string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.egress
-}
-
-// DefaultRouteIface returns the interface of the IPv4 default route.
-func DefaultRouteIface() string {
-	out, err := exec.Command("ip", "-j", "-4", "route", "show", "default").Output()
-	if err != nil {
-		return ""
-	}
-	var routes []struct {
-		Dev string `json:"dev"`
-	}
-	if json.Unmarshal(out, &routes) != nil || len(routes) == 0 {
-		return ""
-	}
-	return routes[0].Dev
-}
-
 func setElems(ps []netip.Prefix) string {
 	s := make([]string, len(ps))
 	for i, p := range ps {
@@ -177,14 +159,9 @@ func (m *Manager) Init() error {
 			}
 		}
 	}
-	m.egress = m.opt.EgressIface
-	if m.egress == "" && !m.opt.DryRun {
-		m.egress = DefaultRouteIface()
-	}
 	m.profiles = map[string]*profileState{}
 	m.sessions = map[netip.Addr]*sessState{}
 	m.hostSets, m.domSets = [buckets]*routeSet{}, [buckets]*routeSet{}
-	m.natSig = "-"
 	m.domainNAT = map[netip.Addr]netip.Addr{}
 	m.grants = map[netip.Addr]map[netip.Addr]bool{}
 	m.transitSig = "-"
@@ -200,36 +177,6 @@ func (m *Manager) Init() error {
 		m.dockerCompat()
 	}
 	return nil
-}
-
-func (m *Manager) natIfaces() []string {
-	set := map[string]bool{}
-	if m.egress != "" {
-		set[m.egress] = true
-	}
-	for _, s := range m.sets {
-		for _, r := range s.routes {
-			// Tunnels translate clients themselves; next hops by IP leave
-			// through an interface that is NATed anyway or routes the pools.
-			if r.Prefix.Bits() == 0 && !r.Tunnel && !r.Host && !r.Drop && !r.Via.IsValid() && r.Dev != "" {
-				set[r.Dev] = true
-			}
-		}
-	}
-	out := make([]string, 0, len(set))
-	for k := range set {
-		out = append(out, fmt.Sprintf("%q", k))
-	}
-	sort.Strings(out)
-	return out
-}
-
-func (m *Manager) postroutingRule() string {
-	ifs := m.natIfaces()
-	if len(ifs) == 0 {
-		return "ip saddr @pools ip daddr != @pools counter masquerade"
-	}
-	return fmt.Sprintf("ip saddr @pools ip daddr != @pools oifname { %s } counter masquerade", strings.Join(ifs, ", "))
 }
 
 // forwardRules filter forwarded traffic: VPN clients see only their
@@ -315,9 +262,16 @@ func (m *Manager) inputRules() []string {
 	)
 }
 
+// postroutingRules translate what leaves this host: VPN clients towards
+// anything but other clients and the tunnels (the mesh node translates
+// those itself, unless the other node takes them as they are), and what
+// sites reach through this node. Routed sources (ROUTED_SOURCES) keep
+// their addresses towards this site's own networks; the internet is always
+// translated.
 func (m *Manager) postroutingRules() []string {
 	return []string{
-		m.postroutingRule(),
+		`ip saddr @routed_src ip daddr @local_nets oifname != "gp-*" counter name routed_kept accept`,
+		`ip saddr @pools ip daddr != @pools oifname != "gp-*" counter masquerade`,
 		`iifname "gp-*" oifname != "gp-*" iifname . ip daddr @site_allow counter masquerade`,
 	}
 }
@@ -336,6 +290,7 @@ table inet %[1]s {
 	counter tunnel_in_dropped { }
 	counter domain_unmapped { }
 	counter local_dropped { }
+	counter routed_kept { }
 	set pools { type ipv4_addr; flags interval; elements = { %[2]s } }
 	set domain_pool { type ipv4_addr; flags interval;%[6]s }
 	map domain_nat { type ipv4_addr : ipv4_addr; }
@@ -348,6 +303,7 @@ table inet %[1]s {
 	map transit_bucket { type mark : mark; }
 	map transit_dom_bucket { type mark : mark; }
 	set local_nets { type ipv4_addr; flags interval; auto-merge; }
+	set routed_src { type ipv4_addr; flags interval; auto-merge; }
 %[9]s	chain forward {
 		type filter hook forward priority filter - 10; policy accept;
 %[3]s
@@ -380,16 +336,12 @@ func domainPoolElems(p netip.Prefix) string {
 	return " elements = { " + p.String() + " };"
 }
 
-// Reconfigure updates NAT and client-to-client settings without touching sessions.
-func (m *Manager) Reconfigure(egress string, c2c bool) error {
+// Reconfigure updates the client-to-client setting without touching sessions.
+func (m *Manager) Reconfigure(c2c bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.opt.EgressIface, m.opt.ClientToClient = egress, c2c
-	m.egress = egress
-	if m.egress == "" && !m.opt.DryRun {
-		m.egress = DefaultRouteIface()
-	}
-	return m.nft(m.chainScript("forward", m.forwardRules()) + m.postroutingScript())
+	m.opt.ClientToClient = c2c
+	return m.nft(m.chainScript("forward", m.forwardRules()))
 }
 
 func (m *Manager) chainScript(chain string, rules []string) string {
@@ -399,10 +351,6 @@ func (m *Manager) chainScript(chain string, rules []string) string {
 		fmt.Fprintf(&b, "add rule inet %s %s %s\n", table, chain, r)
 	}
 	return b.String()
-}
-
-func (m *Manager) postroutingScript() string {
-	return m.chainScript("postrouting", m.postroutingRules())
 }
 
 // Session describes one client address in the firewall.
@@ -444,7 +392,6 @@ func (m *Manager) AddSession(s Session) error {
 	}
 	m.sessions[s.IP] = st
 	m.removeSets(m.usedSets())
-	m.natSync()
 	return nil
 }
 

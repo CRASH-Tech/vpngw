@@ -1,26 +1,28 @@
 # Client addresses, NAT and routed sources — design
 
-Status: planned (stages N1–N3 in [rework.md](rework.md)).
+Status: N1 (pools) and N2 (routed sources) done; N3 planned (stages in
+[rework.md](rework.md)).
 
 ## Why
 
-Today every packet that crosses the mesh is translated twice: the source node
-rewrites clients to its overlay address (`internal/mesh/nat`), the exporting
-node masquerades them to its LAN address. Servers behind a site see only that
-site's gateway, never the user or the routed host. In production some
-clients must reach some networks with their own addresses.
+Before N2 every packet that crossed the mesh was translated twice: the source
+node rewrites clients to its overlay address (`internal/mesh/nat`), the
+exporting node masquerades them to its LAN address. Servers behind a site
+saw only that site's gateway, never the user or the routed host. In
+production some clients must reach some networks with their own addresses.
 
-Where NAT happens now:
+Where NAT happens (since N2):
 
-| Traffic | Now |
+| Traffic | NAT |
 |---|---|
-| VPN client → internet or LAN via the egress interface | masquerade (`postrouting`, `natIfaces`) |
-| VPN client → a LAN on another interface of the host | **no NAT**, silently: that LAN needs a route back to the pools |
-| VPN client → `vpnGateway` on a plain interface | masquerade |
-| client or routed host → another node | userspace NAT to this node's overlay address, always |
-| exporting node: from `gp-*` into its networks | masquerade to its LAN address |
+| VPN client → anything but other clients, on any interface but the tunnels | masquerade (`postrouting`), unless the source is in this node's `ROUTED_SOURCES` and the destination is one of its own networks; the internet always |
+| client or routed host → another node | userspace NAT to this node's overlay address, unless that node lists the source in its `ROUTED_SOURCES` |
+| exporting node: from `gp-*` into its networks | masquerade to its LAN address, unless it lists the source (not for the internet) |
 | routed hosts → internet via the host's default gateway | not translated by vpngw (the host or an upstream router must) |
 | domain proxy | DNAT from `VPN_DOMAIN_POOL` to the real address |
+
+`VPN_EGRESS_IFACE` is gone: the silent no-NAT towards a LAN on another
+interface went with it.
 
 ## Pools
 
@@ -99,6 +101,8 @@ per daemon subnet:
 
 ## Routed sources (no NAT)
 
+Done in N2; the operator's view is in [tunnels.md](tunnels.md#routed-sources-no-nat).
+
 Only the **destination** decides, because only there is it known which source
 ranges the network administrator routed back:
 
@@ -131,6 +135,14 @@ ROUTED_SOURCES="10.241.0.0/16 10.221.0.0/24"   # on the node whose LAN routes th
    unless allowed later).
 5. Problems: a listed range announced by two nodes (the LAN router can route
    it to one place only); a listed range nobody announces (a typo).
+
+Implementation: records carry `p` (pools in use), `ts` (transit sources) and
+`rs` (routed sources); the source node's `remote` skips `nat.Out`/`nat.In`
+for addresses in the destination's `rs`; the destination's firewall has the
+set `routed_src` and accepts `ip saddr @routed_src ip daddr @local_nets` in
+`postrouting` before any masquerade; routes of other nodes' listed ranges
+go to the main table with metric 7667 and protocol 118 (flushed at start and
+stop).
 
 ### Trace and pages
 

@@ -33,6 +33,7 @@ type Node struct {
 	exports []netip.Prefix
 	acl     []string
 	public  []string
+	sources Sources
 
 	transit atomic.Uint64 // bytes passed on for other nodes
 	dropped atomic.Uint64 // frames without a way on
@@ -77,7 +78,8 @@ func New(cfg Config, peers []PeerConfig) (*Node, error) {
 		return nil, err
 	}
 	n := &Node{cfg: cfg, tunIP: cfg.Address.Addr().As4(), db: newLSDB(), kickc: make(chan struct{}, 1),
-		exports: slices.Clone(cfg.Exports), acl: slices.Clone(cfg.ACL), public: slices.Clone(cfg.Public)}
+		exports: slices.Clone(cfg.Exports), acl: slices.Clone(cfg.ACL), public: slices.Clone(cfg.Public),
+		sources: cloneSources(cfg.Sources)}
 	if cfg.LogConns {
 		n.flows = flowlog.New(cfg.Logf)
 	}

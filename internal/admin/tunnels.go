@@ -106,6 +106,11 @@ func (a *Admin) renderTunnels(w http.ResponseWriter, r *http.Request, status int
 	data["ExitClients"] = clients
 	data["Exports"], data["ACL"] = prefixesString(t.Exports()), strings.Join(t.ACL(), " ")
 	_, data["ExportsFixed"] = a.Cfg.EnvValue("TUNNEL_EXPORTS")
+	data["Routed"] = prefixesString(a.Cfg.RoutedSources())
+	_, data["RoutedFixed"] = a.Cfg.EnvValue("ROUTED_SOURCES")
+	data["RoutedProblems"] = t.RoutedProblems()
+	data["SourceRoutes"] = t.SourceRoutes()
+	data["LANRoutes"] = t.LANRoutes(a.Hooks.HostSource)
 	_, data["ACLFixed"] = a.Cfg.EnvValue("TUNNEL_EXPORT_ACL")
 	if gw := a.Cfg.Str("TUNNEL_TRANSIT_GATEWAY"); gw != "" {
 		data["TransitGatewayInfo"] = a.gatewayInfo(gw)
@@ -346,8 +351,13 @@ func (a *Admin) tunnelExports(w http.ResponseWriter, r *http.Request) {
 	}
 	exports := strings.Join(config.SplitList(r.FormValue("exports")), " ")
 	acl := strings.Join(config.SplitList(r.FormValue("acl")), " ")
+	routed := strings.Join(config.SplitList(r.FormValue("routed")), " ")
 	if _, err := tunnels.ParseExports(exports, a.pools()); err != nil {
 		back("bad", "Networks not saved: "+err.Error())
+		return
+	}
+	if err := config.ValidateSetting("ROUTED_SOURCES", routed); err != nil {
+		back("bad", "Routed sources not saved: "+err.Error())
 		return
 	}
 	changes := map[string]*string{}
@@ -356,6 +366,9 @@ func (a *Admin) tunnelExports(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, env := a.Cfg.EnvValue("TUNNEL_EXPORT_ACL"); !env {
 		changes["TUNNEL_EXPORT_ACL"] = &acl
+	}
+	if _, env := a.Cfg.EnvValue("ROUTED_SOURCES"); !env && r.Form.Has("routed") {
+		changes["ROUTED_SOURCES"] = &routed
 	}
 	for k, v := range changes {
 		if err := a.Store.SetSetting(k, v, a.actor(r)); err != nil {
@@ -367,7 +380,7 @@ func (a *Admin) tunnelExports(w http.ResponseWriter, r *http.Request) {
 		back("bad", err.Error())
 		return
 	}
-	a.Core.Audit("info", "admin.tunnels", a.actor(r), "", "", portal.ClientIP(r), fmt.Sprintf("exports %q, for %q", exports, acl))
+	a.Core.Audit("info", "admin.tunnels", a.actor(r), "", "", portal.ClientIP(r), fmt.Sprintf("exports %q, for %q, routed sources %q", exports, acl, routed))
 	back("ok", "The mesh is told what this node offers.")
 }
 

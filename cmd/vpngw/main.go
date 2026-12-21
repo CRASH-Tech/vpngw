@@ -284,7 +284,7 @@ func run() error {
 	if domainPool.IsValid() {
 		dnsPort = dnsproxy.Port
 	}
-	fw := firewall.New(firewall.Options{Pools: prefixes(cfg), EgressIface: cfg.Str("VPN_EGRESS_IFACE"),
+	fw := firewall.New(firewall.Options{Pools: prefixes(cfg),
 		DomainPool: domainPool, DNSServer: domainDNS, DNSPort: dnsPort,
 		ClientToClient: cfg.Bool("CLIENT_TO_CLIENT"), DockerCompat: cfg.Bool("DOCKER_COMPAT"),
 		Planner:        func() firewall.Planner { return newExitPlanner(tun.Planner()) },
@@ -311,13 +311,23 @@ func run() error {
 			}
 			return out
 		},
+		// Sources that keep their addresses here, and where those of
+		// other nodes are routed back.
+		RoutedSources: cfg.RoutedSources,
+		SourceRoutes: func() []firewall.Allowance {
+			var out []firewall.Allowance
+			for _, r := range tun.SourceRoutes() {
+				out = append(out, firewall.Allowance{Dev: r.Dev, Prefix: r.Prefix})
+			}
+			return out
+		},
 	})
 	tun.OnChange = fw.Reconcile
 	if err := fw.Init(); err != nil {
 		return fmt.Errorf("firewall: %w", err)
 	}
 	defer fw.Shutdown()
-	slog.Info("firewall ready", "egress", fw.EgressIface())
+	slog.Info("firewall ready")
 
 	oc := oidc.New(oidc.Config{
 		Issuer: cfg.Str("OIDC_ISSUER"), ClientID: cfg.Str("OIDC_CLIENT_ID"), ClientSecret: cfg.Str("OIDC_CLIENT_SECRET"),
@@ -338,6 +348,18 @@ func run() error {
 
 	c := core.New(cfg, st, master, box, oc, fw)
 	c.PoolConflict = func(p netip.Prefix) error { return poolConflict(cfg, tun, p) }
+	// The mesh learns this gateway's client ranges in use (other nodes
+	// route them back here when they take them untranslated).
+	if vpn {
+		tun.Pools = c.IPAM.InUse
+		firewallPools := c.IPAM.OnChange
+		c.IPAM.OnChange = func() {
+			if firewallPools != nil {
+				firewallPools()
+			}
+			tun.ApplySources()
+		}
+	}
 	tun.Audit = func(level, msg string) { c.Audit(level, "tunnels", "mesh", "", "", "", msg) }
 	tun.LocalSessions = func() []tunnels.MeshSession {
 		var out []tunnels.MeshSession
@@ -565,11 +587,11 @@ func run() error {
 				// then hold their clients off this one for the failback hold.
 				continue
 			case "TUNNEL_TRANSIT_SOURCES", "TUNNEL_TRANSIT_GATEWAY", "TUNNEL_LOCAL_NETWORKS", "TUNNEL_TRANSIT_DOMAINS_GATEWAY",
-				"TUNNEL_POLICY", "TUNNEL_FAILBACK_HOLD":
+				"TUNNEL_POLICY", "TUNNEL_FAILBACK_HOLD", "ROUTED_SOURCES":
 				fw.Reconcile()
 				continue
-			case "CLIENT_TO_CLIENT", "VPN_EGRESS_IFACE":
-				if err := fw.Reconfigure(cfg.Str("VPN_EGRESS_IFACE"), cfg.Bool("CLIENT_TO_CLIENT")); err != nil {
+			case "CLIENT_TO_CLIENT":
+				if err := fw.Reconfigure(cfg.Bool("CLIENT_TO_CLIENT")); err != nil {
 					slog.Error("firewall reconfigure", "err", err)
 				}
 			case "OPENVPN_PORT", "OPENVPN_PROTO", "OPENVPN_MTU":
@@ -616,7 +638,7 @@ func run() error {
 		FirewallCounters: fw.Counters,
 		FirewallRuleset:  fw.Ruleset,
 		Gateways:         fw.GatewayStatus,
-		EgressIface:      fw.EgressIface,
+		HostSource:       fw.HostSource,
 		StrongswanConns:  strongswanConns(sw),
 		Tunnels:          tun,
 		DomainMappings: func() []dnsproxy.Mapping {

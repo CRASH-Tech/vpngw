@@ -3,6 +3,7 @@ package mesh
 import (
 	"encoding/binary"
 	"errors"
+	"net/netip"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -19,7 +20,8 @@ const frameTTL = 16
 // remote is another node of the mesh as a destination: a neighbour or a node
 // further away. It has a TUN of its own: what the host routes into it goes
 // to that node, wherever it is, and what the node sends comes out of it.
-// Clients' traffic to it leaves with this node's overlay address (NAT).
+// Clients' traffic to it leaves with this node's overlay address (NAT),
+// except from the sources it takes untranslated (its ROUTED_SOURCES).
 type remote struct {
 	key   keys.PublicKey
 	name  string
@@ -31,6 +33,9 @@ type remote struct {
 	mss  atomic.Uint32
 	nat  *nat.Table
 	rt   atomic.Pointer[routeState] // nil: unreachable
+	// routed are the sources it takes with their own addresses (from its
+	// record): no NAT for them, either way.
+	routed atomic.Pointer[[]netip.Prefix]
 
 	rx, tx atomic.Uint64 // bytes from and to it (end to end)
 
@@ -52,6 +57,22 @@ func newRemote(key keys.PublicKey, name, iface string, tunIP [4]byte, logf func(
 	r := &remote{key: key, name: name, iface: iface, nat: nat.New(tunIP)}
 	r.nat.Warn = func(msg string) { logf("[%s] warning: %s", name, msg) }
 	return r
+}
+
+// untranslated reports whether a client address reaches the remote with its
+// own address (the remote lists it in its routed sources).
+func (r *remote) untranslated(a [4]byte) bool {
+	ps := r.routed.Load()
+	if ps == nil {
+		return false
+	}
+	addr := netip.AddrFrom4(a)
+	for _, p := range *ps {
+		if p.Contains(addr) {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *remote) device() Device {
@@ -127,8 +148,9 @@ func (n *Node) send(r *remote, pkt []byte) {
 	if l == nil {
 		return
 	}
-	// Clients' traffic leaves with this node's overlay address.
-	if !r.nat.Out(pkt) {
+	// Clients' traffic leaves with this node's overlay address, unless the
+	// remote takes the source as it is.
+	if !r.untranslated([4]byte(pkt[12:16])) && !r.nat.Out(pkt) {
 		return
 	}
 	ipx.ClampMSS(pkt, uint16(r.mss.Load()))
@@ -190,7 +212,9 @@ func (n *Node) deliver(r *remote, pkt []byte) {
 		return
 	}
 	r.rx.Add(uint64(len(pkt)))
-	r.nat.In(pkt)
+	if !r.untranslated([4]byte(pkt[16:20])) {
+		r.nat.In(pkt)
+	}
 	dev := r.device()
 	if dev == nil {
 		return // the interface could not be created (logged)

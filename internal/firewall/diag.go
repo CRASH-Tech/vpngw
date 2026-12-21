@@ -157,3 +157,22 @@ func (m *Manager) HostRoute(dst netip.Addr) HostRoute {
 	}
 	return h
 }
+
+// HostSource returns the interface and the host's own address it uses
+// towards dst (ip route get, no marks): what a router on that LAN routes
+// back to.
+func (m *Manager) HostSource(dst netip.Addr) (string, netip.Addr) {
+	out, err := m.run(context.Background(), "ip", "", "-j", "-4", "route", "get", dst.String())
+	if err != nil {
+		return "", netip.Addr{}
+	}
+	var rs []struct {
+		Dev     string `json:"dev"`
+		PrefSrc string `json:"prefsrc"`
+	}
+	if json.Unmarshal([]byte(out), &rs) != nil || len(rs) == 0 {
+		return "", netip.Addr{}
+	}
+	src, _ := netip.ParseAddr(rs[0].PrefSrc)
+	return rs[0].Dev, src
+}

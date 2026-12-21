@@ -364,7 +364,7 @@ func (m *Manager) sync() {
 		m.hostSets, m.domSets = hostSets, domSets
 	}
 	m.removeSets(m.usedSets())
-	m.natSync()
+	m.syncSourceRoutes()
 }
 
 // usedSets returns the sets clients are marked with now.
@@ -388,18 +388,6 @@ func (m *Manager) transitSources() []netip.Prefix {
 	return m.opt.TransitSources()
 }
 
-// natSync masquerades clients leaving through interfaces a vpnGateway
-// names (not tunnels: the mesh node translates those itself).
-func (m *Manager) natSync() {
-	sig := strings.Join(m.natIfaces(), ",")
-	if sig == m.natSig {
-		return
-	}
-	if m.nft(m.postroutingScript()) == nil {
-		m.natSig = sig
-	}
-}
-
 // transitScript sets the transit sources, what sites may reach through
 // this node, the reply marks and this site's own networks (part of the
 // sync transaction), and updates Docker's FORWARD chain.
@@ -409,10 +397,13 @@ func (m *Manager) transitScript(srcs []netip.Prefix) string {
 		allows = m.opt.Allowances()
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "flush set inet %s transit_src\nflush set inet %s site_allow\nflush map inet %s tunmark\nflush set inet %s local_nets\n",
-		table, table, table, table)
+	fmt.Fprintf(&b, "flush set inet %s transit_src\nflush set inet %s site_allow\nflush map inet %s tunmark\nflush set inet %s local_nets\nflush set inet %s routed_src\n",
+		table, table, table, table, table)
 	if local := m.localNets(); len(local) > 0 {
 		fmt.Fprintf(&b, "add element inet %s local_nets { %s }\n", table, setElems(local))
+	}
+	if routed := m.routedSources(); len(routed) > 0 {
+		fmt.Fprintf(&b, "add element inet %s routed_src { %s }\n", table, setElems(routed))
 	}
 	if len(allows) > 0 {
 		fmt.Fprintf(&b, "add element inet %s site_allow { %s }\n", table, allowElems(allows))
@@ -476,6 +467,71 @@ func (m *Manager) syncReplies(allows []Allowance) string {
 		el = append(el, fmt.Sprintf("%q : 0x%x", dev, mark))
 	}
 	return strings.Join(el, ", ")
+}
+
+// routedSources returns ROUTED_SOURCES.
+func (m *Manager) routedSources() []netip.Prefix {
+	if m.opt.RoutedSources == nil {
+		return nil
+	}
+	var out []netip.Prefix
+	for _, p := range m.opt.RoutedSources() {
+		out = append(out, p.Masked())
+	}
+	return out
+}
+
+// Routes of other nodes' routed sources live in the main table with their
+// own metric and protocol, so the host's own routes win and they can be
+// told apart (and flushed).
+const (
+	srcRouteMetric = 7667
+	srcRouteProto  = 118
+)
+
+// syncSourceRoutes routes the sources other nodes announce and this node
+// lists into those nodes' interfaces. They are replaced on every sync: the
+// kernel drops the routes of a TUN that goes away. Called with m.mu held.
+func (m *Manager) syncSourceRoutes() {
+	want := map[netip.Prefix]string{}
+	if m.opt.SourceRoutes != nil {
+		for _, r := range m.opt.SourceRoutes() {
+			if m.opt.DryRun || ifaceExists(r.Dev) {
+				want[r.Prefix.Masked()] = r.Dev
+			}
+		}
+	}
+	if len(want) == 0 && len(m.srcRoutes) == 0 {
+		return
+	}
+	var b strings.Builder
+	for p := range m.srcRoutes {
+		if _, ok := want[p]; !ok {
+			fmt.Fprintf(&b, "route del %s metric %d proto %d\n", p, srcRouteMetric, srcRouteProto)
+		}
+	}
+	ps := make([]netip.Prefix, 0, len(want))
+	for p := range want {
+		ps = append(ps, p)
+	}
+	sort.Slice(ps, func(i, j int) bool { return ps[i].String() < ps[j].String() })
+	for _, p := range ps {
+		fmt.Fprintf(&b, "route replace %s dev %s metric %d proto %d\n", p, want[p], srcRouteMetric, srcRouteProto)
+	}
+	m.ipBatch(b.String())
+	m.srcRoutes = want
+}
+
+// SourceRoutes returns the routes of other nodes' routed sources installed
+// now (prefix → interface).
+func (m *Manager) SourceRoutes() map[netip.Prefix]string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make(map[netip.Prefix]string, len(m.srcRoutes))
+	for p, d := range m.srcRoutes {
+		out[p] = d
+	}
+	return out
 }
 
 // LocalNets returns this site's own networks, always routed by the host.
@@ -667,9 +723,11 @@ func (m *Manager) GatewayStatus() map[string]bool {
 func (m *Manager) cleanupRules() {
 	m.sets = map[string]*routeSet{}
 	m.replies = map[string]int{}
+	m.srcRoutes = map[netip.Prefix]string{}
 	if m.opt.DryRun {
 		return
 	}
+	m.ipBatch(fmt.Sprintf("route flush proto %d\n", srcRouteProto))
 	out, err := m.ip("-j", "rule", "show")
 	if err == nil {
 		var rules []struct {

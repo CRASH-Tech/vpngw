@@ -62,7 +62,6 @@
   <section class="card glass">
     <h2>Firewall</h2>
     <dl class="kv">
-      <dt>NAT interface</dt><dd class="mono">{{if $d.Egress}}{{$d.Egress}}{{else}}auto{{end}}</dd>
       {{range $k, $v := $d.Counters}}<dt>{{$k}}</dt><dd>{{index $v 0}} packets, {{bytes (index $v 1)}}</dd>{{end}}
       {{range $gw, $ok := $d.Gateways}}<dt>gateway {{$gw}}</dt><dd>{{if $ok}}<span class="pill ok">route installed</span>{{else}}<span class="pill bad">interface missing</span>{{end}}</dd>{{end}}
     </dl>

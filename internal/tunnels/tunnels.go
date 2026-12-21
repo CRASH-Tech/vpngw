@@ -98,6 +98,9 @@ type Manager struct {
 	// HostKey, if set, gives the planner's key of a routed host (its
 	// bucket in the firewall).
 	HostKey func(addr netip.Addr) string
+	// Pools, if set, returns this gateway's VPN client ranges in use (site
+	// pools and group pools with sessions), announced to the mesh.
+	Pools func() []netip.Prefix
 
 	history linkHistory
 	rates   rateMeter // link throughput for the map
@@ -647,6 +650,7 @@ func (m *Manager) nodeConfig() (mesh.Config, error) {
 		Exports:    m.Exports(),
 		ACL:        m.ACL(),
 		Public:     public,
+		Sources:    m.Sources(),
 		MTU:        m.Cfg.Int("TUNNEL_MTU"),
 		FwMark:     fwMark,
 		Listen:     listen,
@@ -695,8 +699,9 @@ func warnRPFilter() {
 }
 
 // Run keeps the node running until ctx ends: it starts when neighbours
-// exist, restarts after failures and on Restart. Changes of TUNNEL_EXPORTS
-// and TUNNEL_EXPORT_ACL apply at once.
+// exist, restarts after failures and on Restart. Changes of TUNNEL_EXPORTS,
+// TUNNEL_EXPORT_ACL, TUNNEL_TRANSIT_SOURCES and ROUTED_SOURCES apply at
+// once.
 func (m *Manager) Run(ctx context.Context) {
 	m.mu.Lock()
 	m.kick = make(chan struct{}, 1)
@@ -705,9 +710,11 @@ func (m *Manager) Run(ctx context.Context) {
 	go m.joinFromEnv(ctx)
 	m.Cfg.OnChange(func(keys []string) {
 		for _, k := range keys {
-			if k == "TUNNEL_EXPORTS" || k == "TUNNEL_EXPORT_ACL" {
+			switch k {
+			case "TUNNEL_EXPORTS", "TUNNEL_EXPORT_ACL":
 				m.applyExports()
-				return
+			case "TUNNEL_TRANSIT_SOURCES", "ROUTED_SOURCES":
+				m.ApplySources()
 			}
 		}
 	})

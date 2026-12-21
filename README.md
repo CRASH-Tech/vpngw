@@ -138,7 +138,6 @@ Defaults:
 | `OIDC_MAX_CONCURRENCY` | `10` | parallel refreshes |
 | `OIDC_INTROSPECTION` | `false` | also check access tokens (RFC 7662) |
 | `VPN_POOLS` | `10.250.0.0/18` | client address ranges: one for all protocols, or per protocol with several each (`anyconnect=10.250.0.0/24 10.250.3.0/24, openvpn=10.250.1.0/24`); a group's `vpnPool` takes precedence, see [docs/addressing.md](docs/addressing.md) |
-| `VPN_EGRESS_IFACE` | default route | NAT interface |
 | `VPN_DNS`, `VPN_DNS_DOMAIN` | | defaults when a full-tunnel group has no DNS. Split-tunnel logins get no DNS at all: clients keep their own resolvers |
 | `VPN_FULL_TUNNEL_DNS` | `1.1.1.1 1.0.0.1` | DNS for full-tunnel groups that have none (clients' own resolvers are usually in their home network, which a full tunnel does not reach); empty disables |
 | `SESSION_LIMIT` | `3` | sessions per user |
@@ -158,6 +157,7 @@ Defaults:
 | `TUNNEL_EXPORTS`, `TUNNEL_EXPORT_ACL` | | networks this node offers to the mesh (`0.0.0.0/0` = internet exit), and for which nodes |
 | `TUNNEL_*`, `TUNNEL_PEER_<NAME>_*` | | the mesh node and its links, see [docs/tunnels.md](docs/tunnels.md) |
 | `TUNNEL_TRANSIT_SOURCES` | | source networks whose forwarded traffic is routed into the tunnels |
+| `ROUTED_SOURCES` | | sources (VPN pools, routed hosts of any node) that reach this node's networks with their own addresses; the LAN routes them back here, see [docs/tunnels.md](docs/tunnels.md#routed-sources-no-nat) |
 | `TUNNEL_LOCAL_NETWORKS` | | this site's networks besides `ALLOW` and `TUNNEL_TRANSIT_SOURCES`: always via the host's routes, also with `vpnGateway` |
 | `TUNNEL_TRANSIT_GATEWAY` | | internet exit node for those networks, several balanced (empty: `TUNNEL_POLICY`, else the host's default gateway) |
 | `TUNNEL_POLICY` / `TUNNEL_FAILBACK_HOLD` | / `5m` | exit rules for networks several nodes offer (pin, failover, balance, deny; groups override them with `vpnPolicy`), and how long a returning node waits before taking its clients back, see [docs/tunnels.md](docs/tunnels.md) |

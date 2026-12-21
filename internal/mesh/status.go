@@ -74,7 +74,8 @@ type NodeStatus struct {
 	Via       string // the neighbour traffic to it goes through
 	MTU       int    // its TUN's MTU
 	Exports   []netip.Prefix
-	Exit      bool // exports 0.0.0.0/0
+	Sources   Sources // its pools, routed hosts and the sources it takes untranslated
+	Exit      bool    // exports 0.0.0.0/0
 	ACL       []string
 	AllowsUs  bool // its ACL admits this node
 	Links     []NodeLink
@@ -160,6 +161,7 @@ func (n *Node) Nodes() []NodeStatus {
 		Reachable: true, Exports: info.Exports, ACL: info.ACL, AllowsUs: true, Links: linksOf(ownLinks), Sessions: int(n.sessions.Load())}
 	n.expMu.Lock()
 	self.Public = slices.Clone(n.public)
+	self.Sources = cloneSources(n.sources)
 	n.expMu.Unlock()
 	self.Exit = hasDefault(self.Exports)
 	out := []NodeStatus{self}
@@ -183,6 +185,7 @@ func (n *Node) Nodes() []NodeStatus {
 		}
 		if e, ok := recs[k]; ok {
 			ns.Name, ns.Version, ns.Exports, ns.ACL, ns.Public = e.rec.Name, e.rec.Version, e.rec.exports(), e.rec.ACL, e.rec.Public
+			ns.Sources = e.rec.sources()
 			ns.Links, ns.Updated = linksOf(e.rec.Links), e.received
 			ns.AllowsUs = e.rec.allows(n.cfg.Name, n.PublicKey())
 			ns.Exit = hasDefault(ns.Exports)

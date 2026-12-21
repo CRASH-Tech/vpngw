@@ -48,7 +48,8 @@ nodes unreachable for an hour are forgotten (`RecordTTL`).
 
 **What other nodes reach here** is what this node exports, for the nodes
 its ACL admits: their traffic arrives from their overlay address and leaves
-with this node's address (masquerade); new connections to anything else,
+with this node's address (masquerade), except the sources this node takes
+untranslated (*Routed sources* below); new connections to anything else,
 this host's own services included, are dropped (counter
 `tunnel_in_dropped`). `0.0.0.0/0` means **the internet**: public addresses.
 Private networks (10/8, 172.16/12, 192.168/16, 100.64/10, …) are reachable
@@ -58,6 +59,42 @@ This node's own networks always leave through the host's routes, also for
 logins whose internet goes through another node: its exports (except
 `0.0.0.0/0`), `TUNNEL_TRANSIT_SOURCES`, and `TUNNEL_LOCAL_NETWORKS` for any
 other network the host reaches through its own routers.
+
+## Routed sources (no NAT)
+
+By default every packet that crosses the mesh is translated twice: the
+source node rewrites its clients and routed hosts to its overlay address,
+the exporting node masquerades them to its own LAN address. Servers behind
+a site then see only that site's gateway. When they must see the real
+addresses, the **destination** lists the sources its LAN routes back to it:
+
+```sh
+ROUTED_SOURCES="10.241.0.0/16 10.221.0.0/24"   # on the node whose LAN routes these back to it
+```
+
+- Every node announces in its record its VPN pools in use (site pools,
+  group pools with sessions), its `TUNNEL_TRANSIT_SOURCES` and its
+  `ROUTED_SOURCES`. A node sending to another one skips its NAT for the
+  sources that node lists; the destination does not masquerade them
+  towards its own networks (its exports except `0.0.0.0/0`,
+  `TUNNEL_TRANSIT_SOURCES`, `TUNNEL_LOCAL_NETWORKS`; counter `routed_kept`).
+  The internet is always translated; so is everything not listed.
+- This node's own pools may be listed too: its own clients then reach its
+  networks with their addresses. Unlisted, they are translated on every
+  interface but the tunnels (no silent "the LAN routes the pools back").
+- Each listed range another node announces is routed in the main table
+  into that node's interface (metric 7667, protocol 118), so the host and
+  its LAN reach it there; replies to the sources' connections go back into
+  the tunnel they came from anyway (conntrack mark). New connections from
+  the LAN to VPN clients stay closed (the clients' own node drops them).
+- The Tunnels page shows the route the LAN routers need ("10.241.0.0/16 via
+  <this host's address on that LAN>") and two problems: a listed range two
+  nodes announce (the LAN can route it to one place only: give the nodes
+  different pools; the default `10.250.0.0/18` is the same everywhere) and
+  a listed range no node announces (a typo, or a group pool without
+  sessions).
+- What the destination's `site_allow` permits is unchanged; the sources
+  only keep their addresses.
 
 ## Exits
 
@@ -296,6 +333,7 @@ TUNNEL_JOIN=vpngw-join:...        # optional: join the mesh through another node
 TUNNEL_ADDRESS=                   # optional: overlay address (default 10.255.x.y from the key)
 TUNNEL_DEAD_AFTER=5s              # a link answering no probe this long is dropped and dialled again
 TUNNEL_TRANSIT_SOURCES=...        # optional: local hosts that use this node as gateway
+ROUTED_SOURCES=...                # optional: sources that reach this node's networks untranslated (see "Routed sources")
 TUNNEL_POLICY="0.0.0.0/0 balance lat nl; 192.168.1.0/24 pin office-a"   # optional: exit rules (see "Exits")
 TUNNEL_FAILBACK_HOLD=5m           # a node back after a failure takes its clients back after this long
 

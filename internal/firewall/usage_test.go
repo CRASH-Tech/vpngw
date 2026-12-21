@@ -19,7 +19,7 @@ const usageInJSON = `{"nftables": [{"set": {"name": "usage_in", "elem": [
 const usageEmptyJSON = `{"nftables": [{"set": {"name": "usage_in", "table": "vpngw"}}]}`
 
 func TestUsageRules(t *testing.T) {
-	m := newFW(t, &fakePlanner{}, Options{EgressIface: "eth0"})
+	m := newFW(t, &fakePlanner{}, Options{})
 	base := m.Log[0]
 	for _, want := range []string{"set usage_out { type ipv4_addr . ifname;", "set usage_in {",
 		"hook postrouting priority filter", "ip saddr @pools update @usage_out { ip saddr . oifname counter }"} {
@@ -60,7 +60,7 @@ func TestParseUsage(t *testing.T) {
 }
 
 func TestSessionUsage(t *testing.T) {
-	m := newFW(t, &fakePlanner{}, Options{EgressIface: "eth0"})
+	m := newFW(t, &fakePlanner{}, Options{})
 	var scripts []string
 	m.run = func(_ context.Context, name, stdin string, args ...string) (string, error) {
 		if len(args) > 4 && args[1] == "list" {

@@ -33,8 +33,10 @@ type Hooks struct {
 	FirewallCounters func() map[string][2]uint64
 	FirewallRuleset  func() string
 	Gateways         func() map[string]bool
-	EgressIface      func() string
-	StrongswanConns  func() []string
+	// HostSource finds the host's interface and address towards an
+	// address (the routes LAN routers need for routed sources).
+	HostSource      func(netip.Addr) (string, netip.Addr)
+	StrongswanConns func() []string
 	// Tunnels manages the mesh node; ExitClients counts VPN sessions per
 	// network and exit node.
 	Tunnels     *tunnels.Manager
@@ -382,9 +384,6 @@ func (a *Admin) status(w http.ResponseWriter, r *http.Request) {
 	}
 	if a.Hooks.Gateways != nil {
 		data["Gateways"] = a.Hooks.Gateways()
-	}
-	if a.Hooks.EgressIface != nil {
-		data["Egress"] = a.Hooks.EgressIface()
 	}
 	if r.URL.Query().Get("ruleset") == "1" && a.Hooks.FirewallRuleset != nil {
 		data["Ruleset"] = a.Hooks.FirewallRuleset()

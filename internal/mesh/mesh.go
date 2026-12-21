@@ -115,6 +115,18 @@ func OpenTUN(name string, addr netip.Prefix, mtu int) (Device, error) {
 	return dev, nil
 }
 
+// Sources are the address ranges a node tells the mesh about besides its
+// exports: where its traffic comes from, and which sources it takes with
+// their own addresses.
+type Sources struct {
+	Pools   []netip.Prefix // VPN client ranges in use (site pools, group pools with sessions)
+	Transit []netip.Prefix // hosts routed through it (TUNNEL_TRANSIT_SOURCES)
+	// Routed are the sources whose traffic reaches this node's networks
+	// with their own addresses (ROUTED_SOURCES): the LAN routes them back
+	// here. Other nodes skip their NAT towards this node for them.
+	Routed []netip.Prefix
+}
+
 // Config describes this node.
 type Config struct {
 	PrivateKey keys.PrivateKey
@@ -127,6 +139,7 @@ type Config struct {
 	Exports []netip.Prefix // networks offered to the mesh; 0.0.0.0/0 = internet exit
 	ACL     []string       // nodes (names or keys) that may use them; empty = every node
 	Public  []string       // how other nodes reach this one (in the record)
+	Sources Sources        // client and host ranges here, and what reaches this node untranslated
 	MTU     int
 	FwMark  int        // SO_MARK of the tunnels' own sockets
 	Listen  []Endpoint // where sites may connect; empty = we only connect out
