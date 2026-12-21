@@ -40,11 +40,11 @@ export const navGroups: NavGroup[] = [
     title: 'Mesh',
     icon: 'network',
     items: [
-      { route: 'map', title: 'Map', icon: 'map', path: '/mesh/map', classic: '/admin/mesh', about: 'Nodes and links of the mesh, live.' },
-      { route: 'nodes', title: 'Nodes', icon: 'node', path: '/mesh/nodes', classic: '/admin/tunnels', about: 'Every node, this one included: identity, key, listen address, exports, transit.' },
-      { route: 'links', title: 'Links', icon: 'link', path: '/mesh/links', classic: '/admin/tunnels', about: 'Neighbours of this node, joining with a join string, refused connections.' },
-      { route: 'networks', title: 'Networks', icon: 'environments', path: '/mesh/networks', classic: '/admin/tunnels', about: 'Every network of the mesh: who offers it, exits, rules, NAT or routed.' },
-      { route: 'trace', title: 'Trace', icon: 'search', path: '/mesh/trace', classic: '/admin/mesh', about: 'The way of a packet through the mesh, from a session or a user.' },
+      { route: 'map', title: 'Map', icon: 'map', path: '/mesh/map', about: 'Nodes and links of the mesh, live.' },
+      { route: 'nodes', title: 'Nodes', icon: 'node', path: '/mesh/nodes', about: 'Every node, this one included: identity, key, listen address, exports, transit.' },
+      { route: 'links', title: 'Links', icon: 'link', path: '/mesh/links', about: 'Neighbours of this node, joining with a join string, refused connections.' },
+      { route: 'networks', title: 'Networks', icon: 'environments', path: '/mesh/networks', about: 'Every network of the mesh: who offers it, exits, rules, NAT or routed.' },
+      { route: 'trace', title: 'Trace', icon: 'search', path: '/mesh/trace', about: 'The way of a packet through the mesh, from a session or a user.' },
     ],
   },
   {

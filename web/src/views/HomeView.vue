@@ -89,7 +89,7 @@ const nodes = computed(() => [...(s.value?.node_list ?? [])].sort((a, b) => Numb
             <li v-for="n in nodes" :key="n.name" class="flex items-center gap-3 px-4 py-2 text-sm">
               <span class="h-2 w-2 shrink-0 rounded-full" :class="n.reachable ? 'bg-emerald-500' : 'bg-red-600'" :title="n.reachable ? 'reachable' : 'unreachable'" />
               <span class="min-w-0 flex-1 truncate">
-                {{ n.name }}
+                <RouterLink :to="{ name: 'node', params: { name: n.name } }" class="hover:underline">{{ n.name }}</RouterLink>
                 <span v-if="n.self" class="chip ml-1">this node</span>
               </span>
               <span class="text-xs text-slate-500">{{ n.reachable ? plural(n.sessions, 'session') : 'unreachable' }}</span>

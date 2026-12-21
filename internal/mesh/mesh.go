@@ -132,6 +132,7 @@ type Config struct {
 	PrivateKey keys.PrivateKey
 	Name       string // the node's name in the mesh (NODE_NAME)
 	Version    string // application version, in the node's record
+	Panel      string // its admin panel (https://host:port), in the node's record
 	// Address is this node's overlay address, unique in the mesh; every
 	// node's TUN here gets it (as /32), and clients' traffic to other nodes
 	// leaves with it.

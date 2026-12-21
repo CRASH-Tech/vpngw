@@ -646,6 +646,7 @@ func (m *Manager) nodeConfig() (mesh.Config, error) {
 		PrivateKey: k,
 		Name:       m.SiteName(),
 		Version:    Version,
+		Panel:      m.panelURL(),
 		Address:    addr,
 		Exports:    m.Exports(),
 		ACL:        m.ACL(),
@@ -661,6 +662,14 @@ func (m *Manager) nodeConfig() (mesh.Config, error) {
 		LogConns:   m.Cfg.Bool("TUNNEL_LOG_CONNECTIONS"),
 		Logf:       func(f string, a ...any) { slog.Info(fmt.Sprintf(f, a...), "proc", "tunnels") },
 	}, nil
+}
+
+// panelURL is this node's admin panel for the other nodes' operators.
+func (m *Manager) panelURL() string {
+	if m.Cfg.Str("PORTAL_HOSTNAME") == "" {
+		return ""
+	}
+	return m.Cfg.PortalURL() + "/ui/"
 }
 
 // meshPeers converts the enabled neighbours for the node.

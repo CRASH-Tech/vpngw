@@ -23,4 +23,13 @@ describe('search', () => {
   it('finds pages by what they hold', () => {
     expect(searchResults('refusals', navGroups, [], []).map((x) => x.key)).toContain('page:journal')
   })
+  it('finds nodes and the networks holding an address', () => {
+    const m = { nodes: [{ name: 'vpn-test3', addr: '10.255.250.3' }, { name: 'vpn-test', self: true }], networks: ['10.202.0.0/24', '10.210.0.0/24', '0.0.0.0/0'] }
+    expect(searchResults('test3', navGroups, [], [], m)[0]).toMatchObject({ key: 'node:vpn-test3', to: { name: 'node', params: { name: 'vpn-test3' } } })
+    const r = searchResults('10.210.0.10', navGroups, [], [], m).map((x) => x.key)
+    expect(r).toContain('net:10.210.0.0/24')
+    expect(r).toContain('net:0.0.0.0/0')
+    expect(r).not.toContain('net:10.202.0.0/24')
+    expect(searchResults('10.255.250.3', navGroups, [], [], m)[0].key).toBe('node:vpn-test3')
+  })
 })

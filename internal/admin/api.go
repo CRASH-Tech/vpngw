@@ -27,6 +27,7 @@ func (a *Admin) registerAPI() {
 		stream(w, r, 5*time.Second, "summary", func() (any, error) { return a.summary(r.Context()), nil })
 	}))
 	a.registerAccessAPI()
+	a.registerMeshAPI()
 	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusNotFound, "no such API call: "+r.Method+" "+r.URL.Path)
 	})
@@ -239,6 +240,29 @@ func (a *Admin) summary(ctx context.Context) Summary {
 		}
 		for _, p := range t.RoutedProblems() {
 			add("networks", "warning", p, "")
+		}
+		st := t.Status()
+		if st.Error != "" {
+			add("nodes", "error", "The tunnel node does not run", st.Error)
+		}
+		if st.JoinError != "" {
+			add("links", "error", "Joining the mesh failed", st.JoinError)
+		}
+		for _, p := range st.Peers {
+			for _, l := range p.Live.Links {
+				if l.Active && p.Connected && l.PathMTU > 0 && l.PathMTU < l.MTU {
+					add("links", "warning", fmt.Sprintf("Path MTU to %s is %d", p.Name, l.PathMTU),
+						fmt.Sprintf("Larger packets are lost between the nodes; the link uses %d instead of %d. Lower TUNNEL_MTU on both sides to make it permanent.", l.PathMTU, l.MTU))
+				}
+			}
+		}
+		for _, p := range t.Planner().RuleProblems(t.Rules()) {
+			add("networks", "warning", "Exit rules of this gateway", p)
+		}
+		if gw := a.Cfg.Str("TUNNEL_TRANSIT_GATEWAY"); gw != "" && len(a.Cfg.TransitSources()) > 0 {
+			if gi := a.gatewayInfo(gw); gi.Missing {
+				add("networks", "error", "Routed hosts have no internet exit", gi.Desc)
+			}
 		}
 	}
 	s.Problems = append(s.Problems, a.userProblems()...)

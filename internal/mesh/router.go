@@ -115,7 +115,7 @@ func (n *Node) makeRecord(now time.Time, links []RecordLink) selfRecord {
 	src := n.sources
 	n.expMu.Unlock()
 	r := Record{Key: n.PublicKey().String(), Name: n.cfg.Name, Seq: now.UnixNano(), Addr: n.cfg.Address.Addr().String(),
-		Version: n.cfg.Version, Links: links, ACL: acl, Public: public,
+		Version: n.cfg.Version, Links: links, ACL: acl, Public: public, Panel: n.cfg.Panel,
 		Exports: prefixStrings(exports), Pools: prefixStrings(src.Pools), Transit: prefixStrings(src.Transit), Routed: prefixStrings(src.Routed)}
 	if ses := n.sessions.Load(); ses > 0 {
 		r.Stats = &RecordSummary{Sessions: int(ses)}

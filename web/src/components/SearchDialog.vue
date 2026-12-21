@@ -5,10 +5,13 @@ import Icon from './Icon.vue'
 import { navGroups } from '@/lib/nav'
 import { api } from '@/api/client'
 import { access, type LiveSessions, type User } from '@/api/access'
-import { searchResults, type SearchResult } from '@/lib/search'
+import { mesh } from '@/api/mesh'
+import { session } from '@/api/session'
+import { searchResults, type MeshLike, type SearchResult } from '@/lib/search'
 
 // Search (Ctrl K): pages, users by name or e-mail, this node's sessions by
-// address or user. Nodes and networks join with their pages.
+// address or user, nodes by name or overlay address, networks by prefix or
+// an address inside.
 const emit = defineEmits<{ close: [] }>()
 const router = useRouter()
 const q = ref('')
@@ -16,8 +19,9 @@ const input = ref<HTMLInputElement>()
 const selected = ref(0)
 const users = ref<User[]>([])
 const sessions = ref<LiveSessions['sessions']>([])
+const meshInfo = ref<MeshLike>({ nodes: [], networks: [] })
 
-const results = computed<SearchResult[]>(() => searchResults(q.value, navGroups, users.value, sessions.value))
+const results = computed<SearchResult[]>(() => searchResults(q.value, navGroups, users.value, sessions.value, meshInfo.value))
 
 function go(i: number) {
   const r = results.value[i]
@@ -44,6 +48,11 @@ onMounted(() => {
   void nextTick(() => input.value?.focus())
   access.users().then((r) => (users.value = r.users), () => {})
   api.get<LiveSessions>('/api/sessions').then((r) => (sessions.value = r.sessions), () => {})
+  if (session.info?.mesh)
+    mesh.map().then(
+      (m) => (meshInfo.value = { nodes: m.nodes, networks: [...new Set(m.nodes.flatMap((n) => (n.exports ?? []).map((e) => e.prefix)))].sort() }),
+      () => {},
+    )
 })
 </script>
 
@@ -56,7 +65,7 @@ onMounted(() => {
           ref="input"
           v-model="q"
           class="w-full bg-transparent py-3 text-sm outline-none"
-          placeholder="A page, user or address…"
+          placeholder="A page, user, node, network or address…"
           aria-label="Search"
           @input="selected = 0"
           @keydown="onKey"

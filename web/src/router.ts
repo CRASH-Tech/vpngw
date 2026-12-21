@@ -9,12 +9,18 @@ const built: Record<string, () => Promise<unknown>> = {
   sessions: () => import('@/views/SessionsView.vue'),
   users: () => import('@/views/UsersView.vue'),
   journal: () => import('@/views/JournalView.vue'),
+  map: () => import('@/views/MapView.vue'),
+  nodes: () => import('@/views/NodesView.vue'),
+  links: () => import('@/views/LinksView.vue'),
+  networks: () => import('@/views/NetworksView.vue'),
+  trace: () => import('@/views/TraceView.vue'),
 }
 
 // Pages of one thing, under a page of the sidebar (which stays lit).
 const details: RouteRecordRaw[] = [
   { path: 'access/sessions/:ip', name: 'session', component: () => import('@/views/SessionView.vue'), meta: { title: 'Session' } },
   { path: 'access/users/:name', name: 'user', component: () => import('@/views/UserView.vue'), meta: { title: 'User' } },
+  { path: 'mesh/nodes/:name', name: 'node', component: () => import('@/views/NodeView.vue'), meta: { title: 'Node' } },
 ]
 
 // Every page of the sidebar; those not built yet say where they are for now.

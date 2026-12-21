@@ -80,6 +80,7 @@ type NodeStatus struct {
 	AllowsUs  bool // its ACL admits this node
 	Links     []NodeLink
 	Public    []string
+	Panel     string    // its admin panel, as its record tells
 	Updated   time.Time // when its current record arrived
 	RxBytes   uint64    // end to end, this node with it
 	TxBytes   uint64
@@ -158,7 +159,8 @@ func (n *Node) Nodes() []NodeStatus {
 	info := n.Info()
 	_, ownLinks := n.ownLinks(now)
 	self := NodeStatus{Name: n.cfg.Name, Key: info.PublicKey, Addr: n.cfg.Address.Addr(), Version: n.cfg.Version, Self: true,
-		Reachable: true, Exports: info.Exports, ACL: info.ACL, AllowsUs: true, Links: linksOf(ownLinks), Sessions: int(n.sessions.Load())}
+		Reachable: true, Exports: info.Exports, ACL: info.ACL, AllowsUs: true, Links: linksOf(ownLinks), Sessions: int(n.sessions.Load()),
+		Panel: n.cfg.Panel}
 	n.expMu.Lock()
 	self.Public = slices.Clone(n.public)
 	self.Sources = cloneSources(n.sources)
@@ -185,6 +187,7 @@ func (n *Node) Nodes() []NodeStatus {
 		}
 		if e, ok := recs[k]; ok {
 			ns.Name, ns.Version, ns.Exports, ns.ACL, ns.Public = e.rec.Name, e.rec.Version, e.rec.exports(), e.rec.ACL, e.rec.Public
+			ns.Panel = e.rec.Panel
 			ns.Sources = e.rec.sources()
 			ns.Links, ns.Updated = linksOf(e.rec.Links), e.received
 			ns.AllowsUs = e.rec.allows(n.cfg.Name, n.PublicKey())

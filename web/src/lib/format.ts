@@ -57,3 +57,15 @@ const protocols: Record<string, string> = { anyconnect: 'AnyConnect', openvpn: '
 export function proto(id: string): string {
   return protocols[id] ?? id
 }
+
+// ms: a round-trip time, "4.2 ms", "37 ms"; "—" for none.
+export function ms(v?: number): string {
+  if (!v) return '—'
+  return `${v < 10 ? v.toFixed(1) : Math.round(v)} ms`
+}
+
+// pct: a share, "0%", "2.5%", "40%".
+export function pct(v?: number): string {
+  if (!v) return '0%'
+  return `${(v * 100).toFixed(v < 0.1 ? 1 : 0)}%`
+}

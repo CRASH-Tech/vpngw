@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"vpngw/internal/config"
 	"vpngw/internal/policy"
 	"vpngw/internal/portal"
 	"vpngw/internal/tunnels"
@@ -349,38 +348,18 @@ func (a *Admin) tunnelExports(w http.ResponseWriter, r *http.Request) {
 		portal.Flash(w, kind, msg)
 		http.Redirect(w, r, "/admin/tunnels", http.StatusSeeOther)
 	}
-	exports := strings.Join(config.SplitList(r.FormValue("exports")), " ")
-	acl := strings.Join(config.SplitList(r.FormValue("acl")), " ")
-	routed := strings.Join(config.SplitList(r.FormValue("routed")), " ")
-	if _, err := tunnels.ParseExports(exports, a.pools()); err != nil {
-		back("bad", "Networks not saved: "+err.Error())
-		return
+	var routed *string
+	_ = r.ParseForm()
+	if r.Form.Has("routed") {
+		v := r.FormValue("routed")
+		routed = &v
 	}
-	if err := config.ValidateSetting("ROUTED_SOURCES", routed); err != nil {
-		back("bad", "Routed sources not saved: "+err.Error())
-		return
-	}
-	changes := map[string]*string{}
-	if _, env := a.Cfg.EnvValue("TUNNEL_EXPORTS"); !env {
-		changes["TUNNEL_EXPORTS"] = &exports
-	}
-	if _, env := a.Cfg.EnvValue("TUNNEL_EXPORT_ACL"); !env {
-		changes["TUNNEL_EXPORT_ACL"] = &acl
-	}
-	if _, env := a.Cfg.EnvValue("ROUTED_SOURCES"); !env && r.Form.Has("routed") {
-		changes["ROUTED_SOURCES"] = &routed
-	}
-	for k, v := range changes {
-		if err := a.Store.SetSetting(k, v, a.actor(r)); err != nil {
-			a.Error(w, r, http.StatusInternalServerError, err.Error())
-			return
-		}
-	}
-	if err := a.Cfg.Apply(changes); err != nil {
+	if err := a.setExports(r.FormValue("exports"), r.FormValue("acl"), routed, a.actor(r)); err != nil {
 		back("bad", err.Error())
 		return
 	}
-	a.Core.Audit("info", "admin.tunnels", a.actor(r), "", "", portal.ClientIP(r), fmt.Sprintf("exports %q, for %q, routed sources %q", exports, acl, routed))
+	a.Core.Audit("info", "admin.tunnels", a.actor(r), "", "", portal.ClientIP(r), fmt.Sprintf("exports %q, for %q, routed sources %q",
+		r.FormValue("exports"), r.FormValue("acl"), r.FormValue("routed")))
 	back("ok", "The mesh is told what this node offers.")
 }
 
@@ -445,23 +424,7 @@ func (a *Admin) tunnelToggle(w http.ResponseWriter, r *http.Request) {
 // hosts that route through this node.
 func (a *Admin) tunnelTransitGateway(w http.ResponseWriter, r *http.Request) {
 	gw := strings.TrimSpace(r.FormValue("gateway"))
-	if _, env := a.Cfg.EnvValue("TUNNEL_TRANSIT_GATEWAY"); env {
-		portal.Flash(w, "bad", "TUNNEL_TRANSIT_GATEWAY is set in the environment and cannot be changed here.")
-		http.Redirect(w, r, "/admin/tunnels", http.StatusSeeOther)
-		return
-	}
-	if gw != "" {
-		if p, ok := a.Hooks.Tunnels.Find(gw); !ok || !p.Exit {
-			portal.Flash(w, "bad", "Choose a node that is an internet exit (it exports 0.0.0.0/0).")
-			http.Redirect(w, r, "/admin/tunnels", http.StatusSeeOther)
-			return
-		}
-	}
-	if err := a.Store.SetSetting("TUNNEL_TRANSIT_GATEWAY", &gw, a.actor(r)); err != nil {
-		a.Error(w, r, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if err := a.Cfg.Apply(map[string]*string{"TUNNEL_TRANSIT_GATEWAY": &gw}); err != nil {
+	if err := a.setTransitGateway(gw, a.actor(r)); err != nil {
 		portal.Flash(w, "bad", err.Error())
 		http.Redirect(w, r, "/admin/tunnels", http.StatusSeeOther)
 		return

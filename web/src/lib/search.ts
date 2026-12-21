@@ -1,15 +1,21 @@
 import type { NavGroup } from './nav'
 import { proto } from './format'
+import { contains, parsePrefix } from './meshmap'
 
-// What search (Ctrl K) finds: pages; with a query, users and this node's
-// sessions too.
+// What search (Ctrl K) finds: pages; with a query, users, this node's
+// sessions, nodes of the mesh and its networks too.
 export interface SearchResult {
   key: string
   title: string
   hint: string
   icon: string
   mono?: boolean
-  to: { name: string; params?: Record<string, string> }
+  to: { name: string; params?: Record<string, string>; query?: Record<string, string> }
+}
+
+export interface MeshLike {
+  nodes: { name: string; addr?: string; self?: boolean }[]
+  networks: string[] // prefixes offered in the mesh
 }
 
 interface UserLike {
@@ -28,7 +34,7 @@ interface SessionLike {
 
 const LIMIT = 8
 
-export function searchResults(query: string, groups: NavGroup[], users: UserLike[], sessions: SessionLike[]): SearchResult[] {
+export function searchResults(query: string, groups: NavGroup[], users: UserLike[], sessions: SessionLike[], mesh: MeshLike = { nodes: [], networks: [] }): SearchResult[] {
   const s = query.trim().toLowerCase()
   const pages: SearchResult[] = groups
     .flatMap((g) => g.items.map((i) => ({ ...i, section: g.title ?? '' })))
@@ -44,5 +50,15 @@ export function searchResults(query: string, groups: NavGroup[], users: UserLike
     .filter((u) => `${u.name} ${u.email ?? ''} ${u.full_name ?? ''}`.toLowerCase().includes(s))
     .slice(0, LIMIT)
     .map((u) => ({ key: `user:${u.name}`, title: u.name, hint: u.email ?? '', icon: 'users', to: { name: 'user', params: { name: u.name } } }))
-  return /^[\d.]+$/.test(s) ? [...found, ...people, ...pages] : [...people, ...found, ...pages]
+  const nodes: SearchResult[] = mesh.nodes
+    .filter((n) => `${n.name} ${n.addr ?? ''}`.toLowerCase().includes(s))
+    .slice(0, LIMIT)
+    .map((n) => ({ key: `node:${n.name}`, title: n.name, hint: `node${n.self ? ' (this one)' : ''}${n.addr ? ` · ${n.addr}` : ''}`, icon: 'node', to: { name: 'node', params: { name: n.name } } }))
+  // A network by its prefix, or the networks holding an address.
+  const isAddr = parsePrefix(s) !== null
+  const nets: SearchResult[] = mesh.networks
+    .filter((p) => (isAddr ? contains(p, s) : p.includes(s)))
+    .slice(0, LIMIT)
+    .map((p) => ({ key: `net:${p}`, title: p, hint: isAddr ? `network holding ${s}` : 'network', icon: 'environments', mono: true, to: { name: 'networks', query: { q: p } } }))
+  return /^[\d./]+$/.test(s) ? [...found, ...nodes, ...nets, ...people, ...pages] : [...people, ...nodes, ...found, ...nets, ...pages]
 }

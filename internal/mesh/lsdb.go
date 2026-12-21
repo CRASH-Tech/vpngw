@@ -32,6 +32,7 @@ type Record struct {
 	Pools   []string       `json:"p,omitempty"`   // its VPN client ranges in use
 	Transit []string       `json:"ts,omitempty"`  // hosts routed through it
 	Routed  []string       `json:"rs,omitempty"`  // sources it takes untranslated (ROUTED_SOURCES)
+	Panel   string         `json:"w,omitempty"`   // its admin panel (https://host:port), for the operator
 	Stats   *RecordSummary `json:"x,omitempty"`
 }
 
