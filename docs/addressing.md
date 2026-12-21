@@ -197,16 +197,26 @@ Requirements:
 - `externalTrafficPolicy: Local`, or sessions, failed-login blocks and IKEv2
   see the node's address instead of the client's.
 - TCP and UDP on one address: a mixed-protocol Service (Kubernetes 1.26+, if
-  the load balancer supports it) or two Services sharing the IP (MetalLB
-  `allow-shared-ip`). Ports: TCP 443, 8443; UDP 443, 500, 4500; OpenVPN
-  1194; the mesh port.
+  the load balancer supports it; Cilium does) or two Services sharing the IP
+  (MetalLB `allow-shared-ip`). Ports: TCP 443; UDP 443, 500, 4500; OpenVPN
+  1194; the mesh port (444). The portal goes through the Ingress.
 - One replica, `strategy: Recreate`, a volume for `/data` (sessions, pools and
   the node key live there and in memory).
 - `NET_ADMIN`, `/dev/net/tun` (host path device), `net.ipv4.ip_forward=1` in
   the pod (an unsafe sysctl: allow it in the kubelet or run privileged), the
   kernel's nftables, NAT, XFRM and TUN modules on the node.
-- The pod network's MTU (overlay CNIs take 50 bytes): lower `OPENVPN_MTU`
-  and `TUNNEL_MTU` accordingly.
+- The pod network's MTU: when the CNI gives the pod a smaller interface MTU
+  than the hosts', lower `OPENVPN_MTU` and `TUNNEL_MTU` accordingly. With
+  `externalTrafficPolicy: Local` the VPN traffic does not cross the overlay
+  between nodes.
+- `enableServiceLinks: false`: otherwise every Service of the namespace adds
+  variables to the environment, and a Service named like a setting
+  (`openvpn` → `OPENVPN_PORT=udp://…`) sets it; the gateway then refuses to
+  start and names the Service.
+- The neighbours reach the gateway at `VPN_HOSTNAME` (the load balancer's
+  address in DNS) or at `TUNNEL_PUBLIC_ENDPOINTS` set to that address. A link
+  the gateway opens itself leaves through the node's masquerading: the
+  neighbour sees the node's address, which is fine.
 
 Not possible in the pod network, because the CNI translates everything
 leaving the pod and the pod's address is not stable:
@@ -253,7 +263,33 @@ modification time.
 
 The same image and settings run on plain hosts with Docker and in
 Kubernetes; nothing switches modes. Docker's `DOCKER-USER` rules are added
-only where Docker is installed.
-- The namespace must allow privileged pods (Pod Security `privileged`).
+only where Docker is installed. The namespace must allow privileged pods
+(Pod Security `privileged`).
 
-A manifest example goes to `deploy/k8s` (stage K).
+The manifests are in [deploy/k8s](../deploy/k8s/README.md).
+
+### Checked on a cluster
+
+Talos 1.14, Kubernetes 1.37, Cilium 1.20 (kube-proxy replacement, VXLAN,
+iptables masquerading, BGP control plane announcing the load balancer
+addresses), ingress-nginx in the pod network (2026-12-21, the gateway
+`vpn-k8s` of the lab):
+
+- Pod network: AnyConnect (TLS and DTLS), OpenVPN and IKEv2 (NAT-T on 4500)
+  through one mixed-protocol `LoadBalancer` Service; sessions and the
+  journal show the client's own address; the portal and the panel through
+  the Ingress with the client's address from `X-Forwarded-For`; mesh links
+  both ways with the four lab gateways; the gateway's clients reach the
+  networks of two sites that list its pool in `ROUTED_SOURCES` with their
+  own addresses, and a third site NATs them; a new pod keeps the node key,
+  the overlay address and the pools.
+- `hostNetwork`: the same, and the gateway as the destination of routed
+  sources: a LAN host routing a site's pool back to the node gets that
+  site's clients with their own addresses. Beside Cilium: vpngw's table
+  `inet vpngw`, its rule 15250 and strongSwan's rule 220 next to Cilium's
+  rules 9, 100, 1000; Cilium stays healthy, pods on the node reach the
+  internet, cluster DNS and Services; a stopped gateway leaves no table,
+  rule or device behind and Cilium's 42 iptables rules as they were.
+- Not checked (the router is not the lab's): the LAN router's route to the
+  load balancer address announced over BGP. The lab's LAN host routes to
+  the node the pod is pinned to.

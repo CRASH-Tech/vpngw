@@ -1,6 +1,7 @@
 # Test lab
 
-Four full vpngw gateways that play four sites in four countries. A user
+Four full vpngw gateways that play four sites in four countries (and a
+fifth in Kubernetes, see [vpn-k8s](#vpn-k8s-on-the-test-cluster)). A user
 connects with the VPN to the gateway of their own country and reaches the
 other sites through the mesh:
 
@@ -85,3 +86,37 @@ Authentik; `/api/me` and `/api/me/password` then give the logins and the
 VPN password ([portal.py](../../test/e2e/portal.py)). For client containers
 against the lab, `E2E_VPN_IP` is the gateway's address (10.171.161.200),
 not the dev deployment's.
+
+## vpn-k8s on the test cluster
+
+A fifth gateway, `vpn-k8s`, runs on the test Kubernetes cluster bgp-161
+(Talos, Cilium with its BGP control plane; kubeconfig `KUBECONFIG.yaml` in
+the repository's root, not committed), from
+[deploy/k8s/lab](../k8s/lab/kustomization.yaml):
+
+| | |
+|---|---|
+| VPN (load balancer, pool `int`) | 10.172.161.20, name `vpn-k8s.rhost.io` (no DNS: pin it in the client) |
+| Portal and panel (Ingress) | `https://portal-k8s.rhost.io` at 10.172.161.17 |
+| Node, state | `bgp-161-worker-1`, `/var/lib/vpngw` on the node |
+| Set in its panel | `TUNNEL_PUBLIC_ENDPOINTS=10.172.161.20:444`, `TUNNEL_MTU=1260`, `VPN_POOLS=10.241.0.0/20`, `TUNNEL_EXPORTS=10.171.161.210/32`, `ROUTED_SOURCES=10.240.0.0/20` |
+
+vpn-test3 and vpn-test4 list its pool in `ROUTED_SOURCES`. With
+`hostNetwork` it serves a LAN host on the lab network: `k8s-lan-host`
+(whoami, macvlan network `k8s-lan` on vpn-test2) at 10.171.161.210, whose
+route to vpn-test's pool goes to the node, 10.171.161.5 (it is gone when
+the container is recreated: `sudo docker run --rm --network
+container:k8s-lan-host --cap-add NET_ADMIN busybox ip route add
+10.240.0.0/20 via 10.171.161.5`).
+
+```sh
+deploy/k8s/lab/deploy.sh host        # or pod: the pod network variant
+. deploy/lab/api.sh k8s              # its panel through the Ingress
+docker run -d --name c --cap-add NET_ADMIN --device /dev/net/tun \
+  --add-host vpn-k8s.rhost.io:10.172.161.20 vpngw-testclient
+```
+
+The script builds the image of git HEAD and pushes it as
+`crashntech/vpngw:dev-<commit>`; settings and secrets come from vpn-test's
+`.env` and certificate. In the pod network variant the LAN host is not
+reachable (a routed destination needs `hostNetwork`).
