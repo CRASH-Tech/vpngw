@@ -1,0 +1,8 @@
+# vpngw needs a privileged pod: NET_ADMIN, /dev/net/tun, ip_forward and the
+# other net sysctls in its network namespace.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: vpngw
+  labels:
+    pod-security.kubernetes.io/enforce: privileged

@@ -1,0 +1,11 @@
+# State: the database (sessions, pools, the node key, neighbours), the
+# master key, OpenVPN's CA. One replica only, ReadWriteOnce is enough.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: vpngw-data
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi

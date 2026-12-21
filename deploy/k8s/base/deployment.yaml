@@ -1,0 +1,69 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vpngw
+spec:
+  # One gateway per deployment: sessions, pools and the node key live in
+  # /data and in memory. Recreate: the old pod is gone before the new one
+  # takes the volume and the ports.
+  replicas: 1
+  strategy:
+    type: Recreate
+  template:
+    spec:
+      # Kubernetes would put <SERVICE>_PORT... variables into the
+      # environment; vpngw takes VPN_..., PORTAL_... as its settings.
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: vpngw
+          image: vpngw
+          securityContext:
+            privileged: true
+          envFrom:
+            - configMapRef:
+                name: vpngw-config
+          env:
+            - name: EMERGENCY_PASS_FILE
+              value: /run/secrets/vpngw/EMERGENCY_PASS
+            - name: OIDC_CLIENT_SECRET_FILE
+              value: /run/secrets/vpngw/OIDC_CLIENT_SECRET
+          ports:
+            - {name: https, containerPort: 443, protocol: TCP}
+            - {name: dtls, containerPort: 443, protocol: UDP}
+            - {name: ike, containerPort: 500, protocol: UDP}
+            - {name: ike-natt, containerPort: 4500, protocol: UDP}
+            - {name: openvpn, containerPort: 1194, protocol: UDP}
+            - {name: mesh, containerPort: 444, protocol: UDP}
+            - {name: portal-http, containerPort: 8080, protocol: TCP}
+          startupProbe:
+            exec: {command: [/usr/local/bin/vpngw, healthcheck]}
+            periodSeconds: 5
+            failureThreshold: 24
+          livenessProbe:
+            exec: {command: [/usr/local/bin/vpngw, healthcheck]}
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            exec: {command: [/usr/local/bin/vpngw, healthcheck]}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: secrets, mountPath: /run/secrets/vpngw, readOnly: true}
+            - {name: tls, mountPath: /etc/vpngw/tls, readOnly: true}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: vpngw-data
+        # EMERGENCY_PASS, OIDC_CLIENT_SECRET; any other secret setting
+        # (MASTER_KEY, TUNNEL_JOIN, ...) as another key with its <KEY>_FILE.
+        - name: secrets
+          secret:
+            secretName: vpngw-secrets
+        # The certificate for VPN_HOSTNAME (AnyConnect, IKEv2, OpenVPN's
+        # portal links). A renewed Secret is picked up without a restart.
+        - name: tls
+          secret:
+            secretName: vpngw-tls

@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -501,18 +502,34 @@ func SplitList(s string) []string {
 var settingPrefixes = []string{"VPN_", "OIDC_", "TUNNEL_", "OPENVPN_", "IKEV2_", "ANYCONNECT_", "PORTAL_", "EMERGENCY_",
 	"ACME_", "TLS_", "ADMIN_", "AUTH_", "ENABLE_", "SESSION_", "METRICS_", "NODE_", "ROUTED_", "TRUSTED_"}
 
+// Kubernetes puts variables for every Service of the namespace into a pod's
+// environment (service links: VPN_SERVICE_HOST, VPN_PORT=tcp://…,
+// VPN_PORT_443_TCP_ADDR, …) unless the pod sets enableServiceLinks: false.
+var (
+	serviceLinkName  = regexp.MustCompile(`^[A-Z0-9_]+_(SERVICE_HOST|SERVICE_PORT(_[A-Z0-9_]+)?|PORT|PORT_[0-9]+_(TCP|UDP|SCTP)(_PROTO|_PORT|_ADDR)?)$`)
+	serviceLinkValue = regexp.MustCompile(`^(tcp|udp|sctp)://[0-9a-fA-F.:\[\]]+:[0-9]+$`)
+)
+
 // CheckEnv validates the environment: every setting's value, and unknown
 // variables that look like settings. Tunnel peers (TUNNEL_PEER_*) are
 // checked by the tunnels package.
 func CheckEnv(environ []string) []string {
 	var problems []string
 	sort.Strings(environ)
+	inKubernetes := slices.ContainsFunc(environ, func(kv string) bool { return strings.HasPrefix(kv, "KUBERNETES_SERVICE_HOST=") })
 	for _, kv := range environ {
 		k, v, _ := strings.Cut(kv, "=")
 		if d, ok := defIndex[k]; ok {
 			if err := Validate(d, strings.TrimSpace(v)); err != nil {
-				problems = append(problems, fmt.Sprintf("%s: %v", k, err))
+				msg := fmt.Sprintf("%s: %v", k, err)
+				if serviceLinkValue.MatchString(strings.TrimSpace(v)) {
+					msg += " (a Kubernetes service link of a Service named " + strings.ToLower(strings.ReplaceAll(strings.TrimSuffix(k, "_PORT"), "_", "-")) + ": set enableServiceLinks: false in the pod)"
+				}
+				problems = append(problems, msg)
 			}
+			continue
+		}
+		if inKubernetes && serviceLinkName.MatchString(k) {
 			continue
 		}
 		if base, ok := strings.CutSuffix(k, FileSuffix); ok {

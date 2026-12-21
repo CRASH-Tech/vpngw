@@ -133,6 +133,22 @@ func TestCheckEnv(t *testing.T) {
 	}
 }
 
+func TestCheckEnvKubernetesServiceLinks(t *testing.T) {
+	links := []string{"VPN_SERVICE_HOST=10.96.0.5", "VPN_SERVICE_PORT=443", "VPN_SERVICE_PORT_HTTPS=443", "VPN_PORT=tcp://10.96.0.5:443",
+		"VPN_PORT_443_TCP=tcp://10.96.0.5:443", "VPN_PORT_443_TCP_PROTO=tcp", "VPN_PORT_443_TCP_PORT=443", "VPN_PORT_443_TCP_ADDR=10.96.0.5"}
+	if p := CheckEnv(links); len(p) != len(links) {
+		t.Fatalf("outside Kubernetes these look like typos: %v", p)
+	}
+	if p := CheckEnv(append(links, "KUBERNETES_SERVICE_HOST=10.96.0.1", "VPN_HOSTNMAE=x")); len(p) != 1 || !strings.Contains(p[0], "VPN_HOSTNMAE") {
+		t.Fatalf("in Kubernetes service links are skipped, typos are not: %v", p)
+	}
+	// A Service named openvpn sets OPENVPN_PORT, which is a setting.
+	p := CheckEnv([]string{"KUBERNETES_SERVICE_HOST=10.96.0.1", "OPENVPN_PORT=udp://10.96.0.7:1194"})
+	if len(p) != 1 || !strings.Contains(p[0], "Service named openvpn") || !strings.Contains(p[0], "enableServiceLinks: false") {
+		t.Fatalf("service link over a setting: %v", p)
+	}
+}
+
 func TestSiteName(t *testing.T) {
 	c := NewFromMap(map[string]string{"VPN_HOSTNAME": "gw-lat.example.com"})
 	if c.SiteName() != "gw-lat" || !c.IsSelf("GW-LAT") || c.IsSelf("") {

@@ -1,0 +1,22 @@
+# vpngw in Kubernetes, the pod network variant (see ../README.md).
+#   kubectl apply -k deploy/k8s/base     after editing config.env and
+#   creating the Secrets vpngw-secrets and vpngw-tls.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: vpngw
+labels:
+  - pairs: {app.kubernetes.io/name: vpngw}
+    includeSelectors: true
+resources:
+  - namespace.yaml
+  - pvc.yaml
+  - deployment.yaml
+  - service.yaml
+  - ingress.yaml
+configMapGenerator:
+  - name: vpngw-config
+    envs: [config.env]
+images:
+  - name: vpngw
+    newName: crashntech/vpngw
+    newTag: latest
