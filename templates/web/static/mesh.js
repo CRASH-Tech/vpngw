@@ -18,6 +18,8 @@
   let selected = null;     // {kind: "node"|"link"|"user"|"net", id}
   const placed = {};       // key → {x, y}: where nodes are drawn now
   let netBoxes = {};       // prefix → {x, y, w, h}: where networks are drawn now
+  let userPos = {};        // user id → {x, y}: where users are drawn now
+  const userPaths = {};    // user id → {data} or {error}: the paths their ingress node told
   let drag = null;
 
   // --- helpers ---
@@ -133,10 +135,12 @@
         (l.rtt ? ", " + ms(l.rtt) : "") + ", " + rate(l.rate);
     }
     netBoxes = {};
+    userPos = {};
     const boxes = netsBox.checked ? drawNetworks(svg) : null;
+    const users = usersBox.checked ? drawUsers(svg) : null;
     highlightPaths(svg);
     if (boxes) svg.appendChild(boxes); // above the highlighted paths
-    if (usersBox.checked) drawUsers(svg);
+    if (users) svg.appendChild(users);
     const gn = el("g", { class: "nodes" }, svg);
     for (const n of map.nodes) {
       const p = placed[n.key];
@@ -178,10 +182,12 @@
         const a = out + (k - (inRow - 1) / 2) * 0.32;
         const x = p.x + ring * Math.cos(a), y = p.y + ring * Math.sin(a);
         const id = s.node + "|" + s.addr;
+        userPos[id] = { x, y };
         const u = el("circle", { cx: x, cy: y, r: 6, class: "mu" + (selected && selected.kind === "user" && selected.id === id ? " sel" : ""), "data-user": id }, g);
         el("title", {}, u).textContent = s.user + " · " + s.proto + " · " + s.addr;
       });
     }
+    return g;
   }
 
   // Users fan out on the side away from the middle of the map, where links rarely go.
@@ -364,20 +370,66 @@
   function drawPath(g, n) {
     const self = map.nodes.find((x) => x.self);
     if (!self || !n || n.self || !n.path) return;
-    let prev = placed[self.key];
-    for (const hop of n.path) {
+    drawHops(g, self, n.path, "path", {});
+  }
+  // Lines from node `from` along the named hops; drawn marks segments done
+  // (a segment in use is not drawn again as a backup).
+  function drawHops(g, from, hops, cls, drawn) {
+    let prev = from;
+    for (const hop of hops) {
       const hn = nodeByName(hop);
-      if (!hn || !placed[hn.key]) break;
-      const p = placed[hn.key];
-      el("line", { x1: prev.x, y1: prev.y, x2: p.x, y2: p.y, class: "path" }, g);
-      prev = p;
+      if (!hn || !placed[hn.key] || !placed[prev.key]) break;
+      const id = [prev.key, hn.key].sort().join("|");
+      if (!drawn[id] || (drawn[id] !== "path" && cls === "path")) {
+        const a = placed[prev.key], b = placed[hn.key];
+        el("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: cls }, g);
+        drawn[id] = cls;
+      }
+      prev = hn;
+    }
+    return prev;
+  }
+
+  // The selected user's ways: to their node, then through the mesh to every
+  // exit (in use solid, backups dashed), and on to the networks.
+  function drawUserPaths(root) {
+    const id = selected.id, s = sessions.find((x) => x.node + "|" + x.addr === id);
+    const up = userPaths[id] && userPaths[id].data;
+    const ingress = s && nodeByName(s.node);
+    if (!ingress || !placed[ingress.key]) return;
+    const g = el("g", { class: "paths" }, root);
+    const u = userPos[id], ip = placed[ingress.key];
+    if (u) el("line", { x1: u.x, y1: u.y, x2: ip.x, y2: ip.y, class: "path" }, g);
+    if (!up) return;
+    const pathOf = {};
+    for (const e of up.exits || []) pathOf[e.node.toLowerCase()] = e.self ? [] : e.path || [];
+    const drawn = {};
+    const ring = (n, cls) => { if (n && placed[n.key]) el("circle", { cx: placed[n.key].x, cy: placed[n.key].y, r: R + 7, class: "exit-ring " + cls }, g); };
+    // Backups first, so the ways in use are drawn over them.
+    for (const pass of ["backup", "path"]) {
+      for (const r of up.routes || []) {
+        const names = pass === "path" ? (r.exit ? [r.exit] : []) : r.backups || [];
+        for (const name of names) {
+          const hops = pathOf[name.toLowerCase()];
+          if (!hops) continue;
+          const end = hops.length ? drawHops(g, ingress, hops, pass === "path" ? "path" : "path backup", drawn) : ingress;
+          if (r.internet) ring(end, pass);
+          const b = r.prefix && netBoxes[r.prefix];
+          if (b && end && placed[end.key]) {
+            const p = placed[end.key];
+            el("line", { x1: p.x, y1: p.y, x2: b.x + b.w / 2, y2: b.y + b.h / 2, class: pass === "path" ? "path" : "path backup" }, g);
+          }
+        }
+      }
     }
   }
 
   // The selected node's or network's way through the mesh.
   function highlightPaths(root) {
     if (!selected) return;
-    if (selected.kind === "node") {
+    if (selected.kind === "user") {
+      drawUserPaths(root);
+    } else if (selected.kind === "node") {
       drawPath(el("g", { class: "paths" }, root), nodeByKey(selected.id));
     } else if (selected.kind === "net") {
       const b = netBoxes[selected.id];
@@ -527,7 +579,9 @@
     if (!s) return null;
     const wrap = h("div", {});
     wrap.appendChild(h("h2", {}, s.user));
-    wrap.appendChild(h("div", { "data-facts": "" }, dl([
+    const facts = h("div", { "data-facts": "" });
+    wrap.appendChild(facts);
+    facts.appendChild(dl([
       ["Connected to", s.node],
       ["Login", s.login && s.login !== s.user ? s.login : null],
       ["Group", s.group],
@@ -537,8 +591,61 @@
       ["Since", ago(s.since)],
       ["Traffic", "↓ " + bytes(s.out) + " · ↑ " + bytes(s.in)],
       ["Now", "↓ " + rate(s.rate_out) + " · ↑ " + rate(s.rate_in)],
-    ])));
+    ]));
+    const got = userPaths[s.node + "|" + s.addr];
+    facts.appendChild(h("h3", { class: "mt-16" }, "Routes"));
+    if (!got) { facts.appendChild(h("p", { class: "faint" }, "asking " + s.node + "…")); return wrap; }
+    if (got.error) { facts.appendChild(h("p", { class: "faint" }, "not available: " + got.error)); return wrap; }
+    const up = got.data;
+    if (!up.routes.length) facts.appendChild(h("p", { class: "faint" }, "none: the user may reach nothing through the mesh"));
+    const exitOf = {};
+    for (const e of up.exits) exitOf[e.node.toLowerCase()] = e;
+    const way = (name) => {
+      const e = exitOf[name.toLowerCase()];
+      if (!e || e.self) return up.node;
+      return !e.reachable ? "unreachable" : [up.node].concat(e.path || []).join(" → ");
+    };
+    for (const r of up.routes) {
+      let nets = r.internet && !(r.networks || []).length ? "internet" : !r.prefix ? "other private networks" : (r.networks || []).join(", ");
+      const row = h("div", { class: "route mt-8" });
+      const head = h("div", { class: "row" }, h("span", { class: "mono" }, nets), " ");
+      if (r.drop) head.appendChild(pill("bad", "dropped", "no usable exit"));
+      else head.appendChild(pill("ok", r.host ? (r.via ? "via " + r.via : "this node's routes") : r.exit));
+      row.appendChild(head);
+      const notes = [];
+      if (!r.drop && !r.host) notes.push(way(r.exit));
+      if (r.backups && r.backups.length) notes.push("then " + r.backups.join(", "));
+      if (r.rule) notes.push("rule " + r.rule);
+      if (r.denied && r.denied.length) notes.push("never " + r.denied.join(", "));
+      if (!r.prefix && r.networks.length) notes.push(r.networks.slice(0, 4).join(", ") + (r.networks.length > 4 ? " +" + (r.networks.length - 4) + " more" : ""));
+      if (notes.length) row.appendChild(h("div", { class: "faint small" }, notes.join(" · ")));
+      facts.appendChild(row);
+    }
+    facts.appendChild(h("h3", { class: "mt-16" }, "Traffic by exit"));
+    if (up.usage_error) facts.appendChild(h("p", { class: "faint" }, "not counted: " + up.usage_error));
+    for (const e of up.exits) {
+      const n = nodeByName(e.node);
+      const name = n && !e.self ? h("a", { href: "#", "data-select-node": n.key }, e.node) : h("span", {}, e.node);
+      facts.appendChild(h("div", { class: "row mt-4" }, name,
+        h("span", { class: "faint small" }, (e.iface ? " " + e.iface : "") + " · ↓ " + bytes(e.in) + " · ↑ " + bytes(e.out))));
+    }
+    facts.appendChild(h("p", { class: "faint small mt-8" }, "counted at " + up.node + " since the session started (idle an hour: forgotten)"));
     return wrap;
+  }
+
+  // A user's paths, from the node they are connected to.
+  async function loadUserPaths(id) {
+    const s = sessions.find((x) => x.node + "|" + x.addr === id);
+    const n = s && nodeByName(s.node);
+    if (!n) return;
+    try {
+      const r = await fetch("/admin/mesh/user?node=" + encodeURIComponent(n.key) + "&addr=" + encodeURIComponent(s.addr), { credentials: "same-origin" });
+      const j = await r.json();
+      userPaths[id] = r.ok ? { data: j } : { error: j.error || r.statusText };
+    } catch (e) {
+      userPaths[id] = { error: e.message };
+    }
+    if (selected && selected.kind === "user" && selected.id === id) render();
   }
 
   // History of a link from the node at one of its ends (this one if it can).
@@ -652,6 +759,7 @@
     selected = { kind, id };
     panel.replaceChildren();
     render();
+    if (kind === "user") loadUserPaths(id);
   }
 
   // --- data ---
@@ -664,6 +772,7 @@
       sessionErrors = j.errors || {};
     } catch (_) { /* keep the last list */ }
     render();
+    if (selected && selected.kind === "user") loadUserPaths(selected.id);
   }
   // The toggles are remembered in this browser.
   function remember(box, name, def) {

@@ -3,8 +3,8 @@
 Status: stages 0–4 done — links (probes, failover, reasons, path MTU), mesh
 routing (records, transit, exports), exit policy (rules, group overrides,
 balance, failover and failback) and joining with a string; see
-[tunnels.md](tunnels.md). Stage 5 (map): the map, link history, networks
-and users of every node done; users' paths and trace next.
+[tunnels.md](tunnels.md). Stage 5 (map): the map, link history, networks,
+users of every node and their paths done; users' paths and trace next.
 
 ## Goals
 
@@ -255,11 +255,30 @@ Done:
   reachable node in parallel (4 s each); a node that does not answer is
   named, the others still show. User panel: login, group, protocol,
   addresses, traffic and rate.
+- **User paths:** clicking a user asks their ingress node (query `user`,
+  body: the pool address) how its planner routes them, with the same inputs
+  as the firewall (the user name, the group's exit rules): per network they
+  may reach (vpnRoutes ∩ the destination), the exit in use, the backups in
+  order, nodes a rule denies, the rule; the internet when they may reach it;
+  the private networks nobody offers as the ingress node's own routes. Every
+  exit comes with its path from the ingress node (its shortest-path tree,
+  not the viewer's) and the user's traffic through it. The map draws the
+  user to their node, then the hops to every exit: in use dotted, backups
+  dashed, internet exits ringed, on to the network boxes.
+- **Traffic per exit:** two dynamic nftables sets, `usage_out` and
+  `usage_in`, keyed by *pool address . interface* with a counter per
+  element (uploads counted in a postrouting filter chain after the forward
+  chain accepted them, downloads in the forward chain before replies are
+  accepted, in a rule of its own: a full set breaks its rule, never the
+  accepting one). Interfaces map to exits: `gp-<node>` is that node,
+  anything else the ingress host. Idle elements expire after an hour, a
+  session's are deleted when it ends.
 
 How other nodes are asked: **mesh RPC**, a control message (type 6) routed
 by overlay address like data, through transit nodes: `dst | src | id | kind
 | part/parts`, answers cut into 900-byte parts (at most ~1 MB), paced so a
-burst does not overflow UDP buffers, one retry. Methods: `sessions`, `links`.
+burst does not overflow UDP buffers, one retry. Methods: `sessions`, `links`,
+`user`.
 The asker is the node whose overlay address is the source; a node answers
 only nodes it has a record of. Like data, this trusts every member of the
 mesh (only nodes with a link reach it): any node can list the users of any
@@ -267,10 +286,6 @@ other. A query to an unreachable node fails at once.
 
 Next:
 
-- **User paths (5c):** click a user → every path their traffic can take:
-  per allowed network, the exit in use (solid) and the backups (dashed), the
-  hops, and the user's traffic per exit (per-client counters in nftables).
-  The ingress node answers a `user` query from its planner.
 - **Trace (5d):** enter a destination (or pick a group) → the exit and path,
   with the rule that chose it.
 
@@ -309,7 +324,7 @@ Done: `vpngw_mesh_link_up`, `_degraded`, `_rtt_seconds`, `_loss_ratio`,
 | 2 | Mesh routing (done) | link-state records, forwarding by destination node, TUN per remote node, exports and ACL replace SUBNETS/EXIT/ALLOW |
 | 3 | Policy (done) | gateway rules, group overrides, per-client stickiness, failover/failback; panel pages and user page updated |
 | 4 | Join (done) | invitations, join strings in the handshake, `TUNNEL_JOIN`, `vpngw invite` / `vpngw join` |
-| 5 | Map (in progress) | done: mesh RPC, topology, load, node/link panels, link history, networks, users of every node; next: users' paths, trace |
+| 5 | Map (in progress) | done: mesh RPC, topology, load, node/link panels, link history, networks, users of every node, users' paths and traffic per exit; next: trace |
 
 Each stage ships with e2e scenarios in containers (`make e2e-sites`, three
 nodes since stage 2, to grow): transit A→B→C, two sites with the same network (pin, deny,

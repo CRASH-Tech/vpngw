@@ -86,6 +86,9 @@ type Manager struct {
 	// LocalSessions, if set, lists this gateway's VPN sessions (for the
 	// other nodes' maps and the session count in this node's record).
 	LocalSessions func() []MeshSession
+	// LocalUser, if set, finds this gateway's VPN session with a pool
+	// address, for its paths through the mesh.
+	LocalUser func(addr netip.Addr) (LocalUser, bool)
 
 	history linkHistory
 	rates   rateMeter // link throughput for the map

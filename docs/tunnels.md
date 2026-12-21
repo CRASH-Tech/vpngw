@@ -252,7 +252,11 @@ rule, the ACL, this node's own routes). A network offered by several nodes
 is drawn once, between them. Click a network for the way to it, who offers
 it and the rule. *Show users* adds the VPN users of every node, asked from
 each node over the mesh (a node that does not answer is named). Both
-toggles are remembered in the browser.
+toggles are remembered in the browser. Click a user for their routes, as
+the node they are connected to decides them: per network they may reach,
+the exit in use, the backups and the rule, with the path through the mesh
+drawn on the map, and their traffic per exit (counted by the firewall per
+session and interface: sets `usage_out`, `usage_in`).
 
 ## Configuration
 

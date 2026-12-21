@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"time"
 
 	"vpngw/internal/portal"
@@ -20,6 +21,7 @@ func (a *Admin) registerMesh() {
 	m.HandleFunc("GET /admin/mesh/stream", a.RequireAdmin(a.meshStream))
 	m.HandleFunc("GET /admin/mesh/sessions", a.RequireAdmin(a.meshSessions))
 	m.HandleFunc("GET /admin/mesh/links", a.RequireAdmin(a.meshLinks))
+	m.HandleFunc("GET /admin/mesh/user", a.RequireAdmin(a.meshUser))
 	m.HandleFunc("POST /admin/mesh/positions", a.RequireAdmin(a.meshPositions))
 }
 
@@ -84,6 +86,22 @@ func (a *Admin) meshLinks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]any{"links": h})
+}
+
+// meshUser returns a user's paths, from the node they are connected to
+// (?node=<key>&addr=<pool address>).
+func (a *Admin) meshUser(w http.ResponseWriter, r *http.Request) {
+	addr, err := netip.ParseAddr(r.URL.Query().Get("addr"))
+	if err != nil {
+		writeJSONStatus(w, http.StatusBadRequest, map[string]string{"error": "bad address"})
+		return
+	}
+	up, err := a.Hooks.Tunnels.UserPaths(r.Context(), r.URL.Query().Get("node"), addr)
+	if err != nil {
+		writeJSONStatus(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, up)
 }
 
 // meshPositions saves where the operator put nodes: {"<key>": {"x":..,"y":..}}.

@@ -317,10 +317,28 @@ func run() error {
 	tun.LocalSessions = func() []tunnels.MeshSession {
 		var out []tunnels.MeshSession
 		for _, s := range c.Sessions() {
-			out = append(out, tunnels.MeshSession{User: s.Username, Login: s.Login, Group: s.Group, Protocol: s.Protocol,
-				Addr: s.VPNIP.String(), From: s.ClientIP, Since: s.StartedAt, In: s.BytesIn, Out: s.BytesOut, RateIn: s.RateIn, RateOut: s.RateOut})
+			out = append(out, meshSession(s))
 		}
 		return out
+	}
+	tun.LocalUser = func(ip netip.Addr) (tunnels.LocalUser, bool) {
+		s, ok := c.SessionByIP(ip)
+		if !ok {
+			return tunnels.LocalUser{}, false
+		}
+		// The planner's key as the firewall gives it (core: firewall.Session.Key).
+		u := tunnels.LocalUser{Key: strings.ToLower(s.Username), Session: meshSession(s)}
+		if s.Profile != nil {
+			u.Rules, u.Allow = s.Profile.Exits, s.Profile.Allow
+		}
+		usage, err := fw.SessionUsage(ip)
+		if err != nil {
+			u.UsageErr = err.Error()
+		}
+		for _, t := range usage {
+			u.Usage = append(u.Usage, tunnels.IfaceTraffic{Iface: t.Iface, Out: t.Out, In: t.In})
+		}
+		return u, true
 	}
 	var dp *dnsproxy.Server
 	// Indexed vpnDomains: per profile, and TUNNEL_TRANSIT_DOMAINS until it
@@ -689,4 +707,10 @@ func (slogWriter) Write(p []byte) (int, error) {
 		slog.Warn(msg, "component", "http")
 	}
 	return len(p), nil
+}
+
+// meshSession describes a VPN session for the mesh map.
+func meshSession(s core.Session) tunnels.MeshSession {
+	return tunnels.MeshSession{User: s.Username, Login: s.Login, Group: s.Group, Protocol: s.Protocol, Addr: s.VPNIP.String(),
+		From: s.ClientIP, Since: s.StartedAt, In: s.BytesIn, Out: s.BytesOut, RateIn: s.RateIn, RateOut: s.RateOut}
 }

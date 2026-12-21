@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"sort"
 	"sync"
 	"time"
@@ -42,6 +43,16 @@ func (m *Manager) handleQuery(from mesh.NodeRef, method string, body []byte) ([]
 		return json.Marshal(m.localSessions())
 	case "links":
 		return json.Marshal(m.LinkHistory())
+	case "user":
+		addr, err := netip.ParseAddr(string(body))
+		if err != nil {
+			return nil, fmt.Errorf("bad address %q", body)
+		}
+		up, err := m.localUserPaths(addr)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(up)
 	}
 	return nil, fmt.Errorf("unknown query %q (the node runs another version)", method)
 }
@@ -59,14 +70,14 @@ func (m *Manager) localSessions() []MeshSession {
 }
 
 // query asks a node; this node itself is answered here.
-func (m *Manager) query(ctx context.Context, key, method string, out any) error {
+func (m *Manager) query(ctx context.Context, key, method string, body []byte, out any) error {
 	m.mu.Lock()
 	n := m.node
 	m.mu.Unlock()
 	var raw []byte
 	if key == m.PublicKey() || n == nil {
 		var err error
-		if raw, err = m.handleQuery(mesh.NodeRef{Name: m.SiteName()}, method, nil); err != nil {
+		if raw, err = m.handleQuery(mesh.NodeRef{Name: m.SiteName()}, method, body); err != nil {
 			return err
 		}
 	} else {
@@ -76,7 +87,7 @@ func (m *Manager) query(ctx context.Context, key, method string, out any) error 
 		}
 		ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 		defer cancel()
-		if raw, err = n.Query(ctx, pub, method, nil); err != nil {
+		if raw, err = n.Query(ctx, pub, method, body); err != nil {
 			return err
 		}
 	}
@@ -103,7 +114,7 @@ func (m *Manager) MeshSessions(ctx context.Context) ([]MeshSession, map[string]s
 		go func(s mesh.NodeStatus) {
 			defer wg.Done()
 			var got []MeshSession
-			err := m.query(ctx, s.Key, "sessions", &got)
+			err := m.query(ctx, s.Key, "sessions", nil, &got)
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
@@ -130,6 +141,6 @@ func (m *Manager) MeshSessions(ctx context.Context) ([]MeshSession, map[string]s
 // another's through a query).
 func (m *Manager) NodeLinks(ctx context.Context, key string) ([]LinkHistory, error) {
 	var out []LinkHistory
-	err := m.query(ctx, key, "links", &out)
+	err := m.query(ctx, key, "links", nil, &out)
 	return out, err
 }

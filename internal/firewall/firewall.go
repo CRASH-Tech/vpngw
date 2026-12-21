@@ -244,6 +244,7 @@ func (m *Manager) forwardRules() []string {
 		// Domain pool addresses without a translation (unknown or expired).
 		"ip daddr @domain_pool counter name domain_unmapped drop",
 		c2c,
+		usageInRule,
 		"ip daddr @pools ct state established,related accept",
 		"ip daddr @pools counter name inbound_dropped drop",
 		// Domain proxy: only pool addresses the client was given (MapDomain,
@@ -346,7 +347,7 @@ table inet %[1]s {
 	map transit_bucket { type mark : mark; }
 	map transit_dom_bucket { type mark : mark; }
 	set local_nets { type ipv4_addr; flags interval; auto-merge; }
-	chain forward {
+%[9]s	chain forward {
 		type filter hook forward priority filter - 10; policy accept;
 %[3]s
 	}
@@ -368,7 +369,7 @@ table inet %[1]s {
 	}
 }
 `, table, setElems(m.opt.Pools), chainBody(m.forwardRules()), chainBody(m.steerRules()), chainBody(m.postroutingRules()),
-		domainPoolElems(m.opt.DomainPool), chainBody(m.dnatRules()), chainBody(m.inputRules()))
+		domainPoolElems(m.opt.DomainPool), chainBody(m.dnatRules()), chainBody(m.inputRules()), usageDecl)
 }
 
 func domainPoolElems(p netip.Prefix) string {
@@ -541,6 +542,7 @@ func (m *Manager) RemoveSession(ip netip.Addr) error {
 	}
 	delete(m.sessions, ip)
 	delete(m.grants, ip)
+	m.forgetUsage(ip)
 	m.gcProfiles()
 	m.removeSets(m.usedSets())
 	return nil
