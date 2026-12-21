@@ -43,6 +43,22 @@ async function call<T>(method: string, url: string, body?: unknown): Promise<T> 
   return data as T
 }
 
+// download fetches a file of the API and hands it to the browser to save.
+export async function download(url: string, fallbackName: string): Promise<void> {
+  const res = await fetch(url, { credentials: 'same-origin' })
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({ error: `${res.status} ${res.statusText}` }))
+    throw new ApiError(data.error ?? `${res.status} ${res.statusText}`, res.status, !!data.reauth, data)
+  }
+  const name = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? fallbackName
+  const href = URL.createObjectURL(await res.blob())
+  const a = document.createElement('a')
+  a.href = href
+  a.download = name
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(href), 1000)
+}
+
 export const api = {
   get: <T>(url: string) => call<T>('GET', url),
   post: <T>(url: string, body?: unknown) => call<T>('POST', url, body),

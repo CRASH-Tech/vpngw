@@ -171,3 +171,13 @@ func (m *Manager) handleRekey(name string, old, next keys.PublicKey, apply bool)
 		m.audit("info", fmt.Sprintf("neighbour %s has a new key %s (was %s); stored here", name, next, old))
 	}
 }
+
+// NodeKey returns this node's private key (for an export of the settings:
+// with it a rebuilt node keeps its identity).
+func (m *Manager) NodeKey() (string, error) {
+	k, err := m.privateKey()
+	if err != nil {
+		return "", err
+	}
+	return k.String(), nil
+}

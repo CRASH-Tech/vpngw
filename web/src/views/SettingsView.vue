@@ -5,7 +5,7 @@ import PageHeader from '@/components/PageHeader.vue'
 import SettingField from '@/components/SettingField.vue'
 import StateChip from '@/components/StateChip.vue'
 import TabBar from '@/components/TabBar.vue'
-import { ApiError } from '@/api/client'
+import { ApiError, download } from '@/api/client'
 import { gateway, type ConfigFile, type Setting, type SettingsState } from '@/api/gateway'
 import { act } from '@/lib/actions'
 import { confirmAction } from '@/lib/confirm'
@@ -134,6 +134,14 @@ onBeforeRouteLeave(async (to) => {
 const beforeUnload = (e: BeforeUnloadEvent) => dirty.value && e.preventDefault()
 onMounted(() => window.addEventListener('beforeunload', beforeUnload))
 onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
+
+// The settings as a .env; with secrets only after a confirmation.
+async function exportEnv(secrets: boolean) {
+  const ask = secrets
+    ? { title: 'Export with secrets?', detail: 'The file holds the node key, PSKs, the OIDC client secret and the other secrets in clear text. Keep it like a password.', action: 'Export', danger: true }
+    : null
+  await act(ask, () => download(`/api/settings/export${secrets ? '?secrets=1' : ''}`, 'vpngw.env'))
+}
 </script>
 
 <template>
@@ -199,8 +207,8 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
               <td class="font-mono text-xs text-slate-500">{{ c.path }}</td>
               <td>
                 <StateChip v-if="c.overridden" state="warn"><span :title="utc(c.updated_at)">edited by {{ c.updated_by }} {{ ago(c.updated_at) }}</span></StateChip>
-                <StateChip v-if="c.stale" state="bad">older than generated</StateChip>
                 <StateChip v-else state="ok">generated</StateChip>
+                <StateChip v-if="c.stale" state="bad" class="ml-1">older than generated</StateChip>
               </td>
             </tr>
             <tr v-if="!configs.length">
@@ -208,6 +216,18 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
             </tr>
           </tbody>
         </table>
+      </section>
+
+      <section class="card mt-4 p-4">
+        <h3 class="mb-1 text-sm font-semibold">Export</h3>
+        <p class="mb-3 text-sm text-slate-500">
+          This node's settings as a <span class="font-mono">.env</span> for a declarative deployment (compose <span class="font-mono">env_file</span>, a Kubernetes Secret):
+          every value that is not the default, the node key and the neighbours as <span class="font-mono">TUNNEL_PEER_*</span>. Automatic values stay comments. The export is journalled.
+        </p>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" class="btn-secondary" @click="exportEnv(false)">Without secrets</button>
+          <button type="button" class="btn-danger" @click="exportEnv(true)">With secrets…</button>
+        </div>
       </section>
     </template>
 

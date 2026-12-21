@@ -568,7 +568,7 @@ today, and what A does with it.
       identity), besides environment, file, panel and default. Every secret
       setting can be read from a file: `<KEY>_FILE` (a Kubernetes Secret,
       a Docker secret); the variable itself wins.
-- [ ] A8 Export: *Settings → Advanced → Export* gives a `.env` of every
+- [x] A8 Export: *Settings → Advanced → Export* gives a `.env` of every
       value not at its default and the neighbours from the database as
       `TUNNEL_PEER_*`; secrets (node key, PSKs, OIDC secret, …) only when
       asked, and the export is journalled.

@@ -39,6 +39,7 @@ func (a *Admin) registerGatewayAPI() {
 	m.HandleFunc("PUT /api/configs/{name}", a.api(a.apiConfigSave))
 	m.HandleFunc("DELETE /api/configs/{name}", a.api(a.apiConfigReset))
 	m.HandleFunc("POST /api/configs/{name}/rebase", a.api(a.apiConfigRebase))
+	m.HandleFunc("GET /api/settings/export", a.api(a.apiExportEnv))
 }
 
 // --- services ---

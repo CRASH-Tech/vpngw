@@ -129,6 +129,10 @@ file: `<KEY>_FILE=/run/secrets/…` (a Kubernetes or Docker secret), e.g.
 `EMERGENCY_PASS_FILE`, `OIDC_CLIENT_SECRET_FILE`, `MASTER_KEY_FILE`,
 `TUNNEL_PRIVATE_KEY_FILE`; the variable itself wins, and a file that cannot
 be read stops the gateway.
+*Settings → Advanced → Export* writes the node's settings as a `.env`:
+every value not at its default, the generated node key and the neighbours
+made in the panel or with join strings as `TUNNEL_PEER_*` — secrets only
+when asked (after a recent sign-in), and the export goes to the journal.
 
 The environment is checked at startup, tunnel peers (`TUNNEL_PEER_*`)
 included, with the same rules as the panel. Invalid values, unknown
