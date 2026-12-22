@@ -170,6 +170,9 @@ var migrations = []string{
 	);`,
 	// Config overrides: the generated config each was made against.
 	`ALTER TABLE config_overrides ADD COLUMN base TEXT NOT NULL DEFAULT '';`,
+	// Tunnel peers this node linked with by itself (every node of the mesh
+	// with every other); older versions read them as ordinary peers.
+	`ALTER TABLE tunnel_peers ADD COLUMN auto INTEGER NOT NULL DEFAULT 0;`,
 }
 
 // Open opens (and migrates) the database at path.

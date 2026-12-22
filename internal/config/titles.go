@@ -56,7 +56,7 @@ var titles = map[string]string{
 
 	"TUNNEL_PRIVATE_KEY": "Node key", "TUNNEL_ADDRESS": "Overlay address", "TUNNEL_EXPORTS": "Exported networks",
 	"TUNNEL_EXPORT_ACL": "Who may use the exports", "ROUTED_SOURCES": "Routed sources", "TUNNEL_LISTEN": "Listen addresses",
-	"TUNNEL_PUBLIC_ENDPOINTS": "Public addresses", "TUNNEL_TRANSPORT": "Default transport", "TUNNEL_BANDWIDTH": "Uplink capacity", "TUNNEL_JOIN": "Join string",
+	"TUNNEL_PUBLIC_ENDPOINTS": "Public addresses", "TUNNEL_TRANSPORT": "Default transport", "TUNNEL_AUTO_LINKS": "Link with every node", "TUNNEL_BANDWIDTH": "Uplink capacity", "TUNNEL_JOIN": "Join string",
 	"TUNNEL_PSK": "Default pre-shared key", "TUNNEL_MTU": "Link MTU", "TUNNEL_DEAD_AFTER": "Link timeout",
 	"TUNNEL_TLS_INSECURE": "Accept self-signed peers", "TUNNEL_TRANSIT_SOURCES": "Routed hosts",
 	"TUNNEL_LOCAL_NETWORKS": "Local networks", "TUNNEL_TRANSIT_GATEWAY": "Internet exit of routed hosts",

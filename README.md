@@ -180,6 +180,7 @@ Defaults:
 | `TRUSTED_PROXIES` | | proxies in front of the portal (the Ingress controller's addresses): from them the client address is taken from `X-Forwarded-For` (the rightmost address that is no trusted proxy), for blocks, the journal and sessions |
 | `TUNNEL_EXPORTS`, `TUNNEL_EXPORT_ACL` | | networks this node offers to the mesh (`0.0.0.0/0` = internet exit), and for which nodes |
 | `TUNNEL_*`, `TUNNEL_PEER_<NAME>_*` | | the mesh node and its links, see [docs/tunnels.md](docs/tunnels.md) |
+| `TUNNEL_AUTO_LINKS` | `true` | link with every node of the mesh by itself: one join is enough and no node is a single point of failure, see [docs/tunnels.md](docs/tunnels.md#every-node-with-every-other-by-itself) |
 | `TUNNEL_TRANSIT_SOURCES` | | source networks whose forwarded traffic is routed into the tunnels |
 | `ROUTED_SOURCES` | | sources (VPN pools, routed hosts of any node) that reach this node's networks with their own addresses; the LAN routes them back here, see [docs/tunnels.md](docs/tunnels.md#routed-sources-no-nat) |
 | `TUNNEL_LOCAL_NETWORKS` | | this site's networks besides `ALLOW` and `TUNNEL_TRANSIT_SOURCES`: always via the host's routes, also with `vpnGateway` |

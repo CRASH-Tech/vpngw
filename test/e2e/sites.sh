@@ -206,6 +206,18 @@ check "A accepts E as a neighbour" "docker logs $P-a 2>&1 | grep -q 'SITEE\] con
 seen=1; for i in $(seq 1 20); do docker logs $P-b 2>&1 | grep -q 'SITEE\] reached via SITE[AC]' && { seen=0; break; }; sleep 1; done
 check "B learns E through the mesh (${i}s)" "[ $seen = 0 ]"
 check "E learns B and C" "docker logs $P-e 2>&1 | grep -q 'SITEB\] reached via SITEA' && docker logs $P-e 2>&1 | grep -q 'SITEC\] reached via SITEA'"
+# One join is enough: E links with C by itself (C's record says where it
+# is), so E does not depend on A: with E's link to A cut, E reaches A
+# through C. B's address (b.example.com) does not resolve, nor E's: that
+# link stays down and costs nothing.
+auto=1; for i in $(seq 1 60); do docker logs $P-e 2>&1 | grep -q 'SITEC\] connected to udp://172.31.240.30:444' && { auto=0; break; }; sleep 1; done
+check "E links with C by itself (${i}s)" "[ $auto = 0 ] && docker logs $P-e 2>&1 | grep -q 'linked with a node of the mesh by itself.*SITEC'"
+check "C links with E by itself and accepts it" "docker logs $P-c 2>&1 | grep -q 'linked with a node of the mesh by itself.*SITEE' && docker logs $P-c 2>&1 | grep -q 'SITEE\] connected from 172.31.240.50'"
+check "E reaches C directly" "docker logs $P-e 2>&1 | grep -q 'SITEC\] reached directly'"
+docker exec $P-e sh -c "nft add table ip e2ecut && nft add chain ip e2ecut in '{ type filter hook input priority -300; }' && nft add rule ip e2ecut in ip saddr 172.31.240.10 drop"
+via=1; for i in $(seq 1 20); do docker logs $P-e 2>&1 | grep -q 'SITEA\] reached via SITEC' && { via=0; break; }; sleep 1; done
+check "E's link to A cut: E reaches A through C (${i}s)" "[ $via = 0 ]"
+docker exec $P-e nft delete table ip e2ecut
 bare f 172.31.240.60 -e NODE_NAME=SITEF -e "TUNNEL_JOIN=$JOIN"
 sleep 4
 check "F is refused with the used string, with the reason" "docker logs $P-f 2>&1 | grep -q 'TUNNEL_JOIN: not joined.*used already (by SITEE)'"

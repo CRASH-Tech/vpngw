@@ -519,9 +519,10 @@ type apiLink struct {
 	PSKSet      bool              `json:"psk_set"` // its own PSK, else TUNNEL_PSK or the one from joining
 	Keepalive   int               `json:"keepalive,omitempty"`
 	Disabled    bool              `json:"disabled,omitempty"`
-	Source      string            `json:"source"` // admin (panel, join) or env
+	Source      string            `json:"source"` // admin (panel, join), auto (linked by itself) or env
 	Iface       string            `json:"iface"`
-	State       string            `json:"state"` // up, degraded, down, waiting, disabled
+	State       string            `json:"state"`            // up, degraded, down, waiting, disabled
+	Around      []string          `json:"around,omitempty"` // not connected: the nodes traffic to it goes through, it last
 	Connected   bool              `json:"connected"`
 	From        string            `json:"from,omitempty"` // its address, when it connected to us
 	InterfaceUp bool              `json:"interface_up"`
@@ -611,12 +612,21 @@ func (a *Admin) linksState() apiLinks {
 	if out.Refused == nil {
 		out.Refused = map[string]uint64{}
 	}
+	pathOf := map[string][]string{}
+	for _, n := range st.Nodes {
+		if n.Reachable && len(n.Path) > 1 {
+			pathOf[n.Key] = n.Path
+		}
+	}
 	for _, p := range st.Peers {
 		lv := p.Live
 		l := apiLink{Name: p.Name, PublicKey: p.PublicKey, Endpoint: p.Endpoint, Transport: p.Transport, PSKSet: p.PSK != "",
 			Keepalive: p.Keepalive, Disabled: p.Disabled, Source: p.Source, Iface: p.Interface(), State: p.State, Connected: p.Connected,
 			From: p.From, InterfaceUp: lv.InterfaceUp, MTU: lv.MTU, LastUp: lv.LastUp, DownSince: lv.DownSince, Reconnects: lv.Reconnects,
 			LastError: reason(lv.LastError), Endpoints: []apiLinkEndpoint{}, Rx: lv.RxBytes, Tx: lv.TxBytes}
+		if !p.Connected && !p.Disabled {
+			l.Around = pathOf[p.PublicKey]
+		}
 		if p.Connected {
 			l.RTT, l.Loss = float64(lv.RTT.Microseconds())/1000, lv.Loss
 			for _, s := range lv.Links {
@@ -673,13 +683,23 @@ func (a *Admin) apiSaveLink(w http.ResponseWriter, r *http.Request) {
 		PSK: in.PSK, Keepalive: in.Keepalive, Disabled: in.Disabled, Source: "admin"}
 	old, exists := findPeer(t, name)
 	if exists {
-		if old.Source != "admin" {
+		if old.Source == "env" {
 			apiError(w, http.StatusConflict, "link "+old.Name+" is set in the environment (TUNNEL_PEER_*) and cannot be changed here")
 			return
 		}
 		p.Name = old.Name
 		if p.PSK == "" {
 			p.PSK = old.PSK
+		}
+		if old.Source == "auto" && p.PSK == "" {
+			// Changed by hand it is a link like one made by joining: it keeps
+			// its PSK and no longer follows the node's record.
+			psk, err := t.AutoPSK(old.PublicKey)
+			if err != nil {
+				apiError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			p.PSK = psk
 		}
 	}
 	if err := t.Validate(p); err != nil {
@@ -694,13 +714,14 @@ func (a *Admin) apiSaveLink(w http.ResponseWriter, r *http.Request) {
 	msg(w, "Link "+p.Name+" saved and applied.")
 }
 
-// adminPeer finds a link added in the panel; it answers itself otherwise.
+// adminPeer finds a link added in the panel or made by itself; it answers
+// itself otherwise.
 func (a *Admin) adminPeer(w http.ResponseWriter, r *http.Request) (tunnels.Peer, bool) {
 	p, ok := findPeer(a.Hooks.Tunnels, r.PathValue("name"))
 	switch {
 	case !ok:
 		apiError(w, http.StatusNotFound, "no link "+r.PathValue("name"))
-	case p.Source != "admin":
+	case p.Source != "admin" && p.Source != "auto":
 		apiError(w, http.StatusConflict, "link "+p.Name+" is set in the environment (TUNNEL_PEER_*) and cannot be changed here")
 		ok = false
 	}
@@ -710,6 +731,10 @@ func (a *Admin) adminPeer(w http.ResponseWriter, r *http.Request) (tunnels.Peer,
 func (a *Admin) apiDeleteLink(w http.ResponseWriter, r *http.Request) {
 	p, ok := a.adminPeer(w, r)
 	if !ok {
+		return
+	}
+	if a.Hooks.Tunnels.Relinks(p) {
+		apiError(w, http.StatusConflict, "nodes of the mesh link with each other by themselves: "+p.Name+" is in the mesh, so a deleted link would come back. Disable it to keep the two nodes apart; delete it once "+p.Name+" has left the mesh.")
 		return
 	}
 	if err := a.Hooks.Tunnels.Delete(p.Name); err != nil {

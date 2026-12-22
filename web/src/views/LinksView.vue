@@ -112,10 +112,15 @@ async function save() {
   }
 }
 const toggle = async (l: Link) => {
-  if (await act(l.disabled ? null : { title: `Disable the link to ${l.name}?`, detail: 'Traffic through it moves to other links, if there are any.', action: 'Disable' }, () => mesh.toggleLink(l.name))) void links.reload()
+  const detail = 'Traffic through it moves to other links, if there are any.' + (l.source === 'auto' ? ' The nodes stay apart until it is enabled again.' : '')
+  if (await act(l.disabled ? null : { title: `Disable the link to ${l.name}?`, detail, action: 'Disable' }, () => mesh.toggleLink(l.name))) void links.reload()
 }
 const remove = async (l: Link) => {
-  if (await act({ title: `Delete the link to ${l.name}?`, detail: 'The neighbour keeps its side; join again to link the nodes anew.', action: 'Delete', danger: true }, () => mesh.deleteLink(l.name))) void links.reload()
+  const detail =
+    l.source === 'auto'
+      ? 'Made by itself: while the node is in the mesh it comes back, so only a node that has left can be deleted. To keep the two nodes apart, disable it.'
+      : 'The neighbour keeps its side; join again to link the nodes anew. While both nodes link with every node of the mesh, it comes back by itself.'
+  if (await act({ title: `Delete the link to ${l.name}?`, detail, action: 'Delete', danger: true }, () => mesh.deleteLink(l.name))) void links.reload()
 }
 const remote = ref<{ name: string; config: string } | null>(null)
 const showRemote = async (l: Link) => {
@@ -158,6 +163,12 @@ const since = (t?: string) => (t ? duration(Date.now() - Date.parse(t)) : '')
             <td class="align-top">
               <RouterLink :to="{ name: 'node', params: { name: l.name } }" class="font-medium hover:underline">{{ l.name }}</RouterLink>
               <span v-if="l.source === 'env'" class="chip ml-1" title="Set in the environment (TUNNEL_PEER_*)">env</span>
+              <span
+                v-else-if="l.source === 'auto'"
+                class="chip ml-1"
+                title="Made by itself: every node of the mesh links with every other (TUNNEL_AUTO_LINKS), so no node depends on the one it joined through. Its address follows the node's record."
+                >auto</span
+              >
               <p class="font-mono text-xs text-slate-500">{{ l.iface }}{{ l.mtu ? ` · mtu ${l.mtu}` : '' }}</p>
             </td>
             <td class="align-top">
@@ -176,6 +187,9 @@ const since = (t?: string) => (t ? duration(Date.now() - Date.parse(t)) : '')
                   {{ l.down_since ? `down ${since(l.down_since)}` : '' }}{{ l.last_up ? ` · last up ${ago(l.last_up)}` : ' · never connected' }}
                 </p>
               </template>
+              <p v-if="l.around?.length" class="mt-1 text-xs text-slate-500" title="No direct link now: the mesh carries the traffic through other nodes">
+                reached through {{ l.around.slice(0, -1).join(' → ') }}
+              </p>
               <p v-if="l.state !== 'disabled' && !l.interface_up && l.connected" class="mt-1"><StateChip state="warn">no interface</StateChip></p>
             </td>
             <td class="align-top">
@@ -200,7 +214,7 @@ const since = (t?: string) => (t ? duration(Date.now() - Date.parse(t)) : '')
             <td class="align-top">
               <div class="flex justify-end gap-1.5 whitespace-nowrap">
                 <button type="button" class="btn-secondary !px-2 !py-1 !text-xs" @click="showRemote(l)">Other side</button>
-                <template v-if="l.source === 'admin'">
+                <template v-if="l.source === 'admin' || l.source === 'auto'">
                   <button type="button" class="btn-secondary !px-2 !py-1 !text-xs" @click="edit(l)">Edit</button>
                   <button type="button" class="btn-secondary !px-2 !py-1 !text-xs" @click="toggle(l)">{{ l.disabled ? 'Enable' : 'Disable' }}</button>
                   <button type="button" class="btn-danger !px-2 !py-1 !text-xs" @click="remove(l)">Delete</button>
@@ -337,6 +351,9 @@ const since = (t?: string) => (t ? duration(Date.now() - Date.parse(t)) : '')
       <p class="mt-2 mb-3 text-sm text-slate-500">
         A join string sets up keys and the PSK by itself; by hand both sides need each other's public key, and the PSK must match (TUNNEL_PSK by default).
         Links can also be declared in the environment: TUNNEL_PEER_&lt;NAME&gt;_PUBLIC_KEY, _ENDPOINT, _TRANSPORT, _PSK, _KEEPALIVE, _DISABLED.
+      </p>
+      <p v-if="editing && d.links.find((l) => l.name === editing)?.source === 'auto'" class="mb-3 text-sm text-amber-700 dark:text-amber-400">
+        {{ editing }} was linked by itself. Saved here, the link is one set by hand: it keeps its key and no longer follows the address the node announces.
       </p>
       <form class="grid gap-3 md:grid-cols-2" @submit.prevent="save">
         <label class="field">

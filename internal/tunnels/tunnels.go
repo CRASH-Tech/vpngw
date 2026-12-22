@@ -38,7 +38,7 @@ type Peer struct {
 	PSK       string // empty = TUNNEL_PSK
 	Disabled  bool
 	Keepalive int
-	Source    string // "env" or "admin"
+	Source    string // "env", "admin" (panel, join) or "auto" (linked by itself: autolink.go)
 }
 
 // Incoming reports whether the neighbour connects to us.
@@ -124,6 +124,7 @@ type Manager struct {
 	avail map[string]*availState // reachability history (failback hold)
 
 	addr addrCache // the automatic overlay address (address.go)
+	auto autoState // automatic links (autolink.go)
 
 	mu      sync.Mutex
 	node    *mesh.Node
@@ -357,6 +358,9 @@ func (m *Manager) Peers() []Peer {
 	for _, d := range db {
 		p := Peer{Name: d.Name, PublicKey: d.PublicKey, Endpoint: d.Endpoint, Transport: d.Transport,
 			Disabled: d.Disabled, Keepalive: d.Keepalive, Source: "admin"}
+		if d.Auto {
+			p.Source = sourceAuto
+		}
 		if len(d.PSK) > 0 {
 			if b, err := m.Box.Open(d.PSK, "tunnel-psk:"+strings.ToLower(d.Name)); err == nil {
 				p.PSK = string(b)
@@ -532,7 +536,7 @@ func conflict(p, o Peer) error {
 // Save stores an admin neighbour and applies it.
 func (m *Manager) Save(p Peer) error {
 	tp := &store.TunnelPeer{Name: p.Name, PublicKey: p.PublicKey, Endpoint: p.Endpoint, Transport: p.Transport,
-		Disabled: p.Disabled, Keepalive: p.Keepalive}
+		Disabled: p.Disabled, Keepalive: p.Keepalive, Auto: p.Source == sourceAuto}
 	if p.PSK != "" {
 		tp.PSK = m.Box.Seal([]byte(p.PSK), "tunnel-psk:"+strings.ToLower(p.Name))
 	}
@@ -664,6 +668,7 @@ func (m *Manager) nodeConfig() (mesh.Config, error) {
 		Public:       public,
 		Sources:      m.Sources(),
 		About:        m.About(),
+		AutoLinks:    m.autoLinks(),
 		MTU:          m.Cfg.Int("TUNNEL_MTU"),
 		FwMark:       fwMark,
 		Listen:       listen,
@@ -703,8 +708,15 @@ func (m *Manager) meshPeers(peers []Peer) []mesh.PeerConfig {
 		if psk == "" {
 			psk = m.Cfg.Str("TUNNEL_PSK")
 		}
+		key := mesh.DerivePSK(psk)
+		if p.Source == sourceAuto {
+			if key, err = m.autoPSK(pub); err != nil {
+				slog.Error("automatic link", "node", p.Name, "err", err)
+				continue
+			}
+		}
 		eps, _ := p.Endpoints(def)
-		out = append(out, mesh.PeerConfig{Name: p.Name, PublicKey: pub, PSK: mesh.DerivePSK(psk), Endpoints: eps,
+		out = append(out, mesh.PeerConfig{Name: p.Name, PublicKey: pub, PSK: key, Endpoints: eps,
 			Interface: p.Interface(), Interval: time.Duration(p.Keepalive) * time.Second, TLSInsecure: m.Cfg.Bool("TUNNEL_TLS_INSECURE")})
 	}
 	return out
@@ -844,6 +856,7 @@ func (m *Manager) runOnce(ctx context.Context) error {
 		if m.OnChange != nil {
 			m.OnChange()
 		}
+		m.autoLink()
 	}
 	n.OnJoin = m.answerJoin
 	n.OnQuery = m.handleQuery
@@ -887,6 +900,7 @@ func (m *Manager) sampler(n *mesh.Node, stop <-chan struct{}) {
 		case now := <-t.C:
 			m.sample(now)
 			m.checkAddress()
+			m.autoLink()
 		}
 	}
 }

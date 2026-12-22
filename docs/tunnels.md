@@ -293,6 +293,42 @@ announced in the mesh.
 - More links between nodes of the mesh, for redundancy, are made the same
   way: the inviting node only checks that the name belongs to that node.
 
+### Every node with every other, by itself
+
+One join is enough: a node joined to any node of the mesh **links with
+every other node by itself**, and they with it, so no node is a single
+point of failure — not even the one everybody joined through. Every node
+announces in its record that it does so (`TUNNEL_AUTO_LINKS`, on by
+default) and where it is reached (`TUNNEL_PUBLIC_ENDPOINTS`, or
+`VPN_HOSTNAME` with the `TUNNEL_LISTEN` ports). A node that sees another
+such node reachable in the mesh stores a link to it (*Mesh → Links*, marked
+**auto**): to the addresses of its record, with a PSK derived from the two
+node keys, so the other end, doing the same, accepts it at once and
+nothing secret is sent anywhere. The links are kept in the database: when
+the node everybody joined through goes down, or a node restarts while it
+is down, the others still reach each other directly.
+
+- Where one end cannot reach the other (no address the other can connect
+  to, a firewall between the two sites), the link stays down: traffic and
+  records go through the other nodes, by the cheapest path, as for any
+  missing link. *Mesh → Links* says which nodes carry it ("reached
+  through"); a link that has never come up is not drawn on the map, and a
+  link down while the mesh goes around it is a warning, not an error.
+  Where neither end announces an address, no link is made.
+- An automatic link follows its node's record: new addresses, a new name.
+  A new key is passed on over the links as for any neighbour.
+- *Disable* keeps two nodes apart (the link stays, disabled, and is not
+  made again). *Delete* works once the node has left the mesh (no longer
+  reachable); before that the link would come back, and the panel says so.
+  *Edit* makes it a link set by hand: it keeps its PSK and no longer
+  follows the record.
+- Nodes of older versions announce nothing: they keep the links they have
+  and get no new ones, and nothing changes for them. A mesh can be updated
+  node by node; each updated node links with the updated ones.
+- `TUNNEL_AUTO_LINKS=false` makes a node take part in none of this (a
+  site that may only talk to its hub): it keeps the links made by joining
+  or by hand, and the other nodes link with it only that way.
+
 ## Map
 
 *Mesh* in the panel draws the mesh as this node sees it, updated every 3 s:
@@ -356,6 +392,7 @@ TUNNEL_MTU=1320                   # see "MTU" below
 TUNNEL_LISTEN=0.0.0.0:444         # default; where neighbours connect to us; several: 0.0.0.0:444, tls://0.0.0.0:8444; off: connect out only
 TUNNEL_PUBLIC_ENDPOINTS=...       # optional: how others reach us (default: VPN_HOSTNAME with the TUNNEL_LISTEN ports); suggested for join strings
 TUNNEL_JOIN=vpngw-join:...        # optional: join the mesh through another node on start (see "Joining")
+TUNNEL_AUTO_LINKS=true            # default; link with every node of the mesh by itself (see "Every node with every other")
 TUNNEL_ADDRESS=                   # optional: overlay address (default 10.255.x.y from the key, kept, moved on a clash)
 TUNNEL_DEAD_AFTER=5s              # a link answering no probe this long is dropped and dialled again
 TUNNEL_TRANSIT_SOURCES=...        # optional: local hosts that use this node as gateway

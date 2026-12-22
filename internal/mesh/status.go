@@ -88,6 +88,7 @@ type NodeStatus struct {
 	TxBytes   uint64
 	Sessions  int      // its VPN sessions (from its record)
 	Path      []string // names of the nodes traffic to it crosses, it last (empty for this node)
+	AutoLinks bool     // it links with every node of the mesh by itself (its record's al)
 }
 
 // NodeLink is a link of a node, as its record tells.
@@ -175,7 +176,7 @@ func (n *Node) Nodes() []NodeStatus {
 	_, ownLinks := n.ownLinks(now)
 	self := NodeStatus{Name: n.cfg.Name, Key: info.PublicKey, Addr: n.cfg.Address.Addr(), AddrFixed: n.cfg.AddressFixed, Version: n.cfg.Version, Self: true,
 		Reachable: true, Exports: info.Exports, ACL: info.ACL, AllowsUs: true, Links: linksOf(ownLinks), Sessions: int(n.sessions.Load()),
-		Panel: n.cfg.Panel}
+		Panel: n.cfg.Panel, AutoLinks: n.cfg.AutoLinks}
 	n.expMu.Lock()
 	self.Public = slices.Clone(n.public)
 	self.Sources = cloneSources(n.sources)
@@ -208,6 +209,7 @@ func (n *Node) Nodes() []NodeStatus {
 			ns.About = e.rec.about()
 			ns.Links, ns.Updated = linksOf(e.rec.Links), e.received
 			ns.AllowsUs = e.rec.allows(n.cfg.Name, n.PublicKey())
+			ns.AutoLinks = e.rec.Auto
 			ns.Exit = hasDefault(ns.Exports)
 			if e.rec.Stats != nil {
 				ns.Sessions = e.rec.Stats.Sessions

@@ -329,9 +329,10 @@ export interface Link {
   psk_set: boolean
   keepalive?: number
   disabled?: boolean
-  source: 'admin' | 'env'
+  source: 'admin' | 'auto' | 'env' // auto: linked by itself, every node of the mesh with every other
   iface: string
   state: string // up, degraded, down, waiting, disabled
+  around?: string[] // no direct link now: the nodes traffic to it goes through, it last
   connected: boolean
   from?: string
   interface_up: boolean

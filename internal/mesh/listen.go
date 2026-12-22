@@ -148,6 +148,13 @@ func (n *Node) handleConn(ep Endpoint, conn net.Conn) {
 func (n *Node) rejectHandshake(remote, tr string, err error, pub keys.PublicKey) {
 	switch {
 	case errors.Is(err, noise.ErrUnknownPeer):
+		if e, ok := n.db.get(pub); ok {
+			// A node of the mesh this one has no link with (yet): an
+			// automatic link is made on both ends within seconds, or this
+			// node keeps the two apart (a disabled link, no automatic links).
+			n.rejects.add(n.cfg.Logf, remote, tr, "unknown_key", "node "+e.rec.Name+" of the mesh, not linked with this node (yet)", pub)
+			return
+		}
 		n.rejects.add(n.cfg.Logf, remote, tr, "unknown_key", "unknown key: not a site of this node", pub)
 	case errors.Is(err, noise.ErrNotForUs):
 		n.rejects.add(n.cfg.Logf, remote, tr, "wrong_node_key", "not for this node's key: the site has another public key for this node (or it is not a site)", keys.PublicKey{})

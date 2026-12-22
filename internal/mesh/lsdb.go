@@ -20,24 +20,28 @@ import (
 // every RecordEvery; the others pass it on unchanged. The mesh is one trust
 // domain: only configured keys form links, and records are not signed.
 type Record struct {
-	Key     string         `json:"k"`             // public key of the node
-	Name    string         `json:"n"`             // NODE_NAME
-	Seq     int64          `json:"s"`             // origin's clock (ns) when made: newer wins
-	Addr    string         `json:"a"`             // overlay address
-	Fixed   bool           `json:"af,omitempty"`  // the address was set by hand: it never moves
-	Prev    string         `json:"pk,omitempty"`  // the node's previous key: its record is gone
-	Version string         `json:"v,omitempty"`   // application version
-	Links   []RecordLink   `json:"l,omitempty"`   // links that are up
-	Exports []string       `json:"e,omitempty"`   // networks it offers; 0.0.0.0/0 = internet exit
-	ACL     []string       `json:"acl,omitempty"` // nodes (names or keys) that may use them; empty = all
-	Public  []string       `json:"ep,omitempty"`  // how other nodes reach it (endpoints)
-	Pools   []string       `json:"p,omitempty"`   // its VPN client ranges in use
-	Transit []string       `json:"ts,omitempty"`  // hosts routed through it
-	Routed  []string       `json:"rs,omitempty"`  // sources it takes untranslated (ROUTED_SOURCES)
-	Panel   string         `json:"w,omitempty"`   // its admin panel (https://host:port), for the operator
-	Country string         `json:"cc,omitempty"`  // its country, set by hand (NODE_COUNTRY)
-	BW      []uint64       `json:"bw,omitempty"`  // its uplink: down, up in bit/s (TUNNEL_BANDWIDTH)
-	Stats   *RecordSummary `json:"x,omitempty"`
+	Key     string       `json:"k"`             // public key of the node
+	Name    string       `json:"n"`             // NODE_NAME
+	Seq     int64        `json:"s"`             // origin's clock (ns) when made: newer wins
+	Addr    string       `json:"a"`             // overlay address
+	Fixed   bool         `json:"af,omitempty"`  // the address was set by hand: it never moves
+	Prev    string       `json:"pk,omitempty"`  // the node's previous key: its record is gone
+	Version string       `json:"v,omitempty"`   // application version
+	Links   []RecordLink `json:"l,omitempty"`   // links that are up
+	Exports []string     `json:"e,omitempty"`   // networks it offers; 0.0.0.0/0 = internet exit
+	ACL     []string     `json:"acl,omitempty"` // nodes (names or keys) that may use them; empty = all
+	Public  []string     `json:"ep,omitempty"`  // how other nodes reach it (endpoints)
+	Pools   []string     `json:"p,omitempty"`   // its VPN client ranges in use
+	Transit []string     `json:"ts,omitempty"`  // hosts routed through it
+	Routed  []string     `json:"rs,omitempty"`  // sources it takes untranslated (ROUTED_SOURCES)
+	Panel   string       `json:"w,omitempty"`   // its admin panel (https://host:port), for the operator
+	Country string       `json:"cc,omitempty"`  // its country, set by hand (NODE_COUNTRY)
+	BW      []uint64     `json:"bw,omitempty"`  // its uplink: down, up in bit/s (TUNNEL_BANDWIDTH)
+	// Auto: the node links with every node of the mesh by itself (see
+	// AutoPSK); nodes without it (older ones, TUNNEL_AUTO_LINKS off) are
+	// linked only as configured.
+	Auto  bool           `json:"al,omitempty"`
+	Stats *RecordSummary `json:"x,omitempty"`
 }
 
 // RecordLink is one link of a node.

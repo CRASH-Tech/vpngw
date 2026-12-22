@@ -17,7 +17,8 @@ see [tunnels.md](tunnels.md).
    sites: pin one, never use another, or let them back each other up and
    share the clients.
 4. **Full mesh with transit.** A reaches C through B without a direct A–C
-   tunnel. Any number of sites.
+   tunnel. Any number of sites. Every node links with every other by
+   itself; one join is enough and no node is a single point of failure.
 5. **Redundancy.** Several addresses per link, fast failure detection,
    automatic failover of paths and exits.
 6. **Mesh map.** Interactive picture of nodes, links, load, networks and
@@ -121,7 +122,39 @@ A repeated request from the same key (message 2 lost over UDP) gets the same
 answer; any other key gets "used already". A key that is no invitation is
 refused like any unknown key (no answer). The string is a secret until
 used: whoever has it can join the mesh. More links between already joined
-nodes (for redundancy) are made the same way.
+nodes are made the same way, but are not needed (below).
+
+### Every node with every other
+
+Joining makes one link; the rest of the mesh is linked by the nodes
+themselves, so a node that joined through X does not depend on X. Each
+record says whether its node links with every node (`al`,
+`TUNNEL_AUTO_LINKS`, on by default) and gives its endpoints (`ep`). The
+owner of a node (`internal/tunnels/autolink.go`), whenever the mesh changes
+and every 15 s, stores a link (source `auto`) to every node that is
+reachable now and says `al`, with the endpoints of its record (the
+dialable ones), unless a link with that key exists (set by hand, joined,
+disabled). Nothing is negotiated: the PSK of such a link is
+`BLAKE2s("vpngw-auto-link-psk:" ‖ X25519(a, B))`, which both ends compute
+alone (`mesh.AutoPSK`; the static keys authenticate the session anyway,
+Noise IK), and the other end stores the same link from our record. The
+trust is that of the records: a node of the mesh vouches for the nodes it
+floods.
+
+- Stored, the links outlive the node they were learnt through and a
+  restart while it is down.
+- Where neither end can reach the other the link stays down and costs
+  nothing: routing goes around it (link-state, cheapest path). Neither end
+  dialable: no link. Never up: not on the map; down while the node is
+  reached through others: a warning that names the way.
+- The link follows the record (endpoints, name); a node's new key reaches
+  its neighbours over the links as before.
+- Disable keeps two nodes apart; delete is refused while the node is in the
+  mesh (it would come back), allowed once it has left.
+- Compatibility: older nodes send no `al` and ignore it in records; they
+  get no automatic links and keep theirs. The database gains a column
+  (`tunnel_peers.auto`) that older versions do not read: an automatic link
+  is an ordinary one to them.
 
 ## Routing: link-state
 
@@ -416,6 +449,7 @@ Done: `vpngw_mesh_link_up`, `_degraded`, `_rtt_seconds`, `_loss_ratio`,
 | 3 | Policy (done) | gateway rules, group overrides, per-client stickiness, failover/failback; panel pages and user page updated |
 | 4 | Join (done) | invitations, join strings in the handshake, `TUNNEL_JOIN`, `vpngw invite` / `vpngw join` |
 | 5 | Map (done) | mesh RPC, topology, load, node/link panels, link history, networks, users of every node, users' paths and traffic per exit, trace |
+| 6 | Every node with every other (done) | records say `al`; links made by the nodes themselves, PSK from the two keys, kept in the database and in step with the records; no single point of failure after one join |
 
 Each stage ships with e2e scenarios in containers (`make e2e-sites`, three
 nodes since stage 2, to grow): transit A→B→C, two sites with the same network (pin, deny,

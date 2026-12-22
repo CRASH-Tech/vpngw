@@ -12,6 +12,7 @@ import (
 	"vpngw/internal/config"
 	"vpngw/internal/geoip"
 	"vpngw/internal/secret"
+	"vpngw/internal/tunnels"
 	"vpngw/internal/ui"
 )
 
@@ -222,8 +223,10 @@ func (a *Admin) summary(ctx context.Context) Summary {
 	if t := a.Hooks.Tunnels; t != nil {
 		mm := t.Map()
 		names := map[string]string{}
+		byKey := map[string]tunnels.MapNode{}
 		for _, n := range mm.Nodes {
 			names[n.Key] = n.Name
+			byKey[n.Key] = n
 			s.NodeList = append(s.NodeList, nodeBrief{n.Name, n.Self, n.Reachable, n.Sessions, n.Version, n.Hops})
 			s.Nodes.Total++
 			if n.Reachable {
@@ -236,19 +239,26 @@ func (a *Admin) summary(ctx context.Context) Summary {
 			if !l.Own {
 				continue
 			}
-			other := names[l.B]
+			otherKey := l.B
 			if l.B == mm.Self {
-				other = names[l.A]
+				otherKey = l.A
 			}
+			other := names[otherKey]
 			switch l.State {
 			case "up":
 				s.Links.Up++
 			case "degraded":
 				s.Links.Degraded++
 				add("links", "warning", "Link to "+other+" is degraded", fmt.Sprintf("loss %.0f%%, rtt %.0f ms", l.Loss*100, l.RTT))
+			case "disabled":
 			default:
 				s.Links.Down++
-				add("links", "error", "Link to "+other+" is down", "")
+				if n := byKey[otherKey]; n.Reachable && len(n.Path) > 1 {
+					// The mesh goes around it: worth a look, nothing is cut off.
+					add("links", "warning", "Link to "+other+" is down", "Traffic to "+other+" goes through "+strings.Join(n.Path[:len(n.Path)-1], " → ")+".")
+				} else {
+					add("links", "error", "Link to "+other+" is down", "")
+				}
 			}
 		}
 		for _, p := range t.RoutedProblems() {

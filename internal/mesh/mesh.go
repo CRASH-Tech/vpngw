@@ -148,9 +148,13 @@ type Config struct {
 	Public  []string       // how other nodes reach this one (in the record)
 	Sources Sources        // client and host ranges here, and what reaches this node untranslated
 	About   About          // what the operator tells about the node (in the record)
-	MTU     int
-	FwMark  int        // SO_MARK of the tunnels' own sockets
-	Listen  []Endpoint // where sites may connect; empty = we only connect out
+	// AutoLinks: this node links with every other node of the mesh that
+	// does too, by itself (the record says so; see AutoPSK). The owner
+	// stores and configures those links.
+	AutoLinks bool
+	MTU       int
+	FwMark    int        // SO_MARK of the tunnels' own sockets
+	Listen    []Endpoint // where sites may connect; empty = we only connect out
 	// ListenSoft: a listener that cannot be opened (the port is taken) is
 	// logged and left out (Info.ListenFailed) instead of stopping the node;
 	// for the default listen address, which nobody chose.
@@ -283,6 +287,19 @@ func DerivePSK(s string) [32]byte {
 		return out
 	}
 	return blake2s.Sum256([]byte("goproxy-psk:" + s))
+}
+
+// AutoPSK is the PSK of a link two nodes made by themselves (both announce
+// automatic links): derived from their keys, so each end computes it alone
+// and nothing secret travels. X25519(a, B) = X25519(b, A); the static keys
+// authenticate the link anyway (Noise IK), the PSK only binds it to the
+// pair.
+func AutoPSK(priv keys.PrivateKey, pub keys.PublicKey) ([32]byte, error) {
+	shared, err := keys.DH(priv, pub)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	return blake2s.Sum256(append([]byte("vpngw-auto-link-psk:"), shared...)), nil
 }
 
 // ValidPeerName reports whether name can name a site: letters, digits, '-'

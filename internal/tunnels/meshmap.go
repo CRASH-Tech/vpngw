@@ -97,6 +97,9 @@ type MapLink struct {
 	CapAB uint64 `json:"cap_ab,omitempty"`
 	CapBA uint64 `json:"cap_ba,omitempty"`
 	Own   bool   `json:"own,omitempty"` // a link of this node (live values)
+	// Auto: made by itself (TUNNEL_AUTO_LINKS); one that has not come up
+	// since the node started is left out: traffic goes another way.
+	Auto bool `json:"auto,omitempty"`
 }
 
 // MapPos is a node's place on the map, saved by the operator.
@@ -240,8 +243,11 @@ func (m *Manager) Map() MeshMap {
 		if seen[id] {
 			continue
 		}
+		if p.Source == sourceAuto && !p.Connected && p.State != "disabled" && p.Live.LastUp.IsZero() {
+			continue // no direct way between the two (yet): not a link to draw
+		}
 		seen[id] = true
-		l := MapLink{A: a, B: b, State: mesh.StateDown, Own: true}
+		l := MapLink{A: a, B: b, State: mesh.StateDown, Own: true, Auto: p.Source == sourceAuto}
 		if p.Connected {
 			l.State = p.State
 			l.RTT, l.Loss, l.MTU = float64(p.Live.RTT.Microseconds())/1000, p.Live.Loss, p.Live.MTU

@@ -120,6 +120,7 @@ var Defs = []Def{
 	{Key: "TUNNEL_LISTEN", Default: DefaultTunnelListen, Group: "Tunnels", Restart: true, Help: "Accept other nodes on host:port, several allowed: 0.0.0.0:444, tls://0.0.0.0:8444. off: connect out only (this node cannot invite)."},
 	{Key: "TUNNEL_PUBLIC_ENDPOINTS", Group: "Tunnels", Help: "How other sites reach this node, for their settings: host:port, tls://host2:port. Empty: VPN_HOSTNAME with the TUNNEL_LISTEN ports."},
 	{Key: "TUNNEL_BANDWIDTH", Group: "Tunnels", Help: "Capacity of this node's uplink for the load of its links on the map, bit/s: 1G, or 500M/100M for down/up. Empty: not known (traffic only)."},
+	{Key: "TUNNEL_AUTO_LINKS", Default: "true", Kind: Bool, Group: "Tunnels", Restart: true, Help: "Link with every node of the mesh by itself, so that no node is a single point of failure: a node joined to one node is linked with all the others that do the same, and the links are kept. false: only the links made here (join, by hand)."},
 	{Key: "TUNNEL_TRANSPORT", Default: "udp", Group: "Tunnels", Restart: true, Help: "udp, aead or tls: for addresses written without one."},
 	{Key: "TUNNEL_JOIN", Kind: Secret, Group: "Tunnels", Restart: true, Help: "Join string from another node (its Tunnels page → Invite, or vpngw invite there): on start this node links with that node, once. Harmless to keep after."},
 	{Key: "TUNNEL_PSK", Kind: Secret, Group: "Tunnels", Restart: true, Help: "Default pre-shared key."},
