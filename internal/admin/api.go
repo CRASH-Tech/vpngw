@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"vpngw/internal/config"
+	"vpngw/internal/geoip"
 	"vpngw/internal/secret"
 	"vpngw/internal/ui"
 )
@@ -210,6 +211,12 @@ func (a *Admin) summary(ctx context.Context) Summary {
 		}
 		for _, e := range a.TLS.Uncovered() {
 			add("services", "warning", "The certificate does not cover "+e, "Clients connecting to this name see a certificate error.")
+		}
+	}
+	if t := a.Hooks.Tunnels; t != nil && t.Geo != nil {
+		// A file of one's own that does not open; a failed download is only journalled.
+		if st := t.Geo.Status(); st.Source == geoip.SourceFile && st.Error != "" {
+			add("settings", "warning", "The country database does not open", st.Error+"; the map shows no countries.")
 		}
 	}
 	if t := a.Hooks.Tunnels; t != nil {

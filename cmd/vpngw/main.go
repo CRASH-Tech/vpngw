@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -32,6 +33,7 @@ import (
 	"vpngw/internal/core"
 	"vpngw/internal/dnsproxy"
 	"vpngw/internal/firewall"
+	"vpngw/internal/geoip"
 	"vpngw/internal/logx"
 	meshkeys "vpngw/internal/mesh/keys"
 	"vpngw/internal/oidc"
@@ -299,6 +301,18 @@ func run() error {
 	// 3. Tunnels to remote sites and the firewall that routes into them.
 	tunnels.Version = version
 	tun := &tunnels.Manager{Cfg: cfg, Store: st, Box: box}
+	// Countries of addresses on the map (GEOIP_DB; DB-IP's database by default).
+	geo := &geoip.DB{Dir: filepath.Join(dataDir, "geoip")}
+	tun.Geo = geo
+	geoChanged := make(chan struct{}, 1)
+	cfg.OnChange(func(keys []string) {
+		if slices.Contains(keys, "GEOIP_DB") {
+			select {
+			case geoChanged <- struct{}{}:
+			default:
+			}
+		}
+	})
 	if os.Getenv("TUNNEL_EXIT_NETWORKS") != "" {
 		slog.Warn("TUNNEL_EXIT_NETWORKS is ignored: set what this node offers to the mesh with TUNNEL_EXPORTS")
 	}
@@ -385,6 +399,7 @@ func run() error {
 		}
 	}
 	tun.Audit = func(level, msg string) { c.Audit(level, "tunnels", "mesh", "", "", "", msg) }
+	geo.Audit = func(level, msg string) { c.Audit(level, "geoip", "countries", "", "", "", msg) }
 	tun.LocalSessions = func() []tunnels.MeshSession {
 		var out []tunnels.MeshSession
 		for _, s := range c.Sessions() {
@@ -798,6 +813,7 @@ func run() error {
 	c.Start(ctx)
 	go tlsm.Watch(ctx)
 	go tun.Run(ctx)
+	go geo.Run(ctx, func() string { return cfg.Str("GEOIP_DB") }, geoChanged)
 	slog.Info("vpngw ready", "vpn_hostname", cfg.Str("VPN_HOSTNAME"), "portal", cfg.PortalURL())
 
 	<-ctx.Done()
@@ -941,6 +957,12 @@ func (slogWriter) Write(p []byte) (int, error) {
 
 // meshSession describes a VPN session for the mesh map.
 func meshSession(s core.Session) tunnels.MeshSession {
-	return tunnels.MeshSession{User: s.Username, Login: s.Login, Group: s.Group, Protocol: s.Protocol, Addr: s.VPNIP.String(),
+	ms := tunnels.MeshSession{User: s.Username, Login: s.Login, Group: s.Group, Protocol: s.Protocol, Addr: s.VPNIP.String(),
 		From: s.ClientIP, Since: s.StartedAt, In: s.BytesIn, Out: s.BytesOut, RateIn: s.RateIn, RateOut: s.RateOut}
+	if s.Profile != nil {
+		for _, p := range s.Profile.Allow {
+			ms.Allow = append(ms.Allow, p.String())
+		}
+	}
+	return ms
 }

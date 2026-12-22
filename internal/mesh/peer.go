@@ -2,6 +2,7 @@ package mesh
 
 import (
 	"math/rand/v2"
+	"net"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -63,6 +64,23 @@ func (p *peer) active() *link {
 		return p.out
 	}
 	return p.in
+}
+
+// remoteHost is where the neighbour is seen from: the source of its own
+// link to us when there is one (its address after any NAT), else the host
+// we dialled; no port.
+func (p *peer) remoteHost() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, l := range []*link{p.in, p.out} {
+		if l != nil && !l.closed() && l.remote != "" {
+			if h, _, err := net.SplitHostPort(l.remote); err == nil {
+				return h
+			}
+			return l.remote
+		}
+	}
+	return ""
 }
 
 // adopt makes l the peer's session in its direction, closing the one it

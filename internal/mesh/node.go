@@ -34,6 +34,7 @@ type Node struct {
 	acl     []string
 	public  []string
 	sources Sources
+	about   About
 
 	listenFailed map[Endpoint]string // listeners that could not be opened (ListenSoft), why
 
@@ -85,7 +86,7 @@ func New(cfg Config, peers []PeerConfig) (*Node, error) {
 	}
 	n := &Node{cfg: cfg, tunIP: cfg.Address.Addr().As4(), db: newLSDB(), kickc: make(chan struct{}, 1),
 		exports: slices.Clone(cfg.Exports), acl: slices.Clone(cfg.ACL), public: slices.Clone(cfg.Public),
-		sources: cloneSources(cfg.Sources)}
+		sources: cloneSources(cfg.Sources), about: cfg.About}
 	if cfg.LogConns {
 		n.flows = flowlog.New(cfg.Logf)
 	}

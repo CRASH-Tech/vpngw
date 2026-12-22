@@ -100,7 +100,7 @@ func (n *Node) ownLinks(now time.Time) ([]edge, []RecordLink) {
 		mtu := int(l.eff.Load())
 		edges = append(edges, edge{to: p.pub, cost: linkCost(state, st.SRTT.Microseconds(), st.Loss), mtu: mtu})
 		recs = append(recs, RecordLink{Key: p.pub.String(), State: state, RTT: st.SRTT.Microseconds(), Loss: st.Loss, MTU: mtu,
-			Rx: p.rx.Load(), Tx: p.tx.Load()})
+			Rx: p.rx.Load(), Tx: p.tx.Load(), Seen: p.remoteHost()})
 	}
 	sort.Slice(recs, func(i, j int) bool { return recs[i].Key < recs[j].Key })
 	return edges, recs
@@ -113,10 +113,15 @@ func (n *Node) makeRecord(now time.Time, links []RecordLink) selfRecord {
 	acl := slices.Clone(n.acl)
 	public := slices.Clone(n.public)
 	src := n.sources
+	about := n.about
 	n.expMu.Unlock()
 	r := Record{Key: n.PublicKey().String(), Name: n.cfg.Name, Seq: now.UnixNano(), Addr: n.cfg.Address.Addr().String(), Fixed: n.cfg.AddressFixed, Prev: n.cfg.PrevKey,
 		Version: n.cfg.Version, Links: links, ACL: acl, Public: public, Panel: n.cfg.Panel,
-		Exports: prefixStrings(exports), Pools: prefixStrings(src.Pools), Transit: prefixStrings(src.Transit), Routed: prefixStrings(src.Routed)}
+		Exports: prefixStrings(exports), Pools: prefixStrings(src.Pools), Transit: prefixStrings(src.Transit), Routed: prefixStrings(src.Routed),
+		Country: about.Country}
+	if bw := about.Bandwidth; bw.Down > 0 || bw.Up > 0 {
+		r.BW = []uint64{bw.Down, bw.Up}
+	}
 	if ses := n.sessions.Load(); ses > 0 {
 		r.Stats = &RecordSummary{Sessions: int(ses)}
 	}
@@ -126,7 +131,7 @@ func (n *Node) makeRecord(now time.Time, links []RecordLink) selfRecord {
 	for _, l := range links {
 		fmt.Fprintf(&sig, "%s/%s/%d;", l.Key, l.State, l.MTU)
 	}
-	fmt.Fprintf(&sig, "|%v|%v|%v|%v|%v|%v", r.Exports, r.ACL, r.Public, r.Pools, r.Transit, r.Routed)
+	fmt.Fprintf(&sig, "|%v|%v|%v|%v|%v|%v|%v|%v", r.Exports, r.ACL, r.Public, r.Pools, r.Transit, r.Routed, r.Country, r.BW)
 	raw, _ := json.Marshal(r)
 	return selfRecord{rec: r, raw: raw, sig: sig.String()}
 }
@@ -375,6 +380,14 @@ func (n *Node) SetSources(s Sources) {
 
 func cloneSources(s Sources) Sources {
 	return Sources{Pools: slices.Clone(s.Pools), Transit: slices.Clone(s.Transit), Routed: slices.Clone(s.Routed)}
+}
+
+// SetAbout changes what the record tells about this node and floods it.
+func (n *Node) SetAbout(a About) {
+	n.expMu.Lock()
+	n.about = a
+	n.expMu.Unlock()
+	n.kick()
 }
 
 // SetExports changes what this node offers to the mesh and who may use it,

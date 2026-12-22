@@ -24,8 +24,10 @@ type MeshSession struct {
 	Login    string    `json:"login,omitempty"`
 	Group    string    `json:"group,omitempty"`
 	Protocol string    `json:"proto"`
-	Addr     string    `json:"addr"`           // in the node's pool
-	From     string    `json:"from,omitempty"` // the client's own address
+	Addr     string    `json:"addr"`            // in the node's pool
+	From     string    `json:"from,omitempty"`  // the client's own address
+	Country  string    `json:"cc,omitempty"`    // From's country, as the asking node looks it up
+	Allow    []string  `json:"allow,omitempty"` // what the user may reach (vpnRoutes)
 	Since    time.Time `json:"since"`
 	In       uint64    `json:"in"`
 	Out      uint64    `json:"out"`
@@ -134,7 +136,7 @@ func (m *Manager) query(ctx context.Context, key, method string, body []byte, ou
 func (m *Manager) MeshSessions(ctx context.Context) ([]MeshSession, map[string]string) {
 	nodes := m.Nodes()
 	if len(nodes) == 0 {
-		return m.localSessions(), nil
+		return m.withCountries(m.localSessions()), nil
 	}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -169,7 +171,15 @@ func (m *Manager) MeshSessions(ctx context.Context) ([]MeshSession, map[string]s
 		}
 		return all[i].User < all[j].User
 	})
-	return all, errs
+	return m.withCountries(all), errs
+}
+
+// withCountries looks up where the clients connect from.
+func (m *Manager) withCountries(ss []MeshSession) []MeshSession {
+	for i := range ss {
+		ss[i].Country = m.Geo.CountryOf(ss[i].From)
+	}
+	return ss
 }
 
 // NodeLinks returns the history of a node's links (this node's own, or

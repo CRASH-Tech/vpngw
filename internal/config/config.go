@@ -60,6 +60,8 @@ var Defs = []Def{
 	{Key: "VPN_ENDPOINTS", Group: "General", Help: "Extra server addresses for clients: Name=host, host2."},
 	{Key: "PORTAL_HOSTNAME", Required: true, Group: "General", Restart: true, Help: "Name of the portal and admin panel."},
 	{Key: "NODE_NAME", Group: "General", Help: "Name of this gateway shown in the panel and to other sites. Empty: VPN_HOSTNAME."},
+	{Key: "NODE_COUNTRY", Group: "General", Help: "Country of this node on the map, two letters (LV, DE). Empty: from its public address."},
+	{Key: "GEOIP_DB", Group: "General", Help: "Countries of addresses on the map: an mmdb file of one's own (DB-IP or MaxMind country or city), off for none. Empty: DB-IP's free country database, downloaded monthly into DATA_DIR/geoip."},
 	{Key: "PORTAL_PORT", Default: "8443", Kind: Int, Group: "General", Restart: true, Help: "Portal port when it does not share 443 with AnyConnect."},
 	{Key: "PORTAL_HTTP_LISTEN", Group: "General", Restart: true, Help: "Plain HTTP portal for a proxy that terminates TLS (a Kubernetes Ingress), e.g. :8080. The portal's address is then https://PORTAL_HOSTNAME. Empty: off."},
 	{Key: "DATA_DIR", Default: "/data", Group: "General", Restart: true, Help: "State directory."},
@@ -117,6 +119,7 @@ var Defs = []Def{
 	{Key: "ROUTED_SOURCES", Group: "Tunnels", Help: "Sources that reach this node's networks with their own addresses (no NAT): other nodes' VPN pools or routed hosts, this node's own pools. The LAN routes them back to this node. Everything else, and the internet always, is translated."},
 	{Key: "TUNNEL_LISTEN", Default: DefaultTunnelListen, Group: "Tunnels", Restart: true, Help: "Accept other nodes on host:port, several allowed: 0.0.0.0:444, tls://0.0.0.0:8444. off: connect out only (this node cannot invite)."},
 	{Key: "TUNNEL_PUBLIC_ENDPOINTS", Group: "Tunnels", Help: "How other sites reach this node, for their settings: host:port, tls://host2:port. Empty: VPN_HOSTNAME with the TUNNEL_LISTEN ports."},
+	{Key: "TUNNEL_BANDWIDTH", Group: "Tunnels", Help: "Capacity of this node's uplink for the load of its links on the map, bit/s: 1G, or 500M/100M for down/up. Empty: not known (traffic only)."},
 	{Key: "TUNNEL_TRANSPORT", Default: "udp", Group: "Tunnels", Restart: true, Help: "udp, aead or tls: for addresses written without one."},
 	{Key: "TUNNEL_JOIN", Kind: Secret, Group: "Tunnels", Restart: true, Help: "Join string from another node (its Tunnels page → Invite, or vpngw invite there): on start this node links with that node, once. Harmless to keep after."},
 	{Key: "TUNNEL_PSK", Kind: Secret, Group: "Tunnels", Restart: true, Help: "Default pre-shared key."},
@@ -342,6 +345,14 @@ func Validate(d *Def, v string) error {
 		return nil
 	}
 	switch d.Key {
+	case "NODE_COUNTRY":
+		if !CountryCode(v) {
+			return errors.New("two letters, e.g. LV or DE")
+		}
+	case "TUNNEL_BANDWIDTH":
+		if _, _, err := ParseBandwidth(v); err != nil {
+			return err
+		}
 	case "VPN_DOMAIN_POOL":
 		p, err := netip.ParsePrefix(v)
 		if err != nil || !p.Addr().Is4() || p.Bits() < 8 || p.Bits() > 24 {
@@ -988,4 +999,60 @@ func (c *Config) Addrs(key string) []netip.Addr {
 		}
 	}
 	return out
+}
+
+// CountryCode reports whether v is a two-letter country code.
+func CountryCode(v string) bool {
+	return len(v) == 2 && strings.IndexFunc(v, func(r rune) bool { return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') }) < 0
+}
+
+// ParseBandwidth parses TUNNEL_BANDWIDTH: a rate in bit/s with k, M, G or
+// T (1000-based), one for both directions or down/up; "" is 0, 0.
+func ParseBandwidth(v string) (down, up uint64, err error) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0, 0, nil
+	}
+	d, u, two := strings.Cut(strings.ReplaceAll(strings.ReplaceAll(v, "bit/s", "bit"), "b/s", "b"), "/")
+	if down, err = parseRate(d); err == nil {
+		up = down
+		if two {
+			up, err = parseRate(u)
+		}
+	}
+	if err != nil {
+		return 0, 0, fmt.Errorf("%q: a rate in bit/s such as 1G or 100M, or down/up such as 500M/100M", v)
+	}
+	return down, up, nil
+}
+
+func parseRate(s string) (uint64, error) {
+	s = strings.TrimSpace(s)
+	for _, unit := range []string{"bit", "bps", "b"} {
+		if t, ok := strings.CutSuffix(s, unit); ok {
+			s = strings.TrimSpace(t)
+			break
+		}
+	}
+	mult := 1.0
+	if s != "" {
+		switch s[len(s)-1] {
+		case 'k', 'K':
+			mult = 1e3
+		case 'm', 'M':
+			mult = 1e6
+		case 'g', 'G':
+			mult = 1e9
+		case 't', 'T':
+			mult = 1e12
+		}
+		if mult != 1 {
+			s = s[:len(s)-1]
+		}
+	}
+	f, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	if err != nil || f <= 0 || f*mult < 1000 || f*mult > 1e15 {
+		return 0, errors.New("bad rate")
+	}
+	return uint64(f * mult), nil
 }

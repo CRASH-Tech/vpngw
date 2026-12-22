@@ -221,3 +221,25 @@ func TestSecretFiles(t *testing.T) {
 		t.Fatalf("CheckEnv %q", got)
 	}
 }
+
+func TestParseBandwidth(t *testing.T) {
+	for in, want := range map[string][2]uint64{"": {0, 0}, "1G": {1e9, 1e9}, "500M/100M": {5e8, 1e8}, "100 Mbit/s": {1e8, 1e8}, "1.5g/20m": {15e8, 2e7}, "250000": {250000, 250000}, "10Mbps": {1e7, 1e7}} {
+		d, u, err := ParseBandwidth(in)
+		if err != nil || d != want[0] || u != want[1] {
+			t.Errorf("ParseBandwidth(%q) = %d, %d, %v; want %v", in, d, u, err, want)
+		}
+	}
+	for _, in := range []string{"fast", "0", "-1G", "1G/", "1G/x", "10"} {
+		if _, _, err := ParseBandwidth(in); err == nil {
+			t.Errorf("ParseBandwidth(%q) took it", in)
+		}
+		if ValidateSetting("TUNNEL_BANDWIDTH", in) == nil {
+			t.Errorf("TUNNEL_BANDWIDTH=%q valid", in)
+		}
+	}
+	for v, ok := range map[string]bool{"LV": true, "de": true, "": true, "LVA": false, "1A": false, "Ä": false} {
+		if (ValidateSetting("NODE_COUNTRY", v) == nil) != ok {
+			t.Errorf("NODE_COUNTRY=%q: valid %v", v, !ok)
+		}
+	}
+}

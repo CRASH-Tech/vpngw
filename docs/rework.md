@@ -50,6 +50,7 @@ state chips, tabs inside an entity, cards.
 | A | Automatic by default | no keys, certificates or daemon configs to make or copy by hand: the mesh and the VPN protocols set themselves up; manual and declarative settings stay as an override |
 | K | Kubernetes | manifest example in `deploy/k8s` (Deployment with and without `hostNetwork`, LoadBalancer Service for the VPN, Ingress for the portal), checked on a cluster with Cilium and its BGP control plane against [addressing.md](addressing.md#kubernetes) |
 | H | Helm chart | the Kubernetes manifests become a Helm chart in `deploy/k8s/vpngw` (the kustomize base goes away), the lab rolls out `vpn-k8s` with it |
+| M | Detailed map | nodes as cards with their public address, country and the ranges behind them; users with their country, both addresses and what they may reach; links with traffic per direction and their load |
 
 vpngw runs both on plain hosts (Docker, host network) and in Kubernetes, with
 the limits listed in [addressing.md](addressing.md#kubernetes).
@@ -691,3 +692,52 @@ image it is made for (v0.1.0, 2026-12-22, the first with the chart).
 - [x] H4 Docs: the chart's README (values, the requirements of
       [addressing.md](addressing.md#kubernetes)), the lab notes.
 
+
+### M — Detailed map
+
+Asked by the user (2026-12-22): the map tells more and reads easier. Decided
+with the user: countries from DB-IP's free country database, downloaded by
+the node; a link's load is its traffic per direction and, when the capacity
+is known, the share of it; nodes become cards; users are chips folded into
+one bubble when a node has many.
+
+- [ ] M1 Countries: `internal/geoip` reads an mmdb file
+      (`oschwald/maxminddb-golang`). Automatic: the node downloads DB-IP's
+      *IP to Country Lite* (CC BY 4.0) into `DATA_DIR/geoip/` when it is
+      missing or older than 35 days (this month's file, the last month's if
+      not out yet; a day between tries after a failure, a journal line on
+      failure). `GEOIP_DB`: a path to an mmdb file of one's own (DB-IP or
+      MaxMind country/city, it is not downloaded then), `off` to turn
+      countries off. Private, shared and special addresses have no country
+      ("private"). Only the node serving the panel looks addresses up.
+      Wherever a flag is shown, the map's footer credits DB-IP.
+- [ ] M2 Nodes: the map gives each node its public endpoints (from its
+      record), the address it is seen from (the remote address of this
+      node's active link with it; else the endpoint's host resolved here,
+      cached), its country (`NODE_COUNTRY` in its record when set by hand,
+      else from that address) and what is behind it: networks it offers,
+      its client pools, its routed hosts, the internet exit; the sources it
+      takes untranslated in the side panel. The node is drawn as a card:
+      flag, name, sessions, public address, then a row per own range;
+      networks several nodes offer stay boxes between them.
+- [ ] M3 Links: traffic per direction (live for this node's links, from
+      the records for the others) in bit/s; `TUNNEL_BANDWIDTH` (`1G`,
+      `100M/20M` for down/up, in the record) gives a link's capacity per
+      direction: the sender's up against the receiver's down. Each
+      direction is a lane with a flow that moves its way, its width by
+      traffic; the label: round trip, ↑/↓ traffic, the load in % when the
+      capacity is known (amber from 70 %, red from 90 %).
+- [ ] M4 Users: sessions carry what the user may reach and the country of
+      their own address. Up to six per node as chips (flag, name, VPN
+      address), more as one bubble with the count that opens on a click.
+      The tooltip and the side panel: own address with country, VPN
+      address, protocol, the networks they may reach (selectable); a
+      selected user lights those networks and dims the rest.
+- [ ] M5 Geometry for cards: placement of nodes, networks and users with
+      card sizes, zoom (wheel, buttons) and pan, *Fit*; a *Details* toggle
+      (cards with addresses and ranges, or compact). Tests in
+      `meshmap.test.ts`.
+- [ ] M6 Docs (mesh.md: the map; settings), tests, the lab: flags of the
+      lab nodes by `NODE_COUNTRY` (their addresses are private), a client
+      with a public address faked in a test, a load test over a link with
+      `TUNNEL_BANDWIDTH` set.
