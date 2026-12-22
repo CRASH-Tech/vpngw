@@ -12,7 +12,7 @@ Kubernetes must give the gateway, and what was checked on a cluster, is in
 kubectl create namespace vpngw
 kubectl label namespace vpngw pod-security.kubernetes.io/enforce=privileged
 kubectl -n vpngw create secret tls vpngw-tls --cert=tls.crt --key=tls.key
-helm install vpngw oci://ghcr.io/crash-tech/charts/vpngw --version 0.2.1 \
+helm install vpngw oci://ghcr.io/crash-tech/charts/vpngw --version 0.2.2 \
   -n vpngw -f my-values.yaml
 ```
 
@@ -84,6 +84,12 @@ Neither `tls.secretName` nor `tls.certManager`: the gateway uses its own
 certificate (in `/data`, Let's Encrypt with `ACME_ENABLED`, or a temporary
 self-signed one) and the Ingress the controller's default.
 
+OpenVPN listens on `OPENVPN_PORT` with `OPENVPN_PROTO` (1194/udp when not
+set), and the Service and the pod open that port: set them in `config`, not
+in the panel, or the Service keeps the old port. The chart refuses a port the
+gateway uses for something else (443/tcp, 80/tcp, 8080/tcp; 443/udp, 500,
+4500, 444/udp).
+
 A change of `config` or `secrets.values` restarts the gateway. With
 `helm template` (GitOps) the chart cannot read the cluster: set
 `EMERGENCY_PASS` yourself, or it changes at every render.
@@ -106,8 +112,8 @@ unchanged to a site outside the cluster (that site lists them in its
 Set `hostNetwork: true` when this gateway is the destination of routed
 sources (`ROUTED_SOURCES`) or the gateway of routed hosts
 (`TUNNEL_TRANSIT_SOURCES`): the LAN router then sends those addresses to the
-node the pod runs on (pin it with `nodeSelector`). The node's ports 443/tcp,
-443/udp, 500, 4500, 1194, 444 and 8080 must be free.
+node the pod runs on (pin it with `nodeSelector`). The node's ports 80/tcp, 443/tcp,
+443/udp, 500, 4500, OpenVPN's (1194/udp by default), 444 and 8080 must be free.
 
 ## Load balancers
 

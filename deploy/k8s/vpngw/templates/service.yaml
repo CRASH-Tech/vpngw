@@ -27,7 +27,7 @@ spec:
     - {name: dtls, port: 443, targetPort: dtls, protocol: UDP}
     - {name: ike, port: 500, targetPort: ike, protocol: UDP}
     - {name: ike-natt, port: 4500, targetPort: ike-natt, protocol: UDP}
-    - {name: openvpn, port: 1194, targetPort: openvpn, protocol: UDP}
+    - {name: openvpn, port: {{ include "vpngw.openvpnPort" . }}, targetPort: openvpn, protocol: {{ include "vpngw.openvpnProtocol" . }}}
     - {name: mesh, port: 444, targetPort: mesh, protocol: UDP}
 {{- end }}
 ---

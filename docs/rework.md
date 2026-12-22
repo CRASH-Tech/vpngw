@@ -668,9 +668,10 @@ from CI for every version tag as `oci://ghcr.io/crash-tech/charts/vpngw`
 publishes nothing without that image. Also used from the repository
 (`helm install vpngw deploy/k8s/vpngw`). The chart's `appVersion` is the release of the
 image it is made for (v0.1.0, 2026-12-22, the first with the chart; v0.2.0,
-2026-12-22, with the countries and the detailed map; now v0.2.1,
+2026-12-22, with the countries and the detailed map; v0.2.1,
 2026-12-22, Go 1.27.5 and the dependencies with security fixes, the first
-chart in the registry).
+chart in the registry; now v0.2.2, 2026-12-22, OpenVPN's port of the Service
+from `OPENVPN_PORT` and `OPENVPN_PROTO`).
 
 - [x] H1 Chart `deploy/k8s/vpngw`: the same objects as K1 (Deployment with
       one replica, `Recreate`, privileged, `enableServiceLinks: false`,
@@ -697,6 +698,11 @@ chart in the registry).
       key and its links.
 - [x] H4 Docs: the chart's README (values, the requirements of
       [addressing.md](addressing.md#kubernetes)), the lab notes.
+- [x] H5 OpenVPN over TCP or on another port (2026-12-22): the Service and
+      the pod take OpenVPN's port and protocol from `OPENVPN_PORT` and
+      `OPENVPN_PROTO` of `config` (1194/udp before, whatever they said);
+      the chart refuses a protocol other than udp or tcp and a port the
+      gateway uses for something else; `ci/openvpn-tcp-values.yaml`.
 
 
 ### M — Detailed map

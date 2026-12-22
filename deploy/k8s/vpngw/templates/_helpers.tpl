@@ -84,3 +84,26 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end }}
 {{- end }}
 {{- end }}
+
+{{/* OpenVPN's port and protocol (TCP or UDP) from OPENVPN_PORT and OPENVPN_PROTO, checked against the gateway's other ports. */}}
+{{- define "vpngw.openvpnProtocol" -}}
+{{- $p := .Values.config.OPENVPN_PROTO | default "udp" | toString | lower }}
+{{- if not (has $p (list "udp" "tcp")) }}
+{{- fail (printf "config.OPENVPN_PROTO: udp or tcp, not %q" $p) }}
+{{- end }}
+{{- upper $p }}
+{{- end }}
+
+{{- define "vpngw.openvpnPort" -}}
+{{- $port := .Values.config.OPENVPN_PORT | default 1194 | int }}
+{{- if or (lt $port 1) (gt $port 65535) }}
+{{- fail (printf "config.OPENVPN_PORT: a port from 1 to 65535, not %v" .Values.config.OPENVPN_PORT) }}
+{{- end }}
+{{- /* The pod's own ports: those of the Services, port 80 (the redirect to HTTPS), ocserv behind the SNI router, the DNS proxy. */}}
+{{- $used := dict "TCP" (dict "80" "the redirect to HTTPS" "443" "AnyConnect and the portal" "4443" "ocserv behind the SNI router" "8080" "the portal behind the Ingress" "15053" "the DNS proxy") "UDP" (dict "443" "AnyConnect (DTLS)" "444" "the mesh" "500" "IKEv2" "4500" "IKEv2 (NAT-T)" "15053" "the DNS proxy") }}
+{{- $proto := include "vpngw.openvpnProtocol" . }}
+{{- with get (get $used $proto) (toString $port) }}
+{{- fail (printf "config.OPENVPN_PORT: %d/%s is taken by %s; choose another port" $port (lower $proto) .) }}
+{{- end }}
+{{- $port }}
+{{- end }}

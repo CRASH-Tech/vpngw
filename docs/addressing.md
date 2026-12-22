@@ -199,7 +199,8 @@ Requirements:
 - TCP and UDP on one address: a mixed-protocol Service (Kubernetes 1.26+, if
   the load balancer supports it; Cilium does) or two Services sharing the IP
   (MetalLB `allow-shared-ip`). Ports: TCP 443; UDP 443, 500, 4500; OpenVPN
-  1194; the mesh port (444). The portal goes through the Ingress.
+  `OPENVPN_PORT`/`OPENVPN_PROTO` (1194/udp by default; the chart's Service
+  follows them); the mesh port (444). The portal goes through the Ingress.
 - One replica, `strategy: Recreate`, a volume for `/data` (sessions, pools and
   the node key live there and in memory).
 - `NET_ADMIN`, `/dev/net/tun` (host path device), `net.ipv4.ip_forward=1` in
@@ -239,7 +240,8 @@ With `hostNetwork`:
   is announced only by the node the pod runs on, so it follows the pod and
   the pod needs no pinning. Without such an announcement: route to the node's
   address and pin the pod there (`nodeSelector`).
-- The node's ports 80, 443, 8443, 500, 4500, 1194 and the mesh port must be
+- The node's ports 80, 443, 8443, 500, 4500, OpenVPN's (1194/udp by
+  default) and the mesh port must be
   free: no ingress controller on the host network there, no CNI IPsec on
   500/4500.
 - The pools must not overlap the cluster's pod and Service ranges.

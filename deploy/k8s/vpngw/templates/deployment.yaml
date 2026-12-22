@@ -74,7 +74,7 @@ spec:
             - {name: dtls, containerPort: 443, protocol: UDP}
             - {name: ike, containerPort: 500, protocol: UDP}
             - {name: ike-natt, containerPort: 4500, protocol: UDP}
-            - {name: openvpn, containerPort: 1194, protocol: UDP}
+            - {name: openvpn, containerPort: {{ include "vpngw.openvpnPort" . }}, protocol: {{ include "vpngw.openvpnProtocol" . }}}
             - {name: mesh, containerPort: 444, protocol: UDP}
             - {name: portal-http, containerPort: 8080, protocol: TCP}
           startupProbe:

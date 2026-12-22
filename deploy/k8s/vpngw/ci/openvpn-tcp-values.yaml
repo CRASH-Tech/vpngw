@@ -1,0 +1,7 @@
+# OpenVPN over TCP on another port: the Service and the pod follow
+# OPENVPN_PROTO and OPENVPN_PORT.
+config:
+  PORTAL_HOSTNAME: portal.example.com
+  VPN_HOSTNAME: vpn.example.com
+  OPENVPN_PROTO: tcp
+  OPENVPN_PORT: 8443
