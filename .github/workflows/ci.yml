@@ -4,6 +4,12 @@ on:
     branches: [master]
     tags: ["v*"]
   pull_request:
+  # Publishes the chart of a version tag again (chart-publish only).
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The version tag whose chart to publish, e.g. v0.2.2
+        required: true
 
 permissions:
   contents: read
@@ -97,20 +103,22 @@ jobs:
   # The chart as an OCI artifact, oci://ghcr.io/<owner>/charts/vpngw, from a
   # version tag: the tag v1.2.3 gives the chart 1.2.3 for the image
   # crashntech/vpngw:v1.2.3 (Docker Hub, built with the clients and pushed by
-  # hand before the tag). Without that image nothing is published.
+  # hand before the tag). Without that image nothing is published. Run by
+  # hand (workflow_dispatch) for a tag whose publication failed.
   chart-publish:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     needs: [test, chart]
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
+        with: { ref: "${{ env.TAG }}" }
       - uses: azure/setup-helm@v4
       - name: The image is on Docker Hub
-        env:
-          TAG: ${{ github.ref_name }}
         run: |
           repo=$(sed -n 's/^  repository: //p' deploy/k8s/vpngw/values.yaml)
           code=$(curl -s -o /dev/null -w '%{http_code}' "https://hub.docker.com/v2/repositories/$repo/tags/$TAG")
@@ -120,7 +128,6 @@ jobs:
           fi
       - name: Package and push the chart
         env:
-          TAG: ${{ github.ref_name }}
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ACTOR: ${{ github.actor }}
           OWNER: ${{ github.repository_owner }}
@@ -128,4 +135,11 @@ jobs:
           owner=$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')
           echo "$TOKEN" | helm registry login ghcr.io -u "$ACTOR" --password-stdin
           helm package deploy/k8s/vpngw --version "${TAG#v}" --app-version "$TAG" -d dist
-          helm push "dist/vpngw-${TAG#v}.tgz" "oci://ghcr.io/$owner/charts"
+          # GHCR may answer 404 for a manifest just pushed by digest, which
+          # helm reads back before tagging it: the same package again finds
+          # it there.
+          for i in 1 2 3 4 5 6; do
+            helm push "dist/vpngw-${TAG#v}.tgz" "oci://ghcr.io/$owner/charts" && exit 0
+            echo "push failed ($i), again in 10 s"; sleep 10
+          done
+          exit 1

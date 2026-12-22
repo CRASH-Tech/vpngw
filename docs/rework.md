@@ -665,7 +665,10 @@ The manifests of K as a Helm chart, the only way to deploy into Kubernetes
 from CI for every version tag as `oci://ghcr.io/crash-tech/charts/vpngw`
 (the tag `vX.Y.Z` gives the chart `X.Y.Z`, decided 2026-12-22); a release is
 `make image` pushed as `crashntech/vpngw:vX.Y.Z`, then the tag: the job
-publishes nothing without that image. Also used from the repository
+publishes nothing without that image. The push is tried again (GHCR may not
+serve a manifest at once after it is pushed, and helm reads it back before
+tagging it); a tag whose publication failed is published by running the
+workflow by hand (*Run workflow*, `tag: vX.Y.Z`). Also used from the repository
 (`helm install vpngw deploy/k8s/vpngw`). The chart's `appVersion` is the release of the
 image it is made for (v0.1.0, 2026-12-22, the first with the chart; v0.2.0,
 2026-12-22, with the countries and the detailed map; v0.2.1,
