@@ -394,11 +394,18 @@ func (p *Planner) choose(dst netip.Prefix, gateway string, cands []Candidate) (C
 		switch {
 		case i < 0 || !cands[i].Up:
 			// Its node is gone: the best one now.
-		case now.Sub(cur.at) < choiceGrace:
-			// Young: still the nearest.
 		case settled >= 0 && tierCmp(cands[settled], cands[i]) < 0:
 			// A higher ranking node is back for the failback hold.
 			pick = settled
+		case now.Sub(cur.at) < choiceGrace:
+			// Young: still the nearest of its rank (never past the hold).
+			pick = i
+			for j, c := range cands {
+				if c.Up && (c.Settled || j == i) && tierCmp(c, cands[i]) == 0 {
+					pick = j
+					break
+				}
+			}
 		default:
 			pick = i
 		}

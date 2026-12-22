@@ -387,6 +387,7 @@ func TestExitChoice(t *testing.T) {
 	up["dc2"] = false
 	step("then the backup", "dc3")
 	up["dc2"] = true
+	step("dc2 is back within the grace of the choice of dc3, but holds", "dc3")
 	age()
 	step("dc2 is back, but holds", "dc3")
 	m.amu.Lock()
