@@ -91,8 +91,8 @@ not the dev deployment's.
 
 A fifth gateway, `vpn-k8s`, runs on the test Kubernetes cluster bgp-161
 (Talos, Cilium with its BGP control plane; kubeconfig `KUBECONFIG.yaml` in
-the repository's root, not committed), from
-[deploy/k8s/lab](../k8s/lab/kustomization.yaml):
+the repository's root, not committed), from the chart with
+[deploy/k8s/lab/values.yaml](../k8s/lab/values.yaml):
 
 | | |
 |---|---|
@@ -117,6 +117,7 @@ docker run -d --name c --cap-add NET_ADMIN --device /dev/net/tun \
 ```
 
 The script builds the image of git HEAD and pushes it as
-`crashntech/vpngw:dev-<commit>`; settings and secrets come from vpn-test's
-`.env` and certificate. In the pod network variant the LAN host is not
+`crashntech/vpngw:dev-<commit>` and installs the chart as the release
+`vpngw` in the namespace `vpngw`; the IdP settings and the secrets come from
+vpn-test's `.env` and certificate. In the pod network variant the LAN host is not
 reachable (a routed destination needs `hostNetwork`).

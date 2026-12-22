@@ -1,0 +1,117 @@
+# vpngw in Kubernetes. The settings are those of a compose .env (see the
+# repository's README); what Kubernetes needs is in README.md next to this
+# file.
+
+image:
+  repository: crashntech/vpngw
+  # Required: no tag is the default yet (e.g. dev-<commit>, v<version>).
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Settings, everything but secrets: the names of the .env. The chart adds
+# PORTAL_HTTP_LISTEN (the portal behind the Ingress) and, with a
+# certificate from tls below, TLS_CERT_FILE and TLS_KEY_FILE; a value set
+# here wins.
+config:
+  # Required. The portal and the panel, through the Ingress.
+  PORTAL_HOSTNAME: ""
+  # The VPN, through the LoadBalancer Service: another name than
+  # PORTAL_HOSTNAME when the Ingress is on.
+  VPN_HOSTNAME: ""
+  # The local administrator (its password: secrets below).
+  EMERGENCY_USER: admin
+  # The cluster's pod range, where the Ingress controller's pods are: the
+  # client's address is taken from X-Forwarded-For only from them.
+  TRUSTED_PROXIES: 10.244.0.0/16
+  # The IdP: without OIDC_ISSUER the gateway does tunnels only, no user VPN.
+  # OIDC_ISSUER: https://idp.example.com/application/o/vpn/
+  # OIDC_CLIENT_ID: vpngw
+  # ADMIN_GROUP: vpn-admins
+
+# Secret settings, read by the gateway from files (<KEY>_FILE).
+secrets:
+  # Put into a Secret made by the chart. EMERGENCY_PASS, when not given, is
+  # made by the chart and kept across upgrades (helm needs to read the
+  # cluster for that: with helm template set it here).
+  values: {}
+  #   EMERGENCY_PASS: ...
+  #   OIDC_CLIENT_SECRET: ...
+  #   MASTER_KEY: ...
+  # Or an existing Secret: then values is not used, and keys names the
+  # keys of the Secret that are settings.
+  existingSecret: ""
+  keys: [EMERGENCY_PASS]
+
+# The certificate for VPN_HOSTNAME and PORTAL_HOSTNAME (AnyConnect, IKEv2,
+# OpenVPN's portal links, the Ingress). Neither of the two: the gateway
+# uses its own (in /data, Let's Encrypt with ACME_ENABLED, or self-signed)
+# and the Ingress the controller's default.
+tls:
+  # An existing Secret of type kubernetes.io/tls covering both names. A
+  # renewed Secret is picked up without a restart.
+  secretName: ""
+  # Or a cert-manager Certificate for both names, into <fullname>-tls.
+  certManager:
+    enabled: false
+    issuerRef: {}
+    #   kind: ClusterIssuer
+    #   name: letsencrypt
+
+# The pod in the node's network namespace, like Docker's host mode: for a
+# gateway that is the destination of routed sources (ROUTED_SOURCES) or the
+# gateway of routed hosts (TUNNEL_TRANSIT_SOURCES). The node's ports 443,
+# 500, 4500, 1194, 444 and 8080 must be free.
+hostNetwork: false
+
+# The VPN protocols and the mesh port on one address, TCP and UDP in one
+# Service. Local keeps the client's own address (sessions, failed-login
+# blocks and IKEv2's NAT detection need it).
+service:
+  enabled: true
+  type: LoadBalancer
+  externalTrafficPolicy: Local
+  loadBalancerClass: ""
+  # What the load balancer needs, e.g. with Cilium:
+  #   labels: {network.cilium.io/load-balancer.pool: int}
+  #   annotations: {lbipam.cilium.io/ips: 10.0.0.20}
+  annotations: {}
+  labels: {}
+
+# The portal (/) and the panel (/admin/) at PORTAL_HOSTNAME.
+ingress:
+  enabled: true
+  className: ""
+  annotations:
+    # Server-sent events (live pages) must not be buffered.
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+  # The TLS Secret of the Ingress. Empty: the one of tls above.
+  tlsSecretName: ""
+
+# /data: the database (sessions, pools, the node key, neighbours), the
+# master key, OpenVPN's CA.
+persistence:
+  enabled: true
+  size: 1Gi
+  storageClass: ""
+  accessModes: [ReadWriteOnce]
+  # Kept when the release is uninstalled: the node key and the links live
+  # there.
+  keep: true
+  # A claim made elsewhere instead of the chart's.
+  existingClaim: ""
+  # Or a directory on the node (pin the pod with nodeSelector).
+  hostPath: ""
+
+# More environment of the container, e.g. a setting from your own Secret.
+extraEnv: []
+
+resources: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+priorityClassName: ""
+podAnnotations: {}
+podLabels: {}
+terminationGracePeriodSeconds: 30

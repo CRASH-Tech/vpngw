@@ -7,7 +7,7 @@ CLIENTS ?= $(shell ls clients 2>/dev/null | grep -qv '^info.txt$$' && echo true 
 NODE_IMAGE ?= node:24-trixie-slim
 NPM ?= $(shell command -v npm >/dev/null 2>&1 && echo npm || echo 'docker run --rm -u $(shell id -u):$(shell id -g) -e HOME=/tmp -v $(CURDIR):/src -w /src/web $(NODE_IMAGE) npm')
 
-.PHONY: build build-go web web-deps web-test test lint image run-dev e2e e2e-sites clean
+.PHONY: build build-go web web-deps web-test test lint image run-dev e2e e2e-sites chart clean
 
 # The binary with the web UI in it.
 build: web build-go
@@ -51,6 +51,13 @@ e2e: image
 e2e-sites: image
 	docker build -q -t vpngw-testclient test/e2e/client
 	./test/e2e/sites.sh
+
+# The Helm chart: lint, and render with each set of values in ci/.
+CHART := deploy/k8s/vpngw
+chart:
+	@for f in $(CHART)/ci/*.yaml; do \
+	  echo "== $$f"; helm lint --strict $(CHART) -f $$f && helm template vpngw $(CHART) -f $$f >/dev/null || exit 1; \
+	done
 
 clean:
 	rm -rf bin internal/ui/dist

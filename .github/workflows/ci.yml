@@ -24,6 +24,14 @@ jobs:
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
+  chart:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - name: Lint and render the chart
+        run: make chart
+
   # The image without VPN client installers (CLIENTS=false): the portal shows
   # no client downloads. Pushed to GitHub Container Registry from main and
   # version tags.

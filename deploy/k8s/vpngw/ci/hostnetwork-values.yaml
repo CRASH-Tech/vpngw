@@ -1,0 +1,19 @@
+# The node's network, a host path, existing Secrets, Cilium's load balancer.
+image: {tag: ci}
+hostNetwork: true
+config:
+  PORTAL_HOSTNAME: portal.example.com
+  VPN_HOSTNAME: vpn.example.com
+secrets:
+  existingSecret: vpngw-secrets
+  keys: [EMERGENCY_PASS, MASTER_KEY]
+tls:
+  secretName: vpngw-tls
+persistence:
+  hostPath: /var/lib/vpngw
+nodeSelector: {kubernetes.io/hostname: worker-1}
+service:
+  labels: {network.cilium.io/load-balancer.pool: int}
+  annotations: {lbipam.cilium.io/ips: 10.0.0.20}
+ingress:
+  className: nginx

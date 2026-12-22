@@ -1,0 +1,23 @@
+{{- $name := include "vpngw.fullname" . }}
+vpngw {{ include "vpngw.tag" . }} in {{ .Release.Namespace }}.
+
+The namespace must allow privileged pods (Pod Security "privileged"):
+  kubectl label namespace {{ .Release.Namespace }} pod-security.kubernetes.io/enforce=privileged
+
+{{- if .Values.service.enabled }}
+
+The VPN and the mesh port are at the address of the Service {{ $name }}:
+  kubectl -n {{ .Release.Namespace }} get service {{ $name }}
+Point {{ .Values.config.VPN_HOSTNAME | default "VPN_HOSTNAME" }} at it; it is also the address neighbours
+connect to (Mesh -> Add node).
+{{- end }}
+
+The panel: https://{{ .Values.config.PORTAL_HOSTNAME }}/admin/
+  as {{ .Values.config.EMERGENCY_USER | default "EMERGENCY_USER" }}
+{{- if and (not .Values.secrets.existingSecret) (not (.Values.secrets.values | default dict).EMERGENCY_PASS) }}, the password made by the chart:
+  kubectl -n {{ .Release.Namespace }} get secret {{ include "vpngw.secretName" . }} -o jsonpath='{.data.EMERGENCY_PASS}' | base64 -d; echo
+{{- end }}
+{{- if not .Values.config.OIDC_ISSUER }}
+
+No OIDC_ISSUER: the gateway does tunnels only, no user VPN.
+{{- end }}

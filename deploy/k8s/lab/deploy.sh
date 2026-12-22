@@ -1,17 +1,20 @@
 #!/bin/sh
 # Rolls the current commit (git HEAD) out to the test cluster as the gateway
 # vpn-k8s: builds the image, pushes it to Docker Hub as
-# crashntech/vpngw:dev-<commit> (never a v* tag), makes the settings and the
-# Secrets from the lab gateway vpn-test (its OIDC client, emergency admin and
-# certificate, never printed) and applies deploy/k8s/lab/<mode>.
+# crashntech/vpngw:dev-<commit> (never a v* tag), takes the IdP settings, the
+# emergency admin and the certificate from the lab gateway vpn-test (never
+# printed) and installs the chart deploy/k8s/vpngw as the release vpngw with
+# deploy/k8s/lab/values.yaml.
 #   deploy/k8s/lab/deploy.sh [pod|host]      (default: pod)
+# host: the pod in the node's network namespace (hostNetwork).
 # KUBECONFIG defaults to KUBECONFIG.yaml in the repository's root.
 set -eu
 MODE=${1:-pod}
-case $MODE in pod|host) ;; *) echo "usage: $0 [pod|host]" >&2; exit 2 ;; esac
+case $MODE in pod) HOSTNET=false ;; host) HOSTNET=true ;; *) echo "usage: $0 [pod|host]" >&2; exit 2 ;; esac
 REPO=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$REPO"
 export KUBECONFIG=${KUBECONFIG:-$REPO/KUBECONFIG.yaml}
+NS=vpngw
 SOURCE=${LAB_SOURCE:-10.171.161.200}
 KEY=${LAB_SSH_KEY:-$HOME/.ssh/id_rsa_crash}
 IMAGE=${LAB_IMAGE:-crashntech/vpngw}
@@ -37,42 +40,33 @@ ssh -i "$KEY" -o BatchMode=yes "$SOURCE" 'sudo cat /opt/vpngw/.env' > "$TMP/sour
 ssh -i "$KEY" -o BatchMode=yes "$SOURCE" 'sudo cat /opt/vpngw/data/tls/tls.crt' > "$TMP/tls.crt"
 ssh -i "$KEY" -o BatchMode=yes "$SOURCE" 'sudo cat /opt/vpngw/data/tls/tls.key' > "$TMP/tls.key"
 value() { sed -n "s/^$1=//p" "$TMP/source.env" | tail -1; }
-for k in OIDC_ISSUER OIDC_CLIENT_ID ADMIN_GROUP EMERGENCY_USER LOG_LEVEL; do
-  v=$(value $k); [ -z "$v" ] || echo "$k=$v"
-done > "$TMP/lab.env"
+{
+  echo "config:"
+  for k in OIDC_ISSUER OIDC_CLIENT_ID ADMIN_GROUP EMERGENCY_USER LOG_LEVEL; do
+    v=$(value $k); [ -z "$v" ] || printf "  %s: '%s'\n" "$k" "$(printf %s "$v" | sed "s/'/''/g")"
+  done
+} > "$TMP/lab.yaml"
 for k in EMERGENCY_PASS OIDC_CLIENT_SECRET; do
   value $k | tr -d '\n' > "$TMP/$k"
   [ -s "$TMP/$k" ] || { echo "$k is empty on $SOURCE" >&2; exit 1; }
 done
 rm "$TMP/source.env"
 
-cat > "$TMP/kustomization.yaml" <<EOF
-apiVersion: kustomize.config.k8s.io/v1beta1
-kind: Kustomization
-namespace: vpngw
-labels:
-  - pairs: {app.kubernetes.io/name: vpngw}
-resources:
-  - $(realpath --relative-to="$TMP" "$REPO/deploy/k8s/lab/$MODE")
-images:
-  - name: crashntech/vpngw
-    newName: $IMAGE
-    newTag: $TAG
-configMapGenerator:
-  - name: vpngw-config
-    behavior: merge
-    envs: [lab.env]
-secretGenerator:
-  - name: vpngw-secrets
-    files: [EMERGENCY_PASS, OIDC_CLIENT_SECRET]
-  - name: vpngw-tls
-    type: kubernetes.io/tls
-    files: [tls.crt, tls.key]
-EOF
+echo "== namespace $NS and the TLS Secret"
+kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+kubectl label namespace "$NS" --overwrite >/dev/null \
+  pod-security.kubernetes.io/enforce=privileged \
+  pod-security.kubernetes.io/warn=privileged \
+  pod-security.kubernetes.io/audit=privileged
+kubectl -n "$NS" create secret tls vpngw-tls --cert="$TMP/tls.crt" --key="$TMP/tls.key" \
+  --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 
-echo "== apply deploy/k8s/lab/$MODE"
-kubectl apply -k "$TMP" --prune -l app.kubernetes.io/name=vpngw \
-  --prune-allowlist=core/v1/ConfigMap --prune-allowlist=core/v1/Secret >/dev/null
-kubectl -n vpngw rollout status deploy/vpngw --timeout=180s
-kubectl -n vpngw get pods -o wide -l app.kubernetes.io/name=vpngw
-kubectl -n vpngw exec deploy/vpngw -- vpngw version
+echo "== helm upgrade --install vpngw ($MODE)"
+helm upgrade --install vpngw deploy/k8s/vpngw -n "$NS" \
+  -f deploy/k8s/lab/values.yaml -f "$TMP/lab.yaml" \
+  --set image.repository="$IMAGE" --set image.tag="$TAG" --set hostNetwork=$HOSTNET \
+  --set-file secrets.values.EMERGENCY_PASS="$TMP/EMERGENCY_PASS" \
+  --set-file secrets.values.OIDC_CLIENT_SECRET="$TMP/OIDC_CLIENT_SECRET" >/dev/null
+kubectl -n "$NS" rollout status deploy/vpngw --timeout=180s
+kubectl -n "$NS" get pods -o wide -l app.kubernetes.io/instance=vpngw
+kubectl -n "$NS" exec deploy/vpngw -- vpngw version

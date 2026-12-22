@@ -49,6 +49,7 @@ state chips, tabs inside an entity, cards.
 | U3 | The rest | Services, Firewall, Settings, Configs, user portal, sign-in; templates and htmx removed (tasks below) |
 | A | Automatic by default | no keys, certificates or daemon configs to make or copy by hand: the mesh and the VPN protocols set themselves up; manual and declarative settings stay as an override |
 | K | Kubernetes | manifest example in `deploy/k8s` (Deployment with and without `hostNetwork`, LoadBalancer Service for the VPN, Ingress for the portal), checked on a cluster with Cilium and its BGP control plane against [addressing.md](addressing.md#kubernetes) |
+| H | Helm chart | the Kubernetes manifests become a Helm chart in `deploy/k8s/vpngw` (the kustomize base goes away), the lab rolls out `vpn-k8s` with it |
 
 vpngw runs both on plain hosts (Docker, host network) and in Kubernetes, with
 the limits listed in [addressing.md](addressing.md#kubernetes).
@@ -67,7 +68,7 @@ there.
 ## Tasks
 
 Done so far (2026-12-21): the plan, [addressing.md](addressing.md); N1; N2; U0;
-U1; U2; N3; U3; A; K;
+U1; U2; N3; U3; A; K; H;
 OpenVPN
 with an address outside its `server` subnet checked on Linux (works, see
 *Daemons*); the test cluster and the image registry checked (below).
@@ -655,3 +656,37 @@ the load balancer's address (endpoints) and pinned names in the clients.
       [addressing.md](addressing.md#checked-on-a-cluster). `vpn-k8s` stays
       in the lab mesh with `hostNetwork`, exporting the LAN host
       10.171.161.210 (on vpn-test2) with vpn-test's pool routed.
+
+### H — Helm chart
+
+The manifests of K as a Helm chart, the only way to deploy into Kubernetes
+(the kustomize base and its components go away, decided 2026-12-22). Used
+from the repository (`helm install vpngw deploy/k8s/vpngw`); not published
+to a chart registry yet.
+
+- [x] H1 Chart `deploy/k8s/vpngw`: the same objects as K1 (Deployment with
+      one replica, `Recreate`, privileged, `enableServiceLinks: false`,
+      probes by `vpngw healthcheck`; the `LoadBalancer` Service with TCP and
+      UDP, `externalTrafficPolicy: Local`; the portal Service and the
+      Ingress; `/data` on a claim). Values: `config` (settings, the names of
+      the `.env`) into a ConfigMap; `secrets` into a Secret read as
+      `<KEY>_FILE`, or an existing Secret with its keys named;
+      `EMERGENCY_PASS` made by the chart when not given and kept across
+      upgrades; `tls.secretName` (an existing TLS Secret) or
+      `tls.certManager` (a cert-manager `Certificate` for both names), or
+      neither (the gateway's own certificate in `/data`, the controller's
+      default on the Ingress); `hostNetwork`; `persistence` (a claim kept
+      on uninstall, an existing claim, a host path, or none); Service and
+      Ingress annotations and labels, scheduling, resources. The Ingress
+      host is `PORTAL_HOSTNAME`; the chart refuses an Ingress with
+      `VPN_HOSTNAME` empty or equal to it. A change of the settings or
+      secrets restarts the pod; a renewed certificate does not.
+- [x] H2 Checks: `make chart` (`helm lint` and `helm template` with the
+      values in `ci/`), the same in CI.
+- [x] H3 Lab: `deploy/k8s/lab/values.yaml` and `deploy.sh` with
+      `helm upgrade --install` (`host` sets `hostNetwork`); `vpn-k8s` moved
+      from the kustomize objects to the release keeping `/data`, its node
+      key and its links.
+- [x] H4 Docs: the chart's README (values, the requirements of
+      [addressing.md](addressing.md#kubernetes)), the lab notes.
+

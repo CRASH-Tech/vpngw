@@ -1,0 +1,13 @@
+# A cert-manager Certificate for both names, no Ingress-specific Secret.
+image: {tag: ci}
+config:
+  PORTAL_HOSTNAME: portal.example.com
+  VPN_HOSTNAME: vpn.example.com
+secrets:
+  values: {EMERGENCY_PASS: pass}
+tls:
+  certManager:
+    enabled: true
+    issuerRef: {kind: ClusterIssuer, name: letsencrypt}
+persistence:
+  enabled: false

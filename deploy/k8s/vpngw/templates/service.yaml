@@ -1,0 +1,45 @@
+{{- if .Values.service.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "vpngw.fullname" . }}
+  labels:
+    {{- include "vpngw.labels" . | nindent 4 }}
+    {{- with .Values.service.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- with .Values.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.service.type }}
+  {{- if and (ne .Values.service.type "ClusterIP") .Values.service.externalTrafficPolicy }}
+  externalTrafficPolicy: {{ .Values.service.externalTrafficPolicy }}
+  {{- end }}
+  {{- with .Values.service.loadBalancerClass }}
+  loadBalancerClass: {{ . }}
+  {{- end }}
+  selector:
+    {{- include "vpngw.selectorLabels" . | nindent 4 }}
+  ports:
+    - {name: https, port: 443, targetPort: https, protocol: TCP}
+    - {name: dtls, port: 443, targetPort: dtls, protocol: UDP}
+    - {name: ike, port: 500, targetPort: ike, protocol: UDP}
+    - {name: ike-natt, port: 4500, targetPort: ike-natt, protocol: UDP}
+    - {name: openvpn, port: 1194, targetPort: openvpn, protocol: UDP}
+    - {name: mesh, port: 444, targetPort: mesh, protocol: UDP}
+{{- end }}
+---
+# The plain HTTP portal, for the Ingress.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "vpngw.fullname" . }}-portal
+  labels:
+    {{- include "vpngw.labels" . | nindent 4 }}
+spec:
+  selector:
+    {{- include "vpngw.selectorLabels" . | nindent 4 }}
+  ports:
+    - {name: http, port: 80, targetPort: portal-http, protocol: TCP}

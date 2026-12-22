@@ -1,0 +1,15 @@
+{{- $_ := include "vpngw.portalHostname" . }}
+{{- if .Values.ingress.enabled }}
+{{- $vpn := .Values.config.VPN_HOSTNAME | default "" | lower }}
+{{- if or (not $vpn) (eq $vpn (lower .Values.config.PORTAL_HOSTNAME)) }}
+{{- fail "config.VPN_HOSTNAME: the name of the load balancer, another than PORTAL_HOSTNAME (the portal goes through the Ingress, the VPN through the load balancer)" }}
+{{- end }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "vpngw.fullname" . }}-config
+  labels:
+    {{- include "vpngw.labels" . | nindent 4 }}
+data:
+  {{- include "vpngw.config" . | trim | nindent 2 }}

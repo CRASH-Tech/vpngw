@@ -1,0 +1,17 @@
+# The test cluster bgp-161 (Cilium with its BGP control plane): the gateway
+# vpn-k8s. Rolled out by deploy.sh, which adds the image, the lab's IdP
+# settings, the secrets and the TLS Secret vpngw-tls.
+config:
+  VPN_HOSTNAME: vpn-k8s.rhost.io
+  PORTAL_HOSTNAME: portal-k8s.rhost.io
+tls:
+  secretName: vpngw-tls
+# Cilium's LB IPAM pool "int", announced over BGP, at a fixed address.
+service:
+  labels: {network.cilium.io/load-balancer.pool: int}
+  annotations: {lbipam.cilium.io/ips: 10.172.161.20}
+# No StorageClass on the test cluster: /data on a host path, the pod pinned
+# to that node.
+persistence:
+  hostPath: /var/lib/vpngw
+nodeSelector: {kubernetes.io/hostname: bgp-161-worker-1}

@@ -1,0 +1,21 @@
+{{- if .Values.tls.certManager.enabled }}
+{{- if not (.Values.tls.certManager.issuerRef | default dict).name }}
+{{- fail "tls.certManager.issuerRef: the cert-manager issuer (name, kind)" }}
+{{- end }}
+{{- $names := list (include "vpngw.portalHostname" .) }}
+{{- with .Values.config.VPN_HOSTNAME }}{{ $names = append $names . }}{{ end }}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ include "vpngw.fullname" . }}
+  labels:
+    {{- include "vpngw.labels" . | nindent 4 }}
+spec:
+  secretName: {{ include "vpngw.tlsSecret" . }}
+  dnsNames:
+    {{- range ($names | uniq) }}
+    - {{ . | quote }}
+    {{- end }}
+  issuerRef:
+    {{- toYaml .Values.tls.certManager.issuerRef | nindent 4 }}
+{{- end }}

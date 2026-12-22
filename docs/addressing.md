@@ -269,7 +269,7 @@ Kubernetes; nothing switches modes. Docker's `DOCKER-USER` rules are added
 only where Docker is installed. The namespace must allow privileged pods
 (Pod Security `privileged`).
 
-The manifests are in [deploy/k8s](../deploy/k8s/README.md).
+The Helm chart is in [deploy/k8s/vpngw](../deploy/k8s/vpngw/README.md).
 
 ### Checked on a cluster
 

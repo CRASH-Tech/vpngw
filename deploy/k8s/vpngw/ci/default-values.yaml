@@ -1,0 +1,14 @@
+# The pod network, a claim, a Secret made by the chart.
+image: {tag: ci}
+config:
+  PORTAL_HOSTNAME: portal.example.com
+  VPN_HOSTNAME: vpn.example.com
+  OIDC_ISSUER: https://idp.example.com/application/o/vpn/
+  OIDC_CLIENT_ID: vpngw
+  ADMIN_GROUP: vpn-admins
+  TUNNEL_MTU: 1260
+secrets:
+  values:
+    OIDC_CLIENT_SECRET: client-secret
+tls:
+  secretName: vpngw-tls

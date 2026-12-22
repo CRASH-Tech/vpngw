@@ -1,0 +1,135 @@
+{{- $tls := include "vpngw.tlsSecret" . }}
+{{- $keys := include "vpngw.secretKeys" . | trim | splitList "\n" | compact }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "vpngw.fullname" . }}
+  labels:
+    {{- include "vpngw.labels" . | nindent 4 }}
+spec:
+  # One gateway per release: sessions, pools and the node key live in /data
+  # and in memory. Recreate: the old pod is gone before the new one takes
+  # the volume and the ports.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "vpngw.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "vpngw.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        # New settings or secrets restart the gateway (most of them are
+        # read at the start).
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- if not .Values.secrets.existingSecret }}
+        checksum/secrets: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        {{- end }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      # Kubernetes would put <SERVICE>_PORT... variables into the
+      # environment; vpngw takes VPN_..., PORTAL_..., OPENVPN_... as its
+      # settings.
+      enableServiceLinks: false
+      {{- if .Values.hostNetwork }}
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      {{- end }}
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: vpngw
+          image: {{ include "vpngw.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # NET_ADMIN, /dev/net/tun, ip_forward and the other net sysctls in
+          # its network namespace.
+          securityContext:
+            privileged: true
+          envFrom:
+            - configMapRef:
+                name: {{ include "vpngw.fullname" . }}-config
+          env:
+            {{- range $keys }}
+            - name: {{ . }}_FILE
+              value: /run/secrets/vpngw/{{ . }}
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - {name: https, containerPort: 443, protocol: TCP}
+            - {name: dtls, containerPort: 443, protocol: UDP}
+            - {name: ike, containerPort: 500, protocol: UDP}
+            - {name: ike-natt, containerPort: 4500, protocol: UDP}
+            - {name: openvpn, containerPort: 1194, protocol: UDP}
+            - {name: mesh, containerPort: 444, protocol: UDP}
+            - {name: portal-http, containerPort: 8080, protocol: TCP}
+          startupProbe:
+            exec: {command: [/usr/local/bin/vpngw, healthcheck]}
+            periodSeconds: 5
+            failureThreshold: 24
+          livenessProbe:
+            exec: {command: [/usr/local/bin/vpngw, healthcheck]}
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            exec: {command: [/usr/local/bin/vpngw, healthcheck]}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: secrets, mountPath: /run/secrets/vpngw, readOnly: true}
+            {{- if $tls }}
+            - {name: tls, mountPath: /etc/vpngw/tls, readOnly: true}
+            {{- end }}
+      volumes:
+        - name: data
+          {{- with .Values.persistence }}
+          {{- if .hostPath }}
+          hostPath: {path: {{ .hostPath | quote }}, type: DirectoryOrCreate}
+          {{- else if .existingClaim }}
+          persistentVolumeClaim: {claimName: {{ .existingClaim | quote }}}
+          {{- else if .enabled }}
+          persistentVolumeClaim: {claimName: {{ include "vpngw.fullname" $ }}-data}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+          {{- end }}
+        - name: secrets
+          secret:
+            secretName: {{ include "vpngw.secretName" . }}
+        {{- if $tls }}
+        - name: tls
+          secret:
+            secretName: {{ $tls }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
