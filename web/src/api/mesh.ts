@@ -32,6 +32,14 @@ export interface MapNode {
   rx?: number
   tx?: number
   pos?: { x: number; y: number }
+  public?: string[] // how other nodes reach it (endpoints)
+  seen?: string // the address it is seen from
+  cc?: string // its country
+  cc_set?: boolean // set there by hand (NODE_COUNTRY)
+  pools?: string[] // its VPN clients' ranges
+  transit?: string[] // its routed hosts
+  routed?: string[] // sources it takes untranslated
+  bw?: { down: number; up: number } // its uplink, bit/s
 }
 
 export interface MapLink {
@@ -41,8 +49,19 @@ export interface MapLink {
   rtt?: number
   loss?: number
   mtu?: number
-  rate: number
+  rate: number // bytes/s, both ways
+  ab?: number // bytes/s from a to b
+  ba?: number
+  cap_ab?: number // capacity a to b, bit/s
+  cap_ba?: number
   own?: boolean
+}
+
+// Where the countries come from (internal/geoip).
+export interface GeoStatus {
+  source: 'db-ip' | 'file' | 'off'
+  built?: string
+  error?: string
 }
 
 export interface MeshMap {
@@ -50,6 +69,7 @@ export interface MeshMap {
   time: string
   nodes: MapNode[]
   links: MapLink[]
+  geo?: GeoStatus
 }
 
 export interface LinkSample {

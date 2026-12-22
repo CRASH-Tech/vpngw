@@ -1,6 +1,34 @@
 import { describe, expect, it } from 'vitest'
 import type { MeshMap, Trace, UserPaths } from '@/api/mesh'
-import { H, W, boxesMeet, clientWays, contains, coverage, layout, netState, networks, nodeWays, parsePrefix, placeNetworks, traceLabels, traceWays, userPositions } from './meshmap'
+import {
+  H,
+  MAX_CHIPS,
+  W,
+  addrLine,
+  arrow,
+  boxesMeet,
+  cardBox,
+  cards,
+  clientWays,
+  clipOut,
+  contains,
+  coverage,
+  flowSeconds,
+  lanes,
+  layout,
+  linkLoad,
+  load,
+  netState,
+  networks,
+  nodeWays,
+  parsePrefix,
+  placeNetworks,
+  rowBoxes,
+  traceLabels,
+  traceWays,
+  userChips,
+  visible,
+} from './meshmap'
 
 // Four nodes: a (this one) linked to b and c, c linked to d; c and d offer
 // the same network, b the internet.
@@ -38,26 +66,86 @@ describe('the map', () => {
     expect(again.gone).toBeUndefined()
   })
 
-  it('draws networks but not the internet, each in its own box', () => {
+  it("puts a network only one node offers on its card, a shared one between the nodes, not the internet", () => {
     const nets = networks(map)
     expect([...nets.keys()].sort()).toEqual(['10.1.0.0/24', '10.210.0.0/24'])
     expect(netState(nets.get('10.210.0.0/24')!)).toBe('ok')
     const p = layout(map.nodes, {})
-    const boxes = placeNetworks(map, p, nets, new Set())
-    const a = boxes['10.1.0.0/24']!
-    const b = boxes['10.210.0.0/24']!
-    expect(boxesMeet(a, b, 0)).toBe(false)
-    for (const x of [a, b]) {
-      expect(x.x).toBeGreaterThanOrEqual(4)
-      expect(x.x + x.w).toBeLessThanOrEqual(W - 4)
+    const cs = cards(map, true)
+    expect(cs.ka!.rows.map((r) => r.text)).toEqual(['10.1.0.0/24'])
+    expect(cs.kb!.rows).toEqual([{ kind: 'exit', text: 'internet', role: 'host' }])
+    expect(cs.kc!.rows).toEqual([]) // 10.210.0.0/24 is shared with d
+    expect(cards(map, false).ka!.rows).toEqual([])
+    expect(cs.ka!.h).toBeGreaterThan(cs.kc!.h)
+    const shared = placeNetworks(map, p, nets, cs)
+    expect(Object.keys(shared)).toEqual(['10.210.0.0/24'])
+    const b = shared['10.210.0.0/24']!
+    for (const k of Object.keys(p)) expect(boxesMeet(b, cardBox(p[k]!, cs[k]!), 0)).toBe(false)
+    expect(b.x).toBeGreaterThanOrEqual(4)
+    expect(b.x + b.w).toBeLessThanOrEqual(W - 4)
+    // The row of a's network is inside a's card.
+    const row = rowBoxes(p, cs)['10.1.0.0/24']!
+    const ca = cardBox(p.ka!, cs.ka!)
+    expect(row.y).toBeGreaterThan(ca.y)
+    expect(row.y + row.h).toBeLessThanOrEqual(ca.y + ca.h)
+  })
+
+  it('cards tell where a node is and what is behind it', () => {
+    const n = { key: 'k', name: 'n', reachable: true, allows_us: true, sessions: 0, seen: '95.165.4.233', public: ['udp://vpn.example.net:444'], pools: ['10.250.0.0/18'], transit: ['10.221.0.0/24'] }
+    expect(addrLine(n)).toBe('95.165.4.233 · vpn.example.net')
+    expect(addrLine({ ...n, public: ['udp://95.165.4.233:444'] })).toBe('95.165.4.233')
+    expect(addrLine({ ...n, seen: undefined })).toBe('vpn.example.net')
+    expect(addrLine({ ...n, seen: undefined, public: ['tls://[2a00::1]:8444'] })).toBe('2a00::1')
+    const c = cards({ ...map, nodes: [n] }, true).k!
+    expect(c.rows.map((r) => `${r.kind} ${r.text}`)).toEqual(['pool 10.250.0.0/18', 'hosts 10.221.0.0/24'])
+    // Many ranges: the last row says how many more.
+    const many = cards({ ...map, nodes: [{ ...n, pools: ['10.1.0.0/24', '10.2.0.0/24', '10.3.0.0/24', '10.4.0.0/24', '10.5.0.0/24', '10.6.0.0/24'] }] }, true).k!
+    expect(many.rows).toHaveLength(5)
+    expect(many.more).toBe(2)
+  })
+
+  it('puts users beside their node, many folded into a bubble', () => {
+    const p = layout(map.nodes, {})
+    const cs = cards(map, true)
+    const two = [
+      { id: 'a|10.250.0.2', w: 120 },
+      { id: 'a|10.250.0.3', w: 140 },
+    ]
+    const u = userChips(p, cs, { ka: two }, new Set())
+    expect(Object.keys(u.chips)).toHaveLength(2)
+    expect(boxesMeet(u.chips['a|10.250.0.2']!, u.chips['a|10.250.0.3']!, 0)).toBe(false)
+    for (const c of Object.values(u.chips)) expect(boxesMeet(c, cardBox(p.ka!, cs.ka!), 0)).toBe(false)
+    const many = Array.from({ length: MAX_CHIPS + 3 }, (_, i) => ({ id: `a|10.250.0.${i}`, w: 120 }))
+    const folded = userChips(p, cs, { ka: many }, new Set())
+    expect(Object.keys(folded.chips)).toHaveLength(0)
+    expect(folded.bubbles.ka?.count).toBe(MAX_CHIPS + 3)
+    const opened = userChips(p, cs, { ka: many }, new Set(['ka']))
+    expect(Object.keys(opened.chips)).toHaveLength(MAX_CHIPS + 3)
+    for (const c of Object.values(opened.chips)) {
+      expect(c.y).toBeGreaterThanOrEqual(4)
+      expect(c.y + c.h).toBeLessThanOrEqual(H - 4)
     }
   })
 
-  it('fans users out around their node', () => {
-    const p = layout(map.nodes, {})
-    const u = userPositions(p, { ka: ['a|10.250.0.2', 'a|10.250.0.3'] })
-    expect(Object.keys(u)).toHaveLength(2)
-    expect(u['a|10.250.0.2']).not.toEqual(u['a|10.250.0.3'])
+  it('draws a link between the cards, a lane each way', () => {
+    const box = { x: 0, y: 0, w: 100, h: 50 }
+    expect(clipOut({ x: 50, y: 25 }, { x: 250, y: 25 }, box)).toEqual({ x: 100, y: 25 })
+    expect(clipOut({ x: 50, y: 25 }, { x: 50, y: -100 }, box)).toEqual({ x: 50, y: 0 })
+    const v = visible({ x: 50, y: 25 }, { x: 350, y: 25 }, box, { x: 300, y: 0, w: 100, h: 50 })
+    expect(v).toEqual({ a: { x: 100, y: 25 }, b: { x: 300, y: 25 } })
+    const l = lanes({ x: 0, y: 0 }, { x: 100, y: 0 }, 4)
+    expect(l.ab).toEqual({ a: { x: 0, y: 4 }, b: { x: 100, y: 4 } })
+    expect(l.ba).toEqual({ a: { x: 100, y: -4 }, b: { x: 0, y: -4 } })
+    expect(arrow({ x: 0, y: 0 }, { x: 100, y: 10 })).toBe('→')
+    expect(arrow({ x: 100, y: 0 }, { x: 0, y: 10 })).toBe('←')
+    expect(arrow({ x: 0, y: 100 }, { x: 10, y: 0 })).toBe('↑')
+    expect(flowSeconds(0)).toBe(0)
+    expect(flowSeconds(1e6)).toBeLessThan(flowSeconds(1e3))
+    // Load: bytes/s against bit/s.
+    expect(load(12_500_000, 1e9)).toBeCloseTo(0.1)
+    expect(load(100, undefined)).toBeNull()
+    expect(linkLoad({ a: 'x', b: 'y', state: 'up', rate: 0, ab: 1e6, ba: 1e7, cap_ab: 1e8, cap_ba: 1e8 })).toBeCloseTo(0.8)
+    expect(linkLoad({ a: 'x', b: 'y', state: 'up', rate: 0, ab: 1e6 })).toBeNull()
   })
 
   it('draws the way to a node over its path', () => {
@@ -88,14 +176,17 @@ describe('the map', () => {
     const w = clientWays(map, p, {}, 'ka', up)
     // a–c drawn once as a backup, again in use on the way to d.
     expect(w.segs.filter((s) => s.a === p.ka && s.b === p.kc).map((s) => s.backup)).toEqual([true, false])
-    expect(w.rings).toEqual([{ at: p.kb, backup: false }])
+    expect(w.rings).toEqual([{ at: p.kb, key: 'kb', backup: false }])
   })
 
   it('draws a trace from its node', () => {
     const p = layout(map.nodes, {})
     const t: Trace = { node: 'a', subject: 'u', prefix: '0.0.0.0/0', exits: [{ node: 'b', role: 'in use', path: ['b'], reachable: true }], steps: [] }
     const w = traceWays(map, p, {}, t)
-    expect(w.rings).toEqual([{ at: p.ka, start: true }, { at: p.kb, backup: false }])
+    expect(w.rings).toEqual([
+      { at: p.ka, key: 'ka', start: true },
+      { at: p.kb, key: 'kb', backup: false },
+    ])
     expect(w.segs).toEqual([{ a: p.ka, b: p.kb, backup: false }])
   })
 })
@@ -123,7 +214,8 @@ describe('prefixes', () => {
 describe('labels of the way', () => {
   it('labels the address in the mesh and at the destination', () => {
     const placed = layout(map.nodes, {})
-    const boxes = placeNetworks(map, placed, networks(map), new Set())
+    const cs = cards(map, true)
+    const boxes = { ...rowBoxes(placed, cs), ...placeNetworks(map, placed, networks(map), cs) }
     const tr: Trace = {
       node: 'a',
       subject: 'alice',

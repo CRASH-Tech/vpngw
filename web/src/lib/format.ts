@@ -69,3 +69,19 @@ export function pct(v?: number): string {
   if (!v) return '0%'
   return `${(v * 100).toFixed(v < 0.1 ? 1 : 0)}%`
 }
+
+// bits: a rate in bit/s, "0 bit/s", "850 kbit/s", "1.2 Gbit/s".
+export function bits(bps: number): string {
+  if (bps < 1000) return `${Math.round(bps)} bit/s`
+  const units = 'kMGTP'
+  let v = bps / 1000
+  let i = 0
+  while (v >= 1000 && i < units.length - 1) {
+    v /= 1000
+    i++
+  }
+  return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${units[i]}bit/s`
+}
+
+// brate: bytes per second as bit/s.
+export const brate = (bytesPerSec: number) => bits(bytesPerSec * 8)

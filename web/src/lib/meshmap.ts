@@ -1,13 +1,12 @@
-import type { MapExport, MapNode, MeshMap, SeenAs, Trace, UserPaths } from '@/api/mesh'
+import type { ExportRole, MapExport, MapLink, MapNode, MeshMap, SeenAs, Trace, UserPaths } from '@/api/mesh'
 import { isDefault, usedRole } from '@/api/mesh'
 
 // The geometry of the mesh map: where nodes, networks and users go. Pure, so
 // it is tested without a browser; components/MeshMap.vue draws it.
 
-export const W = 1000
-export const H = 620
-export const R = 26 // a node's disc
-export const BOX_H = 24 // a network's box
+export const W = 1200
+export const H = 760
+export const R = 26 // the round end of a way at a node, and a margin
 
 export interface Pt {
   x: number
@@ -21,14 +20,97 @@ export interface Box {
   h: number
 }
 
+// --- nodes as cards ---
+
+export const CARD_W = 220
+export const HEAD_H = 30 // flag, name, sessions
+export const ADDR_H = 16 // where it is
+export const ROW_H = 18 // a range behind it
+export const MAX_ROWS = 6
+
+// A range behind a node, a row of its card: a network only it offers, its
+// VPN clients' pool, its routed hosts, the internet exit.
+export interface CardRow {
+  kind: 'net' | 'pool' | 'hosts' | 'exit'
+  text: string
+  prefix?: string // a network (selectable)
+  role?: ExportRole
+}
+
+export interface Card {
+  w: number
+  h: number
+  addr: string // where it is: the address it is seen from, its endpoint's name
+  rows: CardRow[]
+  more: number // rows left out
+}
+
+const hostOf = (ep: string) => {
+  const hp = ep.includes('://') ? ep.slice(ep.indexOf('://') + 3) : ep
+  const m = /^\[(.*)\](?::\d+)?$/.exec(hp) ?? /^([^:]*)(?::\d+)?$/.exec(hp)
+  return m ? m[1]! : hp
+}
+
+// addrLine: the address a node is seen from, and its public endpoint's name
+// when that is not the same address.
+export function addrLine(n: MapNode): string {
+  const name = n.public?.length ? hostOf(n.public[0]!) : ''
+  if (n.seen && name && name !== n.seen) return `${n.seen} · ${name}`
+  return n.seen || name
+}
+
+// cardOf: the card of a node; own lists the networks only it offers (the
+// shared ones are boxes between the nodes); nets: with its ranges.
+export function cardOf(n: MapNode, own: Set<string>, nets: boolean): Card {
+  const rows: CardRow[] = []
+  if (nets) {
+    for (const e of n.exports ?? []) if (!isDefault(e.prefix) && own.has(e.prefix)) rows.push({ kind: 'net', text: e.prefix, prefix: e.prefix, role: e.role })
+    for (const p of n.pools ?? []) rows.push({ kind: 'pool', text: p })
+    for (const p of n.transit ?? []) rows.push({ kind: 'hosts', text: p })
+    const inet = (n.exports ?? []).find((e) => isDefault(e.prefix))
+    if (inet) rows.push({ kind: 'exit', text: 'internet', role: inet.role })
+  }
+  const shown = rows.slice(0, rows.length > MAX_ROWS ? MAX_ROWS - 1 : MAX_ROWS)
+  const more = rows.length - shown.length
+  const addr = addrLine(n)
+  const body = shown.length + (more ? 1 : 0)
+  return { w: CARD_W, h: HEAD_H + (addr ? ADDR_H : 0) + (body ? body * ROW_H + 8 : 0) + 6, addr, rows: shown, more }
+}
+
+// cards of every node; nets: with the ranges behind them.
+export function cards(map: MeshMap, nets: boolean): Record<string, Card> {
+  const own = new Set<string>()
+  for (const [prefix, by] of networks(map)) if (by.length === 1) own.add(prefix)
+  return Object.fromEntries(map.nodes.map((n) => [n.key, cardOf(n, own, nets)]))
+}
+
+export const cardBox = (p: Pt, c: Card): Box => ({ x: p.x - c.w / 2, y: p.y - c.h / 2, w: c.w, h: c.h })
+
+// rowY: the top of row i of a card, relative to the card's top.
+export const rowY = (c: Card, i: number) => HEAD_H + (c.addr ? ADDR_H : 0) + 4 + i * ROW_H
+
+// rowBoxes: where the networks inside the cards are, by prefix (ways end there).
+export function rowBoxes(placed: Record<string, Pt>, cs: Record<string, Card>): Record<string, Box> {
+  const out: Record<string, Box> = {}
+  for (const [key, c] of Object.entries(cs)) {
+    const p = placed[key]
+    if (!p) continue
+    const b = cardBox(p, c)
+    c.rows.forEach((r, i) => {
+      if (r.prefix) out[r.prefix] = { x: b.x + 6, y: b.y + rowY(c, i), w: c.w - 12, h: ROW_H }
+    })
+  }
+  return out
+}
+
 // layout places nodes without a place: saved positions first, the rest on an
 // ellipse, this node on top. placed keeps where nodes already are.
 export function layout(nodes: MapNode[], placed: Record<string, Pt>): Record<string, Pt> {
   const out: Record<string, Pt> = { ...placed }
   const cx = W / 2
-  const cy = H / 2 - 10
-  const rx = W / 2 - 170
-  const ry = H / 2 - 110
+  const cy = H / 2
+  const rx = W / 2 - 190
+  const ry = H / 2 - 130
   const all = [...nodes].sort((a, b) => (a.self ? -1 : b.self ? 1 : a.name.localeCompare(b.name)))
   all.forEach((n, i) => {
     if (n.pos) {
@@ -49,7 +131,7 @@ export interface NetOffer {
 }
 
 // networks are the networks the nodes offer (not the internet: that is the
-// exit badge), by prefix, in a stable order.
+// exit row), by prefix, in a stable order.
 export function networks(map: MeshMap): Map<string, NetOffer[]> {
   const out = new Map<string, NetOffer[]>()
   for (const n of map.nodes) {
@@ -70,59 +152,129 @@ export function netState(by: NetOffer[]): 'ok' | '' | 'bad' | 'off' {
   return 'off'
 }
 
+export const BOX_H = 24 // a shared network's box
 export const boxWidth = (prefix: string) => 18 + prefix.length * 7.7
 
-// Users fan out on the side away from the middle of the map, where links rarely go.
+// --- users ---
+
+export const CHIP_H = 19
+export const MAX_CHIPS = 6
+
+// Users go on the side of their node away from the middle of the map.
 export const usersDir = (p: Pt) => Math.atan2(p.y - H / 2, p.x - W / 2) || -Math.PI / 2
 
-// userPositions places users (by node key, in order) around their node.
-export function userPositions(placed: Record<string, Pt>, byNode: Record<string, string[]>): Record<string, Pt> {
-  const out: Record<string, Pt> = {}
-  for (const key of Object.keys(byNode)) {
-    const p = placed[key]
-    if (!p) continue
-    const list = byNode[key]!
-    const dir = usersDir(p)
-    const per = 9
-    list.forEach((id, i) => {
-      const row = Math.floor(i / per)
-      const k = i % per
-      const inRow = Math.min(per, list.length - row * per)
-      const ring = R + 28 + (Math.sin(dir) > 0.3 ? 34 : 0) + 16 * row
-      const a = dir + (k - (inRow - 1) / 2) * 0.32
-      out[id] = { x: p.x + ring * Math.cos(a), y: p.y + ring * Math.sin(a) }
-    })
-  }
-  return out
+export interface ChipIn {
+  id: string
+  w: number
 }
 
-// freeDir is the middle of the widest free sector around a node: away from
-// its links, its name (below) and its users.
-function freeDir(map: MeshMap, placed: Record<string, Pt>, key: string, hasUsers: boolean): number {
-  const p = placed[key]!
-  const occ = [Math.PI / 2]
-  for (const l of map.links) {
-    if (l.a !== key && l.b !== key) continue
-    const q = placed[l.a === key ? l.b : l.a]
-    if (q) occ.push(Math.atan2(q.y - p.y, q.x - p.x))
-  }
-  if (hasUsers) {
-    const u = usersDir(p)
-    occ.push(u - 0.9, u, u + 0.9)
-  }
-  const a = occ.map((x) => ((x % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)).sort((x, y) => x - y)
-  let best = -Math.PI / 2
-  let gap = -1
-  for (let i = 0; i < a.length; i++) {
-    const from = a[i]!
-    const to = i + 1 < a.length ? a[i + 1]! : a[0]! + 2 * Math.PI
-    if (to - from > gap + 1e-6) {
-      gap = to - from
-      best = (from + to) / 2
+export interface Bubble extends Box {
+  count: number
+}
+
+// userChips places the users of each node (by key) beside its card, in a
+// column on its outer side: all of them when the node is open or has few,
+// else one bubble with the count.
+export function userChips(
+  placed: Record<string, Pt>,
+  cs: Record<string, Card>,
+  byNode: Record<string, ChipIn[]>,
+  open: Set<string>,
+): { chips: Record<string, Box>; bubbles: Record<string, Bubble> } {
+  const chips: Record<string, Box> = {}
+  const bubbles: Record<string, Bubble> = {}
+  for (const [key, list] of Object.entries(byNode)) {
+    const p = placed[key]
+    const c = cs[key]
+    if (!p || !c || !list.length) continue
+    const b = cardBox(p, c)
+    const right = Math.cos(usersDir(p)) >= 0
+    const gap = 5
+    if (list.length > MAX_CHIPS && !open.has(key)) {
+      const w = 92
+      bubbles[key] = { x: right ? b.x + b.w + 16 : b.x - 16 - w, y: b.y + 4, w, h: CHIP_H + 2, count: list.length }
+      continue
+    }
+    const perCol = Math.max(MAX_CHIPS, Math.floor((H - 8) / (CHIP_H + gap)))
+    const cols: ChipIn[][] = []
+    for (let i = 0; i < list.length; i += perCol) cols.push(list.slice(i, i + perCol))
+    let x = right ? b.x + b.w + 16 : b.x - 16
+    for (const col of cols) {
+      const w = Math.max(...col.map((u) => u.w))
+      const total = col.length * (CHIP_H + gap) - gap
+      let y = Math.max(4, Math.min(H - 4 - total, b.y + 4))
+      for (const u of col) {
+        chips[u.id] = { x: right ? x : x - u.w, y, w: u.w, h: CHIP_H }
+        y += CHIP_H + gap
+      }
+      x += right ? w + 8 : -(w + 8)
     }
   }
-  return best
+  return { chips, bubbles }
 }
+
+// --- links ---
+
+// clipOut: where the segment from p (inside box b) to q leaves b.
+export function clipOut(p: Pt, q: Pt, b: Box): Pt {
+  const dx = q.x - p.x
+  const dy = q.y - p.y
+  let t = 1
+  if (dx > 0) t = Math.min(t, (b.x + b.w - p.x) / dx)
+  if (dx < 0) t = Math.min(t, (b.x - p.x) / dx)
+  if (dy > 0) t = Math.min(t, (b.y + b.h - p.y) / dy)
+  if (dy < 0) t = Math.min(t, (b.y - p.y) / dy)
+  t = Math.max(0, t)
+  return { x: p.x + dx * t, y: p.y + dy * t }
+}
+
+// visible: the part of the line between two cards outside both.
+export function visible(a: Pt, b: Pt, ba?: Box, bb?: Box): { a: Pt; b: Pt } {
+  return { a: ba ? clipOut(a, b, ba) : a, b: bb ? clipOut(b, a, bb) : b }
+}
+
+// The two lanes of a link, a to b and b to a, off its middle line.
+export function lanes(a: Pt, b: Pt, off = 3.5): { ab: { a: Pt; b: Pt }; ba: { a: Pt; b: Pt } } {
+  const len = Math.hypot(b.x - a.x, b.y - a.y) || 1
+  const nx = (-(b.y - a.y) / len) * off
+  const ny = ((b.x - a.x) / len) * off
+  return {
+    ab: { a: { x: a.x + nx, y: a.y + ny }, b: { x: b.x + nx, y: b.y + ny } },
+    ba: { a: { x: b.x - nx, y: b.y - ny }, b: { x: a.x - nx, y: a.y - ny } },
+  }
+}
+
+// laneWidth: a lane's width by its traffic (bytes/s).
+export const laneWidth = (rate: number) => 1.6 + Math.min(6, Math.log10(1 + rate / 1000) * 1.8)
+
+// flowSeconds: how long a dash takes along its period: faster with more traffic; 0 still.
+export function flowSeconds(rate: number): number {
+  if (rate < 50) return 0
+  return Math.max(0.35, 3.2 - Math.log10(rate / 50) * 0.55)
+}
+
+// load: a direction's share of its capacity (bytes/s against bit/s); null if not known.
+export const load = (rate: number, cap?: number) => (cap ? (rate * 8) / cap : null)
+
+export const loadState = (l: number | null) => (l == null ? '' : l >= 0.9 ? 'bad' : l >= 0.7 ? 'warn' : 'ok')
+
+// arrow: which way a direction from a to b points on the screen.
+export function arrow(a: Pt, b: Pt): string {
+  const dx = b.x - a.x
+  const dy = b.y - a.y
+  if (Math.abs(dx) >= Math.abs(dy) * 0.6) return dx >= 0 ? '→' : '←'
+  return dy >= 0 ? '↓' : '↑'
+}
+
+// linkLoad: the more loaded direction of a link (null: capacity not known).
+export function linkLoad(l: MapLink): number | null {
+  const a = load(l.ab ?? 0, l.cap_ab)
+  const b = load(l.ba ?? 0, l.cap_ba)
+  if (a == null && b == null) return null
+  return Math.max(a ?? 0, b ?? 0)
+}
+
+// --- shared networks ---
 
 function clampBox(b: Box): Box {
   b.x = Math.max(4, Math.min(W - 4 - b.w, b.x))
@@ -164,9 +316,9 @@ export function segHitsBox(x1: number, y1: number, x2: number, y2: number, b: Bo
 
 export const boxesMeet = (a: Box, b: Box, pad: number) => a.x < b.x + b.w + pad && b.x < a.x + a.w + pad && a.y < b.y + b.h + pad && b.y < a.y + a.h + pad
 
-// boxCost: how bad a box is at b, tied to the nodes in ties: links and ties
-// it covers, nodes (with their names) and boxes it meets, ties that cross nodes.
-function boxCost(map: MeshMap, placed: Record<string, Pt>, boxes: Record<string, Box>, b: Box, ties: string[]): number {
+// boxCost: how bad a box is at b, tied to the nodes in ties: links it
+// covers, cards, users and boxes it meets, ties that cross other cards.
+function boxCost(map: MeshMap, placed: Record<string, Pt>, cs: Record<string, Card>, avoid: Box[], boxes: Record<string, Box>, b: Box, ties: string[]): number {
   let cost = 0
   for (const l of map.links) {
     const p = placed[l.a]
@@ -177,63 +329,30 @@ function boxCost(map: MeshMap, placed: Record<string, Pt>, boxes: Record<string,
   const my = b.y + b.h / 2
   for (const n of map.nodes) {
     const p = placed[n.key]
-    if (!p) continue
-    if (boxesMeet(b, { x: p.x - R - 30, y: p.y - R, w: 2 * R + 60, h: 2 * R + 46 }, 4)) cost += 25
+    const c = cs[n.key]
+    if (!p || !c) continue
+    const cb = cardBox(p, c)
+    if (boxesMeet(b, cb, 8)) cost += 25
     for (const t of ties) {
       const tp = placed[t]
-      if (t !== n.key && tp && segDist(p.x, p.y, tp.x, tp.y, mx, my) < R + 4) cost += 8
+      if (t !== n.key && tp && segHitsBox(tp.x, tp.y, mx, my, cb, 2)) cost += 8
     }
   }
+  for (const a of avoid) if (boxesMeet(b, a, 6)) cost += 20
   for (const k of Object.keys(boxes)) if (boxesMeet(b, boxes[k]!, 6)) cost += 25
   if (b.x < 4 || b.y < 4 || b.x + b.w > W - 4 || b.y + b.h > H - 4) cost += 30
   return cost
 }
 
-// placeNetworks: a network offered by a single node goes next to it, in its
-// free sector; one offered by several between them, where it covers the least.
-export function placeNetworks(map: MeshMap, placed: Record<string, Pt>, nets: Map<string, NetOffer[]>, withUsers: Set<string>): Record<string, Box> {
+// placeNetworks: the networks several nodes offer go between them, where
+// they cover the least (the ones a single node offers are rows of its card).
+// avoid: users' chips and the like.
+export function placeNetworks(map: MeshMap, placed: Record<string, Pt>, nets: Map<string, NetOffer[]>, cs: Record<string, Card>, avoid: Box[] = []): Record<string, Box> {
   const boxes: Record<string, Box> = {}
-  const own: Record<string, string[]> = {}
   const shared: [string, string[]][] = []
   for (const [prefix, by] of nets) {
     const at = by.filter((x) => placed[x.node.key])
-    if (at.length === 1) (own[at[0]!.node.key] ??= []).push(prefix)
-    else if (at.length > 1) shared.push([prefix, at.map((x) => x.node.key)])
-  }
-  for (const key of Object.keys(own)) {
-    const p = placed[key]!
-    const list = own[key]!.sort()
-    const a = freeDir(map, placed, key, withUsers.has(key))
-    const c = Math.cos(a)
-    const s = Math.sin(a)
-    const gap = 6
-    if (Math.abs(c) >= 0.45) {
-      // To the side: a column, its inner edge towards the node.
-      const total = list.length * BOX_H + (list.length - 1) * gap
-      const ax = p.x + c * (R + 26)
-      const ay = p.y + s * (R + 26 + total / 2)
-      list.forEach((prefix, i) => {
-        const w = boxWidth(prefix)
-        boxes[prefix] = clampBox({ x: c > 0 ? ax : ax - w, y: ay - total / 2 + i * (BOX_H + gap), w, h: BOX_H })
-      })
-    } else {
-      // Above or below (below the name): rows of two.
-      const rows: string[][] = []
-      for (let i = 0; i < list.length; i += 2) rows.push(list.slice(i, i + 2))
-      const ax = p.x + c * (R + 30)
-      let y = s < 0 ? p.y - R - 22 - BOX_H : p.y + R + 50
-      if (s < 0) y -= (rows.length - 1) * (BOX_H + gap)
-      for (const row of rows) {
-        const ws = row.map(boxWidth)
-        const total = ws.reduce((x, v) => x + v, 0) + (row.length - 1) * gap
-        let x = ax - total / 2
-        row.forEach((prefix, i) => {
-          boxes[prefix] = clampBox({ x, y, w: ws[i]!, h: BOX_H })
-          x += ws[i]! + gap
-        })
-        y += BOX_H + gap
-      }
-    }
+    if (at.length > 1) shared.push([prefix, at.map((x) => x.node.key)])
   }
   shared.sort((x, y) => x[0].localeCompare(y[0]))
   for (const [prefix, keys] of shared) {
@@ -248,11 +367,11 @@ export function placeNetworks(map: MeshMap, placed: Record<string, Pt>, nets: Ma
     const w = boxWidth(prefix)
     let best: Box | null = null
     let bestCost = Infinity
-    for (const d of [0, 40, 70, 100, 140, 190]) {
+    for (const d of [0, 40, 70, 100, 140, 190, 250]) {
       for (let i = 0; i < (d ? 16 : 1); i++) {
         const a = (2 * Math.PI * i) / 16
         const b = { x: cx + d * Math.cos(a) - w / 2, y: cy + d * Math.sin(a) - BOX_H / 2, w, h: BOX_H }
-        const c = boxCost(map, placed, boxes, b, keys) + d / 60
+        const c = boxCost(map, placed, cs, avoid, boxes, b, keys) + d / 60
         if (c < bestCost) {
           best = b
           bestCost = c
@@ -264,7 +383,21 @@ export function placeNetworks(map: MeshMap, placed: Record<string, Pt>, nets: Ma
   return boxes
 }
 
-export const linkWidth = (rate: number) => 2 + Math.min(10, Math.log10(1 + rate / 1000) * 3)
+// bounds: the box around everything drawn, with a margin.
+export function bounds(boxes: Box[], margin = 24): Box {
+  if (!boxes.length) return { x: 0, y: 0, w: W, h: H }
+  let x1 = Infinity
+  let y1 = Infinity
+  let x2 = -Infinity
+  let y2 = -Infinity
+  for (const b of boxes) {
+    x1 = Math.min(x1, b.x)
+    y1 = Math.min(y1, b.y)
+    x2 = Math.max(x2, b.x + b.w)
+    y2 = Math.max(y2, b.y + b.h)
+  }
+  return { x: x1 - margin, y: y1 - margin, w: x2 - x1 + 2 * margin, h: y2 - y1 + 2 * margin }
+}
 
 // A line of a highlighted way: from, to, and whether it is a backup.
 export interface Seg {
@@ -276,7 +409,7 @@ export interface Seg {
 // Ways: lines to highlight on the map and rings around exits.
 export interface Ways {
   segs: Seg[]
-  rings: { at: Pt; backup?: boolean; start?: boolean }[]
+  rings: { at: Pt; key: string; backup?: boolean; start?: boolean }[]
 }
 
 // hops draws the way from node key `from` along the named nodes; drawn keeps
@@ -337,7 +470,7 @@ export function clientWays(map: MeshMap, placed: Record<string, Pt>, boxes: Reco
         const end = hs.length ? hops(map, placed, ingress, hs, backup, drawn, out) : ingress
         const p = end ? placed[end] : undefined
         if (!p) continue
-        if (r.internet) out.rings.push({ at: p, backup })
+        if (r.internet) out.rings.push({ at: p, key: end!, backup })
         const b = r.prefix ? boxes[r.prefix] : undefined
         if (b) out.segs.push({ a: p, b: centre(b), backup })
       }
@@ -351,7 +484,7 @@ export function traceWays(map: MeshMap, placed: Record<string, Pt>, boxes: Recor
   const out: Ways = { segs: [], rings: [] }
   const ingress = keyOf(map, t.node)
   if (!ingress || !placed[ingress]) return out
-  out.rings.push({ at: placed[ingress]!, start: true })
+  out.rings.push({ at: placed[ingress]!, key: ingress, start: true })
   if (t.ways) return clientWays(map, placed, boxes, ingress, t.ways, out)
   const drawn: Record<string, boolean> = {}
   const internet = isDefault(t.prefix)
@@ -363,7 +496,7 @@ export function traceWays(map: MeshMap, placed: Record<string, Pt>, boxes: Recor
       const p = end ? placed[end] : undefined
       if (!p) continue
       if (internet) {
-        out.rings.push({ at: p, backup })
+        out.rings.push({ at: p, key: end!, backup })
         continue
       }
       const b = t.prefix ? boxes[t.prefix] : undefined
@@ -427,6 +560,7 @@ export function seenLabels(
   boxes: Record<string, Box>,
   ingress: string,
   items: { exit?: string; path: string[]; prefix?: string; seen: SeenAs[] }[],
+  below?: Record<string, number>, // how far a node's card reaches below its middle
 ): WayLabel[] {
   const at: Record<string, { pt: Pt; texts: string[] }> = {}
   const put = (k: string, pt: Pt, text: string) => {
@@ -446,7 +580,7 @@ export function seenLabels(
       const text = !s.done ? '?' : s.routed ? `${s.addr ?? s.source} kept` : s.addr || `${s.exit}'s address`
       const b = it.prefix && !isDefault(it.prefix) ? boxes[it.prefix] : undefined
       if (b) put(`d|${exitKey}|${it.prefix}`, mid(p, centre(b)), text)
-      else put(`d|${exitKey}`, { x: p.x, y: p.y + R + 54 }, text)
+      else put(`d|${exitKey}`, { x: p.x, y: p.y + (below?.[exitKey!] ?? R) + 18 }, text)
     }
   }
   return Object.values(at)
@@ -456,7 +590,14 @@ export function seenLabels(
 
 // traceLabels: the labels of a trace (to a destination) or of a client's
 // ways.
-export function traceLabels(map: MeshMap, placed: Record<string, Pt>, boxes: Record<string, Box>, ingressName: string, t: { trace?: Trace | null; paths?: UserPaths | null }): WayLabel[] {
+export function traceLabels(
+  map: MeshMap,
+  placed: Record<string, Pt>,
+  boxes: Record<string, Box>,
+  ingressName: string,
+  t: { trace?: Trace | null; paths?: UserPaths | null },
+  below?: Record<string, number>,
+): WayLabel[] {
   const ingress = keyOf(map, ingressName)
   if (!ingress) return []
   const items: { exit?: string; path: string[]; prefix?: string; seen: SeenAs[] }[] = []
@@ -478,5 +619,5 @@ export function traceLabels(map: MeshMap, placed: Record<string, Pt>, boxes: Rec
     }
     if (!tr.exits?.length || tr.kind === 'host') items.push({ exit: tr.node, path: [], prefix: tr.prefix, seen: tr.seen_as!.filter((s) => (s.exit ?? '').toLowerCase() === tr.node.toLowerCase()) })
   }
-  return seenLabels(map, placed, boxes, ingress, items)
+  return seenLabels(map, placed, boxes, ingress, items, below)
 }

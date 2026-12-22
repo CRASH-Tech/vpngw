@@ -48,6 +48,8 @@ export interface MeshSession {
   proto: string
   addr: string
   from?: string
+  cc?: string // the country of from
+  allow?: string[] // what the user may reach
   since: string
   in: number
   out: number

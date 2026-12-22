@@ -9,9 +9,10 @@ import WayList from '@/components/WayList.vue'
 import { access, type MeshSession } from '@/api/access'
 import { isDefault, linkState, mesh, roleInfo, usedRole, type LinkHistory, type MapNode, type MeshMap as Map, type UserPaths } from '@/api/mesh'
 import { session } from '@/api/session'
-import { ago, bytes, ms, pct, plural, proto, rate } from '@/lib/format'
+import { ago, brate, bytes, ms, pct, plural, proto } from '@/lib/format'
+import { countryName, flag } from '@/lib/geo'
 import { useStream } from '@/lib/live'
-import { networks } from '@/lib/meshmap'
+import { contains, load, networks } from '@/lib/meshmap'
 import { notify } from '@/lib/notify'
 
 // The map: the mesh as this node sees it, live. Nodes, links, networks and
@@ -163,6 +164,32 @@ const netVia = computed(() =>
     .filter((x) => usedRole(x.exp.role) && x.exp.role !== 'here')
     .map((x) => (!x.node.reachable ? `${x.node.name} (unreachable)` : x.node.hops === 1 ? `${x.node.name} (direct link)` : [self.value?.name, ...(x.node.path ?? [])].join(' → '))),
 )
+// Where the countries come from, credited when one is shown.
+const anyFlag = computed(() => !!m.value?.nodes.some((n) => n.cc && !n.cc_set) || !!sessions.value?.some((s) => s.cc))
+// A link each way: from, to, traffic, capacity and load.
+const linkDirs = computed(() => {
+  const l = selLink.value
+  if (!l) return []
+  const a = node(l.a)?.name ?? '?'
+  const b = node(l.b)?.name ?? '?'
+  return [
+    { from: a, to: b, rate: l.ab ?? 0, cap: l.cap_ab, load: load(l.ab ?? 0, l.cap_ab) },
+    { from: b, to: a, rate: l.ba ?? 0, cap: l.cap_ba, load: load(l.ba ?? 0, l.cap_ba) },
+  ]
+})
+const loadText = (x: number | null) => (x == null ? '' : `${Math.round(x * 100)}%`)
+const loadChip = (x: number | null) => (x == null ? '' : x >= 0.9 ? 'bad' : x >= 0.7 ? 'warn' : 'ok')
+// The networks of the mesh a user may reach, and the rest of what they may.
+const userNets = computed(() => {
+  const u = selUser.value
+  if (!u || !m.value) return { nets: [] as string[], other: [] as string[] }
+  const all = [...networks(m.value).keys()]
+  const allow = u.allow ?? []
+  return {
+    nets: all.filter((p) => allow.some((a) => contains(a, p) || contains(p, a))),
+    other: allow.filter((a) => !all.some((p) => contains(a, p) || contains(p, a))),
+  }
+})
 const upCount = computed(() => m.value?.nodes.filter((n) => n.self || n.reachable).length ?? 0)
 </script>
 
@@ -190,7 +217,9 @@ const upCount = computed(() => m.value?.nodes.filter((n) => n.self || n.reachabl
         <span><i class="lg dashed border-red-600" /> down</span>
         <span><i class="lg dashed border-slate-400" /> disabled</span>
         <span>network: solid in use, dashed backup, dotted not used here</span>
-        <span>line width: traffic · label: round trip</span>
+        <span>a lane each way: width and flow by traffic, amber from 70 % of the capacity, red from 90 %</span>
+        <span v-if="anyFlag && m.geo?.source === 'db-ip'"><a href="https://db-ip.com" target="_blank" rel="noopener" class="hover:underline">IP geolocation by DB-IP</a></span>
+        <span v-else-if="m.geo?.error && m.geo.source !== 'off'" :title="m.geo.error">no countries: {{ m.geo.error }}</span>
         <span class="ml-auto">updated {{ new Date(m.time).toLocaleTimeString() }}</span>
       </div>
     </section>
@@ -208,6 +237,26 @@ const upCount = computed(() => m.value?.nodes.filter((n) => n.self || n.reachabl
           <template v-if="!selNode.self">
             <dt class="text-slate-500">Path</dt>
             <dd>{{ pathText(selNode) }}</dd>
+          </template>
+          <template v-if="selNode.cc">
+            <dt class="text-slate-500">Country</dt>
+            <dd>
+              <span class="flag">{{ flag(selNode.cc) }}</span> {{ countryName(selNode.cc) }}
+              <span class="text-xs text-slate-500">{{ selNode.cc_set ? '(NODE_COUNTRY)' : '(from its address)' }}</span>
+            </dd>
+          </template>
+          <dt class="text-slate-500">Seen from</dt>
+          <dd class="font-mono text-xs">{{ selNode.seen || '—' }}</dd>
+          <dt class="text-slate-500">Reached at</dt>
+          <dd class="font-mono text-xs">
+            <template v-if="selNode.public?.length">
+              <div v-for="e in selNode.public" :key="e">{{ e }}</div>
+            </template>
+            <template v-else>—</template>
+          </dd>
+          <template v-if="selNode.bw">
+            <dt class="text-slate-500">Uplink</dt>
+            <dd>↓ {{ brate(selNode.bw.down / 8) }} · ↑ {{ brate(selNode.bw.up / 8) }}</dd>
           </template>
           <dt class="text-slate-500">Overlay address</dt>
           <dd class="font-mono text-xs">{{ selNode.addr || '—' }}</dd>
@@ -234,12 +283,29 @@ const upCount = computed(() => m.value?.nodes.filter((n) => n.self || n.reachabl
           <StateChip :state="roleInfo[e.role]?.state" :title="e.rule ? `rule: ${e.rule}` : undefined">{{ roleInfo[e.role]?.text ?? e.role }}</StateChip>
         </div>
         <p v-if="!selNode.allows_us" class="mt-2 text-xs text-slate-500">Its TUNNEL_EXPORT_ACL does not name this node.</p>
+        <template v-if="selNode.pools?.length || selNode.transit?.length || selNode.routed?.length">
+          <h3 class="mt-4 mb-1 font-medium">Behind it</h3>
+          <dl class="grid grid-cols-[8rem_1fr] gap-x-3 gap-y-1.5">
+            <template v-if="selNode.pools?.length">
+              <dt class="text-slate-500">VPN clients</dt>
+              <dd class="font-mono text-xs">{{ selNode.pools.join(', ') }}</dd>
+            </template>
+            <template v-if="selNode.transit?.length">
+              <dt class="text-slate-500">Routed hosts</dt>
+              <dd class="font-mono text-xs">{{ selNode.transit.join(', ') }}</dd>
+            </template>
+            <template v-if="selNode.routed?.length">
+              <dt class="text-slate-500" title="ROUTED_SOURCES: these reach its networks with their own addresses">Takes untranslated</dt>
+              <dd class="font-mono text-xs">{{ selNode.routed.join(', ') }}</dd>
+            </template>
+          </dl>
+        </template>
         <h3 class="mt-4 mb-1 font-medium">Links</h3>
         <p v-if="!nodeLinks.length" class="text-slate-500">none known</p>
         <div v-for="l in nodeLinks" :key="`${l.a}|${l.b}`" class="mt-1 flex flex-wrap items-center gap-1.5">
           <button type="button" class="hover:underline" @click="select({ kind: 'link', id: `${l.a}|${l.b}` })">{{ node(l.a === selNode.key ? l.b : l.a)?.name ?? '?' }}</button>
           <StateChip :state="linkState(l)">{{ l.state }}</StateChip>
-          <span class="text-xs text-slate-500">{{ ms(l.rtt) }} · {{ rate(l.rate) }}</span>
+          <span class="text-xs text-slate-500">{{ ms(l.rtt) }} · {{ brate(l.rate) }}</span>
         </div>
         <template v-if="showUsers">
           <h3 class="mt-4 mb-1 font-medium">Users</h3>
@@ -267,8 +333,19 @@ const upCount = computed(() => m.value?.nodes.filter((n) => n.self || n.reachabl
             <dt class="text-slate-500">MTU</dt>
             <dd>{{ selLink.mtu }}</dd>
           </template>
-          <dt class="text-slate-500">Traffic now</dt>
-          <dd>{{ rate(selLink.rate) }}</dd>
+          <template v-for="x in linkDirs" :key="x.from">
+            <dt class="text-slate-500">{{ x.from }} → {{ x.to }}</dt>
+            <dd>
+              {{ brate(x.rate) }}
+              <template v-if="x.cap">
+                of {{ brate(x.cap / 8) }} <StateChip :state="loadChip(x.load)">{{ loadText(x.load) }}</StateChip>
+              </template>
+            </dd>
+          </template>
+          <template v-if="!selLink.cap_ab && !selLink.cap_ba">
+            <dt class="text-slate-500">Capacity</dt>
+            <dd class="text-xs text-slate-500">not known: TUNNEL_BANDWIDTH on either node gives it</dd>
+          </template>
           <dt class="text-slate-500">Values</dt>
           <dd>{{ selLink.own ? 'live (a link of this node)' : "from the nodes' records (every 30 s)" }}</dd>
         </dl>
@@ -279,7 +356,7 @@ const upCount = computed(() => m.value?.nodes.filter((n) => n.self || n.reachabl
         <div v-else class="space-y-3">
           <Spark title="Round trip" :points="charts.rtt" :format="ms" />
           <Spark title="Loss" :points="charts.loss" :format="pct" />
-          <Spark title="Traffic" :points="charts.traffic" :format="rate" />
+          <Spark title="Traffic" :points="charts.traffic" :format="brate" />
           <p class="text-xs text-slate-500">as {{ history.owner }} measures it; gaps: link down</p>
         </div>
         <RouterLink v-if="selLink.own" :to="{ name: 'links' }" class="btn-secondary mt-4">Links of this node</RouterLink>
@@ -351,12 +428,21 @@ const upCount = computed(() => m.value?.nodes.filter((n) => n.self || n.reachabl
           <dt class="text-slate-500">VPN address</dt>
           <dd class="font-mono text-xs">{{ selUser.addr }}</dd>
           <dt class="text-slate-500">From</dt>
-          <dd class="font-mono text-xs">{{ selUser.from }}</dd>
+          <dd>
+            <span class="font-mono text-xs">{{ selUser.from || '—' }}</span>
+            <span v-if="selUser.cc" class="ml-1.5 whitespace-nowrap"><span class="flag">{{ flag(selUser.cc) }}</span> {{ countryName(selUser.cc) }}</span>
+          </dd>
           <dt class="text-slate-500">Since</dt>
           <dd>{{ ago(selUser.since) }}</dd>
           <dt class="text-slate-500">Traffic</dt>
           <dd>↓ {{ bytes(selUser.out) }} · ↑ {{ bytes(selUser.in) }}</dd>
         </dl>
+        <h3 class="mt-4 mb-1 font-medium">May reach</h3>
+        <p v-if="!selUser.allow?.length" class="text-slate-500">nothing (no vpnRoutes)</p>
+        <div v-else class="flex flex-wrap gap-1.5">
+          <button v-for="p in userNets.nets" :key="p" type="button" class="font-mono text-xs hover:underline" @click="select({ kind: 'net', id: p })">{{ p }}</button>
+          <span v-for="p in userNets.other" :key="p" class="font-mono text-xs text-slate-500">{{ isDefault(p) ? 'internet' : p }}</span>
+        </div>
         <h3 class="mt-4 mb-1 font-medium">Ways</h3>
         <p v-if="!paths" class="text-slate-500">asking {{ selUser.node }}…</p>
         <p v-else-if="paths.error" class="text-slate-500">not available: {{ paths.error }}</p>
