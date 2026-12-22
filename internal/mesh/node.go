@@ -8,7 +8,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"vpngw/internal/mesh/flowlog"
 	"vpngw/internal/mesh/keys"
 )
 
@@ -17,7 +16,6 @@ import (
 type Node struct {
 	cfg   Config
 	tunIP [4]byte // overlay address
-	flows *flowlog.Logger
 
 	set     atomic.Pointer[peerSet]   // neighbours; replaced as a whole
 	remotes atomic.Pointer[remoteSet] // all other nodes; replaced as a whole
@@ -50,8 +48,8 @@ type Node struct {
 	// neighbour's and asks to join the mesh: invite is that key, version the
 	// node's protocol version. It returns nil when invite is not the key of
 	// an invitation of this node (the attempt is then refused as an unknown
-	// key), else the answer: this node's name and the PSK of the link once
-	// the node is stored as a neighbour, or why it is refused. A request may
+	// key), else the answer: this node's name once the node is stored as a
+	// neighbour, or why it is refused. A request may
 	// come again (a lost answer): give the same answer.
 	OnJoin func(invite keys.PublicKey, req JoinRequest, version int) *JoinAnswer
 	// OnQuery, if set, answers queries of other nodes (see Query).
@@ -86,9 +84,6 @@ func New(cfg Config, peers []PeerConfig) (*Node, error) {
 	n := &Node{cfg: cfg, tunIP: cfg.Address.Addr().As4(), db: newLSDB(), kickc: make(chan struct{}, 1),
 		exports: slices.Clone(cfg.Exports), acl: slices.Clone(cfg.ACL), public: slices.Clone(cfg.Public),
 		sources: cloneSources(cfg.Sources)}
-	if cfg.LogConns {
-		n.flows = flowlog.New(cfg.Logf)
-	}
 	n.remotes.Store(emptyRemotes)
 	set, _, err := n.buildSet(peers)
 	if err != nil {
@@ -131,7 +126,11 @@ func (n *Node) buildSet(peers []PeerConfig) (*peerSet, []func(), error) {
 			}
 		}
 		if p == nil {
-			p = newPeer(&pc)
+			psk, err := LinkPSK(n.cfg.PrivateKey, pc.PublicKey)
+			if err != nil {
+				return nil, nil, fmt.Errorf("site %q: %v", pc.Name, err)
+			}
+			p = newPeer(&pc, psk)
 			p.onDown = n.kick
 		}
 		set.peers = append(set.peers, p)
@@ -256,7 +255,7 @@ func (n *Node) startPeer(p *peer) {
 	}()
 }
 
-// housekeeping drops idle NAT mappings and logged flows until quit is closed.
+// housekeeping drops idle NAT mappings until quit is closed.
 func (n *Node) housekeeping(quit <-chan struct{}) {
 	t := time.NewTicker(30 * time.Second)
 	defer t.Stop()
@@ -267,9 +266,6 @@ func (n *Node) housekeeping(quit <-chan struct{}) {
 		case <-t.C:
 			for _, r := range n.remotes.Load().byKey {
 				r.nat.Expire()
-			}
-			if n.flows != nil {
-				n.flows.Expire()
 			}
 		}
 	}

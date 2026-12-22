@@ -36,7 +36,7 @@ type Record struct {
 	Routed  []string     `json:"rs,omitempty"`  // sources it takes untranslated (ROUTED_SOURCES)
 	Panel   string       `json:"w,omitempty"`   // its admin panel (https://host:port), for the operator
 	// Auto: the node links with every node of the mesh by itself (see
-	// AutoPSK); nodes without it (older ones, TUNNEL_AUTO_LINKS off) are
+	// LinkPSK); nodes without it (older versions) are
 	// linked only as configured.
 	Auto  bool           `json:"al,omitempty"`
 	Stats *RecordSummary `json:"x,omitempty"`

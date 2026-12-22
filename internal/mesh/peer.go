@@ -47,8 +47,8 @@ type endpointState struct {
 	logged          time.Time // when its failure was last logged
 }
 
-func newPeer(pc *PeerConfig) *peer {
-	p := &peer{name: pc.Name, pub: pc.PublicKey, psk: pc.PSK, stop: make(chan struct{}),
+func newPeer(pc *PeerConfig, psk [32]byte) *peer {
+	p := &peer{name: pc.Name, pub: pc.PublicKey, psk: psk, stop: make(chan struct{}),
 		eps: make([]endpointState, len(pc.Endpoints)), created: time.Now()}
 	p.cfg.Store(pc)
 	return p

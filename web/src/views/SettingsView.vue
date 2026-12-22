@@ -138,7 +138,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 // The settings as a .env; with secrets only after a confirmation.
 async function exportEnv(secrets: boolean) {
   const ask = secrets
-    ? { title: 'Export with secrets?', detail: 'The file holds the node key, PSKs, the OIDC client secret and the other secrets in clear text. Keep it like a password.', action: 'Export', danger: true }
+    ? { title: 'Export with secrets?', detail: 'The file holds the node key, the OIDC client secret and the other secrets in clear text. Keep it like a password.', action: 'Export', danger: true }
     : null
   await act(ask, () => download(`/api/settings/export${secrets ? '?secrets=1' : ''}`, 'vpngw.env'))
 }

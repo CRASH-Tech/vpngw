@@ -40,7 +40,7 @@ reaches everything), `TUNNEL_LOCAL_NETWORKS`, `TUNNEL_TRANSIT_SOURCES`,
 Every stage: unit tests, docs and chart updated, lab rollout and check,
 commit and push to master.
 
-### S1 — Constants and plain removals
+### S1 — Constants and plain removals (done)
 
 - The 16 constants above become Go constants where they are used.
 - Remove `OIDC_INTROSPECTION`, `OIDC_ID_TOKEN_DECRYPTION_KEY`,
@@ -57,7 +57,7 @@ commit and push to master.
   root, `doc/plan.md`, `doc/fixes.md`, `docs/rework.md`, the *Stages* and
   *Open questions* of `docs/mesh.md`.
 
-### S2 — goproxy leftovers
+### S2 — goproxy leftovers (done)
 
 - Remove flowlog (`TUNNEL_LOG_CONNECTIONS`), `TUNNEL_TLS_INSECURE` (a tls
   peer's certificate is never checked: the Noise keys authenticate it),
@@ -66,6 +66,8 @@ commit and push to master.
   links do today); `TUNNEL_PSK` and the neighbour's PSK go, join stops
   sending one. Links made with invites reconnect once after the update.
 - `TUNNEL_AUTO_LINKS` goes: automatic links always on.
+- The database drops the PSK of links and the columns left from before
+  the mesh (`subnets`, `exit`, `nat`, `address`, `allow`).
 
 ### S3 — Metrics
 

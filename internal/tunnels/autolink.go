@@ -1,7 +1,6 @@
 package tunnels
 
 import (
-	"encoding/base64"
 	"fmt"
 	"log/slog"
 	"net"
@@ -16,51 +15,22 @@ import (
 
 // Automatic links: every node of the mesh links with every other one by
 // itself, so that a node joined to one node does not depend on it. A node
-// that announces automatic links in its record (TUNNEL_AUTO_LINKS, the
-// default) and is reachable now gets a link here, stored like any other
+// that announces automatic links in its record (every node of this
+// version) and is reachable now gets a link here, stored like any other
 // (Source "auto") so that it outlives the nodes it was learnt through: its
 // endpoints are those of its record (kept in step with it), its PSK is
-// derived from the two node keys (mesh.AutoPSK), so the other end, doing
-// the same, accepts it without anything being sent. Where neither end can
+// derived from the two node keys (mesh.LinkPSK, as for every link), so the
+// other end, doing the same, accepts it without anything being sent. Where neither end can
 // reach the other the link stays down and traffic goes through other
 // nodes, as before. Nodes of older versions announce nothing and are left
 // as they are.
 
 const sourceAuto = "auto"
 
-// autoLinks reports whether this node links with every node of the mesh.
-func (m *Manager) autoLinks() bool { return m.Cfg.Bool("TUNNEL_AUTO_LINKS") }
-
-// autoPSK is the PSK of an automatic link with the node of pub.
-func (m *Manager) autoPSK(pub keys.PublicKey) ([32]byte, error) {
-	k, err := m.privateKey()
-	if err != nil {
-		return [32]byte{}, err
-	}
-	return mesh.AutoPSK(k, pub)
-}
-
-// AutoPSK returns the PSK of an automatic link with a node (base64), for
-// the link to keep it when it becomes one set by hand.
-func (m *Manager) AutoPSK(pubKey string) (string, error) {
-	pub, err := keys.ParsePublicKey(pubKey)
-	if err != nil {
-		return "", err
-	}
-	psk, err := m.autoPSK(pub)
-	if err != nil {
-		return "", err
-	}
-	return base64.StdEncoding.EncodeToString(psk[:]), nil
-}
-
 // Relinks reports whether a link deleted here would be made again by
 // itself: both nodes link with every node, and the other one is in the
 // mesh now.
 func (m *Manager) Relinks(p Peer) bool {
-	if !m.autoLinks() {
-		return false
-	}
 	for _, s := range m.Nodes() {
 		if !s.Self && s.Key == p.PublicKey {
 			return s.Reachable && s.AutoLinks
@@ -181,9 +151,6 @@ type autoState struct {
 func (m *Manager) autoLink() {
 	m.auto.mu.Lock()
 	defer m.auto.mu.Unlock()
-	if !m.autoLinks() {
-		return
-	}
 	nodes := m.Nodes()
 	add, update, renamed, skipped := autoPlan(m.Peers(), nodes)
 	via := map[string]string{}

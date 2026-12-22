@@ -46,9 +46,9 @@ func TestIfaceName(t *testing.T) {
 }
 
 func TestPeers(t *testing.T) {
-	m := newManager(t, "TUNNEL_PSK", "default-psk")
+	m := newManager(t)
 	t.Setenv("TUNNEL_PEER_ENVDC_PUBLIC_KEY", pub(t))
-	p := Peer{Name: "lat", PublicKey: pub(t), Endpoint: "203.0.113.10:444", PSK: "secret", Source: "admin"}
+	p := Peer{Name: "lat", PublicKey: pub(t), Endpoint: "203.0.113.10:444", Source: "admin"}
 	if err := m.Validate(p); err != nil {
 		t.Fatal(err)
 	}
@@ -56,13 +56,12 @@ func TestPeers(t *testing.T) {
 		t.Fatal(err)
 	}
 	peers := m.Peers()
-	if len(peers) != 2 || peers[0].Source != "env" || peers[1].PSK != "secret" {
+	if len(peers) != 2 || peers[0].Source != "env" || peers[1].Source != "admin" {
 		t.Fatalf("peers %+v", peers)
 	}
-	// For the node: interface, PSK (TUNNEL_PSK by default), endpoints with
-	// the default transport.
+	// For the node: interface, endpoints with the default transport.
 	mp := m.meshPeers(peers)
-	if mp[0].Interface != "gp-envdc" || mp[0].PSK != mesh.DerivePSK("default-psk") || mp[1].PSK != mesh.DerivePSK("secret") ||
+	if mp[0].Interface != "gp-envdc" ||
 		len(mp[1].Endpoints) != 1 || mp[1].Endpoints[0] != (mesh.Endpoint{Transport: "udp", Addr: "203.0.113.10:444"}) {
 		t.Fatalf("mesh peers %+v", mp)
 	}
@@ -210,14 +209,14 @@ func TestNodeAddress(t *testing.T) {
 func TestNodeConfig(t *testing.T) {
 	m := newManager(t, "TUNNEL_LISTEN", "0.0.0.0:444, tls://:8444", "TUNNEL_EXPORTS", "10.1.0.0/16", "NODE_NAME", "GW-1")
 	cfg, err := m.nodeConfig()
-	if err != nil || cfg.Address.String() != "10.255.250.1/32" || len(cfg.Listen) != 2 || cfg.DeadAfter != 5*time.Second ||
+	if err != nil || cfg.Address.String() != "10.255.250.1/32" || len(cfg.Listen) != 2 || !cfg.AutoLinks ||
 		cfg.Name != "GW-1" || len(cfg.Exports) != 1 || len(cfg.Public) != 2 || cfg.Public[1] != "tls://vpn.example.com:8444" {
 		t.Fatalf("node config %+v %v", cfg, err)
 	}
 	rc := m.RemoteConfig(Peer{Name: "lat"})
 	for _, want := range []string{`TUNNEL_PEER_GW_1_PUBLIC_KEY: ` + m.PublicKey(), `TUNNEL_PEER_GW_1_ENDPOINT: "udp://vpn.example.com:444, tls://vpn.example.com:8444"`,
-		"TUNNEL_PSK: \"<the shared PSK>\"\n", "TUNNEL_EXPORTS"} {
-		if !strings.Contains(rc, want) {
+		"TUNNEL_EXPORTS"} {
+		if !strings.Contains(rc, want) || strings.Contains(rc, "PSK") {
 			t.Errorf("remote config lacks %q:\n%s", want, rc)
 		}
 	}
@@ -267,7 +266,7 @@ func TestHandleRekey(t *testing.T) {
 	newK, _ := keys.GeneratePrivateKey()
 	envK, _ := keys.GeneratePrivateKey()
 	t.Setenv("TUNNEL_PEER_ENVDC_PUBLIC_KEY", envK.Public().String())
-	if err := m.Save(Peer{Name: "dc1", PublicKey: oldK.Public().String(), PSK: "link-psk", Source: "admin"}); err != nil {
+	if err := m.Save(Peer{Name: "dc1", PublicKey: oldK.Public().String(), Source: "admin"}); err != nil {
 		t.Fatal(err)
 	}
 	m.keepPathMTU(oldK.Public(), "dc1", 1200)
@@ -295,7 +294,7 @@ func TestHandleRekey(t *testing.T) {
 			got = p
 		}
 	}
-	if got.PublicKey != newK.Public().String() || got.PSK != "link-psk" {
+	if got.PublicKey != newK.Public().String() || got.Source != "admin" {
 		t.Fatalf("stored %+v", got)
 	}
 	if m.knownPathMTU(newK.Public()) != 1200 {
@@ -322,6 +321,7 @@ func TestCheckEnv(t *testing.T) {
 	t.Setenv("TUNNEL_PEER_GOOD_ENDPONT", "x:1")
 	t.Setenv("TUNNEL_PEER_GOOD_SUBNETS", "10.4.0.0/16")
 	t.Setenv("TUNNEL_PEER_GOOD_EXIT", "true")
+	t.Setenv("TUNNEL_PEER_GOOD_PSK", "secret")
 	t.Setenv("TUNNEL_PEER_NOKEY_ENDPOINT", "dc.example.com:444")
 	cfg = config.NewFromMap(map[string]string{"TUNNEL_LISTEN": "0.0.0.0", "TUNNEL_EXPORTS": "10.250.1.0/24", "TUNNEL_ADDRESS": "nope"})
 	all := strings.Join(CheckEnv(cfg, pools), "\n")
@@ -331,6 +331,7 @@ func TestCheckEnv(t *testing.T) {
 		"unknown setting TUNNEL_PEER_GOOD_ENDPONT (did you mean TUNNEL_PEER_GOOD_ENDPOINT?)",
 		"TUNNEL_PEER_GOOD_SUBNETS: no longer used: each site announces its networks itself",
 		"TUNNEL_PEER_GOOD_EXIT: no longer used: an internet exit exports 0.0.0.0/0",
+		"TUNNEL_PEER_GOOD_PSK: no longer used: every link's PSK is derived from the two node keys",
 		"TUNNEL_PEER_NOKEY_PUBLIC_KEY: required",
 		"TUNNEL_LISTEN: 0.0.0.0: need host:port",
 		"TUNNEL_EXPORTS: 10.250.1.0/24 overlaps the VPN pool",

@@ -2,8 +2,6 @@ package tunnels
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -19,8 +17,8 @@ import (
 
 // Invitations: this node prints a join string (see mesh.Invitation) and
 // keeps the public half of its join key; a node that connects with that key
-// and asks to join is stored as a neighbour that connects to us, with a
-// fresh PSK, and the invitation is used up.
+// and asks to join is stored as a neighbour that connects to us, and the
+// invitation is used up. The PSK of the link both derive from their keys.
 
 const (
 	// DefaultInviteTTL is how long a join string is valid unless told.
@@ -179,12 +177,6 @@ func (m *Manager) RevokeInvite(joinKey string) error {
 	return nil
 }
 
-func randomPSK() string {
-	var b [32]byte
-	_, _ = rand.Read(b[:])
-	return base64.StdEncoding.EncodeToString(b[:])
-}
-
 // answerJoin answers a node that connects with a join key (mesh.Node.OnJoin).
 // It runs in the listener's goroutine: nothing here waits on the network.
 func (m *Manager) answerJoin(invite keys.PublicKey, req mesh.JoinRequest, version int) *mesh.JoinAnswer {
@@ -207,8 +199,8 @@ func (m *Manager) answerJoin(invite keys.PublicKey, req mesh.JoinRequest, versio
 		if iv.UsedByKey == req.Key {
 			// The node did not get our answer: the same one again.
 			for _, p := range m.Peers() {
-				if p.PublicKey == req.Key && p.PSK != "" {
-					return &mesh.JoinAnswer{Name: m.SiteName(), PSK: p.PSK}
+				if p.PublicKey == req.Key {
+					return &mesh.JoinAnswer{Name: m.SiteName()}
 				}
 			}
 		}
@@ -221,7 +213,7 @@ func (m *Manager) answerJoin(invite keys.PublicKey, req mesh.JoinRequest, versio
 	if version < mesh.ProtocolVersion {
 		return refuse(fmt.Sprintf("the node runs an older vpngw (protocol %d, here %d): update it", version, mesh.ProtocolVersion))
 	}
-	p := Peer{Name: req.Name, PublicKey: req.Key, PSK: randomPSK(), Source: "admin"}
+	p := Peer{Name: req.Name, PublicKey: req.Key, Source: "admin"}
 	if err := m.checkJoiner(p); err != nil {
 		return refuse(err.Error())
 	}
@@ -239,7 +231,7 @@ func (m *Manager) answerJoin(invite keys.PublicKey, req mesh.JoinRequest, versio
 	}
 	slog.Info("node joined the mesh through an invitation", "node", req.Name, "key", req.Key)
 	msg := fmt.Sprintf("node %s (key %s) joined the mesh through an invitation created by %s", req.Name, req.Key, iv.CreatedBy)
-	ans := &mesh.JoinAnswer{Name: m.SiteName(), PSK: p.PSK}
+	ans := &mesh.JoinAnswer{Name: m.SiteName()}
 	if moveTo.IsValid() {
 		ans.Address = moveTo.String()
 		msg += fmt.Sprintf("; its overlay address %s is used by node %s, so it moves to %s", addr, taker, moveTo)
@@ -295,8 +287,7 @@ func (m *Manager) checkJoiner(p Peer) error {
 }
 
 // Join links this node with the node of a join string: it connects with
-// the string's key, gets the PSK of the link and stores the node as a
-// neighbour to connect to. endpoints, if given, replace the string's
+// the string's key and stores the node as a neighbour to connect to. endpoints, if given, replace the string's
 // addresses of that node (see ReachEndpoints). It returns the neighbour's
 // name.
 func (m *Manager) Join(ctx context.Context, s, endpoints string) (string, error) {
@@ -333,7 +324,7 @@ func (m *Manager) Join(ctx context.Context, s, endpoints string) (string, error)
 	addr, auto := m.NodeAddress()
 	ans, err := mesh.Join(ctx, inv, mesh.JoinOptions{
 		Request: mesh.JoinRequest{Key: k.Public().String(), Name: name, Address: addr.Addr().String(), AddrAuto: auto},
-		MTU:     m.Cfg.Int("TUNNEL_MTU"), FwMark: fwMark, TLSInsecure: m.Cfg.Bool("TUNNEL_TLS_INSECURE"),
+		MTU:     m.Cfg.Int("TUNNEL_MTU"), FwMark: fwMark,
 	})
 	if err != nil {
 		return "", err
@@ -342,7 +333,7 @@ func (m *Manager) Join(ctx context.Context, s, endpoints string) (string, error)
 	if ans.Name != "" && mesh.ValidPeerName(ans.Name) {
 		peerName = ans.Name
 	}
-	p := Peer{Name: peerName, PublicKey: inv.Key.String(), Endpoint: endpointList(inv.Endpoints), PSK: ans.PSK, Source: "admin"}
+	p := Peer{Name: peerName, PublicKey: inv.Key.String(), Endpoint: endpointList(inv.Endpoints), Source: "admin"}
 	if err := m.Validate(p); err != nil {
 		return "", fmt.Errorf("%s admitted this node, but the link cannot be stored here: %v", peerName, err)
 	}

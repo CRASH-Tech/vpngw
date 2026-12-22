@@ -35,7 +35,6 @@ type Peer struct {
 	PublicKey string
 	Endpoint  string // where we connect, tried in order: "host:port, tls://host2:port"; empty = it connects to us
 	Transport string // for endpoints without one; empty = TUNNEL_TRANSPORT
-	PSK       string // empty = TUNNEL_PSK
 	Disabled  bool
 	Keepalive int
 	Source    string // "env", "admin" (panel, join) or "auto" (linked by itself: autolink.go)
@@ -141,16 +140,17 @@ type Manager struct {
 const envPrefix = "TUNNEL_PEER_"
 
 // peerFields are the TUNNEL_PEER_<NAME>_* settings.
-var peerFields = []string{"PUBLIC_KEY", "ENDPOINT", "TRANSPORT", "PSK", "DISABLED", "KEEPALIVE"}
+var peerFields = []string{"PUBLIC_KEY", "ENDPOINT", "TRANSPORT", "DISABLED", "KEEPALIVE"}
 
-// removedFields are per-site settings of the time before the mesh, with what
-// replaced them.
+// removedFields are per-site settings that are gone, with what replaced
+// them.
 var removedFields = map[string]string{
 	"SUBNETS": "each site announces its networks itself (TUNNEL_EXPORTS on that site)",
 	"EXIT":    "an internet exit exports 0.0.0.0/0 (TUNNEL_EXPORTS on that site)",
 	"ALLOW":   "this node exports its networks to the mesh (TUNNEL_EXPORTS here, TUNNEL_EXPORT_ACL for who may use them)",
 	"ADDRESS": "every node has its own overlay address (TUNNEL_ADDRESS on that node)",
 	"NAT":     "traffic always reaches other nodes with this node's overlay address",
+	"PSK":     "every link's PSK is derived from the two node keys",
 }
 
 // envPeers parses the neighbours declared in the environment and reports
@@ -221,7 +221,7 @@ func envPeers() ([]Peer, []string) {
 		if f["PUBLIC_KEY"] == "" {
 			bad("PUBLIC_KEY", errors.New("required"))
 		}
-		p := Peer{Name: name, PublicKey: f["PUBLIC_KEY"], Endpoint: f["ENDPOINT"], Transport: f["TRANSPORT"], PSK: f["PSK"], Source: "env"}
+		p := Peer{Name: name, PublicKey: f["PUBLIC_KEY"], Endpoint: f["ENDPOINT"], Transport: f["TRANSPORT"], Source: "env"}
 		if v := f["DISABLED"]; v != "" {
 			b, err := strconv.ParseBool(v)
 			if err != nil {
@@ -360,11 +360,6 @@ func (m *Manager) Peers() []Peer {
 			Disabled: d.Disabled, Keepalive: d.Keepalive, Source: "admin"}
 		if d.Auto {
 			p.Source = sourceAuto
-		}
-		if len(d.PSK) > 0 {
-			if b, err := m.Box.Open(d.PSK, "tunnel-psk:"+strings.ToLower(d.Name)); err == nil {
-				p.PSK = string(b)
-			}
 		}
 		out = append(out, p)
 	}
@@ -537,9 +532,6 @@ func conflict(p, o Peer) error {
 func (m *Manager) Save(p Peer) error {
 	tp := &store.TunnelPeer{Name: p.Name, PublicKey: p.PublicKey, Endpoint: p.Endpoint, Transport: p.Transport,
 		Disabled: p.Disabled, Keepalive: p.Keepalive, Auto: p.Source == sourceAuto}
-	if p.PSK != "" {
-		tp.PSK = m.Box.Seal([]byte(p.PSK), "tunnel-psk:"+strings.ToLower(p.Name))
-	}
 	if err := m.Store.SaveTunnelPeer(tp); err != nil {
 		return err
 	}
@@ -667,7 +659,7 @@ func (m *Manager) nodeConfig() (mesh.Config, error) {
 		ACL:          m.ACL(),
 		Public:       public,
 		Sources:      m.Sources(),
-		AutoLinks:    m.autoLinks(),
+		AutoLinks:    true,
 		MTU:          m.Cfg.Int("TUNNEL_MTU"),
 		FwMark:       fwMark,
 		Listen:       listen,
@@ -677,8 +669,6 @@ func (m *Manager) nodeConfig() (mesh.Config, error) {
 		TLSHost:      "www.microsoft.com",
 		MaxPad:       255,
 		Cover:        true,
-		DeadAfter:    m.Cfg.Dur("TUNNEL_DEAD_AFTER"),
-		LogConns:     m.Cfg.Bool("TUNNEL_LOG_CONNECTIONS"),
 		Logf:         func(f string, a ...any) { slog.Info(fmt.Sprintf(f, a...), "proc", "tunnels") },
 	}, nil
 }
@@ -703,20 +693,9 @@ func (m *Manager) meshPeers(peers []Peer) []mesh.PeerConfig {
 		if err != nil {
 			continue // validated before it was saved
 		}
-		psk := p.PSK
-		if psk == "" {
-			psk = m.Cfg.Str("TUNNEL_PSK")
-		}
-		key := mesh.DerivePSK(psk)
-		if p.Source == sourceAuto {
-			if key, err = m.autoPSK(pub); err != nil {
-				slog.Error("automatic link", "node", p.Name, "err", err)
-				continue
-			}
-		}
 		eps, _ := p.Endpoints(def)
-		out = append(out, mesh.PeerConfig{Name: p.Name, PublicKey: pub, PSK: key, Endpoints: eps,
-			Interface: p.Interface(), Interval: time.Duration(p.Keepalive) * time.Second, TLSInsecure: m.Cfg.Bool("TUNNEL_TLS_INSECURE")})
+		out = append(out, mesh.PeerConfig{Name: p.Name, PublicKey: pub, Endpoints: eps,
+			Interface: p.Interface(), Interval: time.Duration(p.Keepalive) * time.Second})
 	}
 	return out
 }
@@ -1016,7 +995,6 @@ func (m *Manager) RemoteConfig(p Peer) string {
 	if p.Transport != "" {
 		line(pre+"TRANSPORT", p.Transport, "")
 	}
-	line("TUNNEL_PSK", `"<the shared PSK>"`, "")
 	line("TUNNEL_MTU", strconv.Itoa(m.Cfg.Int("TUNNEL_MTU")), "")
 	b.WriteString("# what the site offers to the mesh: TUNNEL_EXPORTS (its networks; 0.0.0.0/0 = internet exit)\n")
 	return b.String()

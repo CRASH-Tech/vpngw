@@ -16,8 +16,7 @@ import (
 
 // LoadOrCreateCert loads a TLS certificate/key from the given paths. If either
 // path is empty, an ephemeral self-signed certificate is generated for the
-// provided host (used as the certificate CN/SAN). Clients then connect with
-// tls_insecure = true (or pin the cert out of band).
+// provided host (used as the certificate CN/SAN). Clients do not check it.
 func LoadOrCreateCert(certPath, keyPath, host string) (tls.Certificate, error) {
 	if certPath != "" && keyPath != "" {
 		return tls.LoadX509KeyPair(certPath, keyPath)

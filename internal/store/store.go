@@ -175,6 +175,14 @@ var migrations = []string{
 	`ALTER TABLE tunnel_peers ADD COLUMN auto INTEGER NOT NULL DEFAULT 0;`,
 	// RP-initiated logout is gone: portal sessions keep no ID token.
 	`ALTER TABLE web_sessions DROP COLUMN id_token;`,
+	// Every link's PSK comes from the two node keys; the other columns are
+	// left from the time before the mesh.
+	`ALTER TABLE tunnel_peers DROP COLUMN psk;
+	ALTER TABLE tunnel_peers DROP COLUMN subnets;
+	ALTER TABLE tunnel_peers DROP COLUMN exit;
+	ALTER TABLE tunnel_peers DROP COLUMN nat;
+	ALTER TABLE tunnel_peers DROP COLUMN address;
+	ALTER TABLE tunnel_peers DROP COLUMN allow;`,
 }
 
 // Open opens (and migrates) the database at path.

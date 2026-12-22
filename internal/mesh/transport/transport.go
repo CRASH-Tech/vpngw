@@ -89,12 +89,13 @@ type tlsClientTransport struct {
 }
 
 // NewTLSClient returns a TLS transport for the client. sni sets the SNI/ServerName
-// (leave empty to skip). insecure disables certificate verification (needed for
-// self-signed server certs). Sockets carry SO_MARK mark (0 = none).
-func NewTLSClient(sni string, insecure bool, mark int) Transport {
+// (leave empty to skip). The certificate is not checked: the tunnel inside is
+// authenticated by the node keys, TLS only makes the traffic look like HTTPS.
+// Sockets carry SO_MARK mark (0 = none).
+func NewTLSClient(sni string, mark int) Transport {
 	cfg := &tls.Config{
 		ServerName:         sni,
-		InsecureSkipVerify: insecure,
+		InsecureSkipVerify: true,
 		MinVersion:         tls.VersionTLS12,
 		NextProtos:         []string{"h2", "http/1.1"},
 	}

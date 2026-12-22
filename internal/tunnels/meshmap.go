@@ -84,7 +84,7 @@ type MapLink struct {
 	AB    float64 `json:"ab"`            // bytes/s from A to B
 	BA    float64 `json:"ba"`            // bytes/s from B to A
 	Own   bool    `json:"own,omitempty"` // a link of this node (live values)
-	// Auto: made by itself (TUNNEL_AUTO_LINKS); one that has not come up
+	// Auto: made by itself (autolink.go); one that has not come up
 	// since the node started is left out: traffic goes another way.
 	Auto bool `json:"auto,omitempty"`
 }

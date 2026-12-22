@@ -75,7 +75,7 @@ means upgrading every node.
   `off` turns it off). Two nodes that
   both listen keep one session (the one from the lower key wins).
 - **Probes** on the control channel about every second (with jitter): RTT,
-  loss over the last 30 s. A link is *down* after `TUNNEL_DEAD_AFTER` (5 s)
+  loss over the last 30 s. A link is *down* after 5 s
   without an answer, *degraded* above 5 % loss or after a few seconds
   without one. Probes replace "a session exists" as the meaning of *up*.
 - **Down reasons** shown in the panel: name does not resolve, port refused
@@ -112,11 +112,10 @@ message type:
    finds it among its invitations and answers instead of refusing.
 2. A checks the invitation (not used, expired or revoked), the name (free in
    the mesh, no interface clash), the key (not linked yet) and the overlay
-   address; stores B as a neighbour that connects to it, with a fresh PSK;
-   burns the invitation. Message 2 carries A's name and the PSK, or the
-   reason for a refusal (shown on B). No session follows.
-3. B stores A with the string's endpoints and the PSK and links with its
-   own key.
+   address; stores B as a neighbour that connects to it; burns the
+   invitation. Message 2 carries A's name, or the reason for a refusal
+   (shown on B). No session follows.
+3. B stores A with the string's endpoints and links with its own key.
 
 A repeated request from the same key (message 2 lost over UDP) gets the same
 answer; any other key gets "used already". A key that is no invitation is
@@ -128,16 +127,16 @@ nodes are made the same way, but are not needed (below).
 
 Joining makes one link; the rest of the mesh is linked by the nodes
 themselves, so a node that joined through X does not depend on X. Each
-record says whether its node links with every node (`al`,
-`TUNNEL_AUTO_LINKS`, on by default) and gives its endpoints (`ep`). The
+record says that its node links with every node (`al`; every node of this
+version does) and gives its endpoints (`ep`). The
 owner of a node (`internal/tunnels/autolink.go`), whenever the mesh changes
 and every 15 s, stores a link (source `auto`) to every node that is
 reachable now and says `al`, with the endpoints of its record (the
 dialable ones), unless a link with that key exists (set by hand, joined,
-disabled). Nothing is negotiated: the PSK of such a link is
-`BLAKE2s("vpngw-auto-link-psk:" ‖ X25519(a, B))`, which both ends compute
-alone (`mesh.AutoPSK`; the static keys authenticate the session anyway,
-Noise IK), and the other end stores the same link from our record. The
+disabled). Nothing is negotiated: the PSK of every link (automatic, joined
+or set by hand) is `BLAKE2s("vpngw-auto-link-psk:" ‖ X25519(a, B))`, which
+both ends compute alone (`mesh.LinkPSK`; the static keys authenticate the
+session anyway, Noise IK), and the other end stores the same link from our record. The
 trust is that of the records: a node of the mesh vouches for the nodes it
 floods.
 

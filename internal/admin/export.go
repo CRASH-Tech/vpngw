@@ -100,13 +100,6 @@ func (a *Admin) exportEnv(secrets bool) string {
 			if p.Transport != "" {
 				peers = append(peers, pre+"TRANSPORT="+envQuote(p.Transport))
 			}
-			if p.PSK != "" {
-				if secrets {
-					peers = append(peers, pre+"PSK="+envQuote(p.PSK))
-				} else {
-					peers = append(peers, "# "+pre+"PSK: set (a secret, left out)")
-				}
-			}
 			if p.Disabled {
 				peers = append(peers, pre+"DISABLED=true")
 			}

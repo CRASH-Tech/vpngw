@@ -130,9 +130,6 @@ func (n *Node) interfaceReader(r *remote, dev Device) {
 		if ipx.Version(pkt) != 4 || m < 20 {
 			continue // IPv6 (e.g. router solicitations): not carried
 		}
-		if n.flows != nil {
-			n.flows.Seen(pkt, "to "+r.name)
-		}
 		n.send(r, append([]byte(nil), pkt...))
 	}
 }
@@ -220,9 +217,6 @@ func (n *Node) deliver(r *remote, pkt []byte) {
 		return // the interface could not be created (logged)
 	}
 	ipx.ClampMSS(pkt, uint16(r.mss.Load()))
-	if n.flows != nil {
-		n.flows.Seen(pkt, "from "+r.name)
-	}
 	if _, err := dev.Write(pkt); err != nil && !errors.Is(err, os.ErrClosed) {
 		n.cfg.Logf("[%s] tun write: %v", r.name, err)
 	}

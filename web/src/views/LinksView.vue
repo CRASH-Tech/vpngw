@@ -89,10 +89,10 @@ async function join() {
 // --- by hand ---
 const editing = ref<string | null>(null) // name of the link changed; '' a new one
 const advanced = ref(false)
-const empty = (): LinkForm & { name: string } => ({ name: '', public_key: '', endpoint: '', transport: '', psk: '', keepalive: 0, disabled: false })
+const empty = (): LinkForm & { name: string } => ({ name: '', public_key: '', endpoint: '', transport: '', keepalive: 0, disabled: false })
 const form = ref(empty())
 function edit(l: Link) {
-  form.value = { name: l.name, public_key: l.public_key, endpoint: l.endpoint ?? '', transport: l.transport ?? '', psk: '', keepalive: l.keepalive ?? 0, disabled: !!l.disabled }
+  form.value = { name: l.name, public_key: l.public_key, endpoint: l.endpoint ?? '', transport: l.transport ?? '', keepalive: l.keepalive ?? 0, disabled: !!l.disabled }
   editing.value = l.name
   advanced.value = true
   setTimeout(() => document.getElementById('by-hand')?.scrollIntoView({ behavior: 'smooth' }))
@@ -166,7 +166,7 @@ const since = (t?: string) => (t ? duration(Date.now() - Date.parse(t)) : '')
               <span
                 v-else-if="l.source === 'auto'"
                 class="chip ml-1"
-                title="Made by itself: every node of the mesh links with every other (TUNNEL_AUTO_LINKS), so no node depends on the one it joined through. Its address follows the node's record."
+                title="Made by itself: every node of the mesh links with every other, so no node depends on the one it joined through. Its address follows the node's record."
                 >auto</span
               >
               <p class="font-mono text-xs text-slate-500">{{ l.iface }}{{ l.mtu ? ` · mtu ${l.mtu}` : '' }}</p>
@@ -349,8 +349,8 @@ const since = (t?: string) => (t ? duration(Date.now() - Date.parse(t)) : '')
     <details id="by-hand" class="card mt-4 p-4" :open="advanced" @toggle="advanced = ($event.target as HTMLDetailsElement).open">
       <summary class="cursor-pointer text-sm font-semibold">Advanced: a link by hand</summary>
       <p class="mt-2 mb-3 text-sm text-slate-500">
-        A join string sets up keys and the PSK by itself; by hand both sides need each other's public key, and the PSK must match (TUNNEL_PSK by default).
-        Links can also be declared in the environment: TUNNEL_PEER_&lt;NAME&gt;_PUBLIC_KEY, _ENDPOINT, _TRANSPORT, _PSK, _KEEPALIVE, _DISABLED.
+        A join string sets up the keys by itself; by hand both sides need each other's public key (the link's PSK both derive from the two keys).
+        Links can also be declared in the environment: TUNNEL_PEER_&lt;NAME&gt;_PUBLIC_KEY, _ENDPOINT, _TRANSPORT, _KEEPALIVE, _DISABLED.
       </p>
       <p v-if="editing && d.links.find((l) => l.name === editing)?.source === 'auto'" class="mb-3 text-sm text-amber-700 dark:text-amber-400">
         {{ editing }} was linked by itself. Saved here, the link is one set by hand: it keeps its key and no longer follows the address the node announces.
@@ -376,10 +376,6 @@ const since = (t?: string) => (t ? duration(Date.now() - Date.parse(t)) : '')
             <option value="">node default ({{ d.default_transport }})</option>
             <option v-for="t in d.transports" :key="t" :value="t">{{ t }}</option>
           </select>
-        </label>
-        <label class="field">
-          <span class="font-medium">PSK</span>
-          <input v-model="form.psk" class="input" type="password" autocomplete="new-password" :placeholder="editing ? 'keep the current one' : 'TUNNEL_PSK'" />
         </label>
         <label class="field">
           <span class="font-medium">Keepalive, seconds</span>

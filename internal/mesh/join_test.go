@@ -48,7 +48,6 @@ type inviter struct {
 	mu      sync.Mutex
 	invite  keys.PublicKey
 	used    string // key of the node that joined
-	psk     string
 	refuse  string
 	n       *Node
 	joinees []PeerConfig
@@ -64,7 +63,7 @@ func (iv *inviter) onJoin(invite keys.PublicKey, req JoinRequest, ver int) *Join
 	case iv.refuse != "":
 		return &JoinAnswer{Error: iv.refuse}
 	case iv.used == req.Key:
-		return &JoinAnswer{Name: "A", PSK: iv.psk}
+		return &JoinAnswer{Name: "A"}
 	case iv.used != "":
 		return &JoinAnswer{Error: "the invitation has been used already"}
 	}
@@ -72,12 +71,12 @@ func (iv *inviter) onJoin(invite keys.PublicKey, req JoinRequest, ver int) *Join
 	if err != nil || ver != ProtocolVersion {
 		return &JoinAnswer{Error: "bad request"}
 	}
-	iv.used, iv.psk = req.Key, "joined-psk"
-	iv.joinees = append(iv.joinees, PeerConfig{Name: req.Name, PublicKey: pub, PSK: DerivePSK(iv.psk), Interface: IfaceName(req.Name)})
+	iv.used = req.Key
+	iv.joinees = append(iv.joinees, PeerConfig{Name: req.Name, PublicKey: pub, Interface: IfaceName(req.Name)})
 	if err := iv.n.SetPeers(iv.joinees); err != nil {
 		return &JoinAnswer{Error: err.Error()}
 	}
-	return &JoinAnswer{Name: "A", PSK: iv.psk}
+	return &JoinAnswer{Name: "A"}
 }
 
 func TestJoin(t *testing.T) {
@@ -97,16 +96,16 @@ func TestJoin(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			opts := JoinOptions{Request: JoinRequest{Key: kb.Public().String(), Name: "B"}, Wait: 400 * time.Millisecond, TLSInsecure: true}
+			opts := JoinOptions{Request: JoinRequest{Key: kb.Public().String(), Name: "B"}, Wait: 400 * time.Millisecond}
 			ans, err := Join(context.Background(), parsed, opts)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if ans.Name != "A" || ans.PSK != "joined-psk" {
+			if ans.Name != "A" {
 				t.Fatalf("answer %+v", ans)
 			}
 			// A lost answer: asking again gets the same one.
-			if again, err := Join(context.Background(), parsed, opts); err != nil || again.PSK != ans.PSK {
+			if again, err := Join(context.Background(), parsed, opts); err != nil || again.Name != ans.Name {
 				t.Fatalf("again: %+v, %v", again, err)
 			}
 			// Another node with the same string is turned down, with the reason.
@@ -116,9 +115,9 @@ func TestJoin(t *testing.T) {
 			if _, err := Join(context.Background(), parsed, other); !errors.As(err, &refused) || !strings.Contains(err.Error(), "used already") {
 				t.Fatalf("second node: %v", err)
 			}
-			// B links with its own key and the PSK it was given.
+			// B links with its own key; the PSK both derive from the keys.
 			b := runNode(t, "B", "10.255.0.2/32", kb, nil,
-				[]PeerConfig{{Name: "A", PublicKey: ka.Public(), PSK: DerivePSK(ans.PSK), Interface: "gp-a", Endpoints: parsed.Endpoints, TLSInsecure: true}}, nil)
+				[]PeerConfig{{Name: "A", PublicKey: ka.Public(), Interface: "gp-a", Endpoints: parsed.Endpoints}}, nil)
 			expectPacket(t, b.devs.get(t, "gp-a"), a.devs.get(t, "gp-b"), "b to a")
 			expectPacket(t, a.devs.get(t, "gp-b"), b.devs.get(t, "gp-a"), "a to b")
 			// A join session is no link: A has only B's real one.

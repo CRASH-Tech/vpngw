@@ -1,6 +1,6 @@
-// Package nat is a small userspace source NAT (NAPT) for IPv4, used per peer
-// (GOPROXY_PEER_<NAME>_NAT): packets from clients sent to the peer leave with
-// the node's own address and a translated port, and the peer's replies are
+// Package nat is a small userspace source NAT (NAPT) for IPv4, used towards
+// every other node of the mesh: packets from clients sent to it leave with
+// the node's own address and a translated port, and its replies are
 // translated back. TCP and UDP are mapped by port, ICMP echo by identifier;
 // ICMP errors about a mapped flow are translated too, embedded header
 // included, so path-MTU discovery keeps working for the clients.

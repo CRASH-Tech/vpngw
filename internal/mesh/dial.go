@@ -138,13 +138,13 @@ func (e handshakeError) Unwrap() error { return e.err }
 // connect opens the transport to ep and runs the initiator handshake.
 func (n *Node) connect(p *peer, pc *PeerConfig, ep Endpoint) (noise.Tunnel, *serverHello, error) {
 	hello := newClientHello(n.cfg.Name, n.cfg.MTU, nil)
-	return handshake(ep, n.cfg.PrivateKey, p.pub, p.psk, hello, n.cfg.FwMark, n.cfg.HandshakeWait, pc.SNI, pc.TLSInsecure)
+	return handshake(ep, n.cfg.PrivateKey, p.pub, p.psk, hello, n.cfg.FwMark, n.cfg.HandshakeWait, pc.SNI)
 }
 
 // handshake opens the transport to ep and runs the initiator handshake with
 // static as our key: the node's own, or a join key.
 func handshake(ep Endpoint, static keys.PrivateKey, remote keys.PublicKey, psk [32]byte, hello []byte, fwmark int, wait time.Duration,
-	sni string, tlsInsecure bool) (noise.Tunnel, *serverHello, error) {
+	sni string) (noise.Tunnel, *serverHello, error) {
 	var conn net.Conn
 	var err error
 	switch ep.Transport {
@@ -153,7 +153,7 @@ func handshake(ep Endpoint, static keys.PrivateKey, remote keys.PublicKey, psk [
 	case AEAD:
 		conn, err = transport.NewTCPClient(fwmark).Dial(ep.Addr)
 	case TLS:
-		conn, err = transport.NewTLSClient(sni, tlsInsecure, fwmark).Dial(ep.Addr)
+		conn, err = transport.NewTLSClient(sni, fwmark).Dial(ep.Addr)
 	}
 	if err != nil {
 		return nil, nil, err

@@ -16,7 +16,7 @@ import (
 func TestRekeyOverTheLink(t *testing.T) {
 	ka, kb := genKey(t), genKey(t)
 	bAddr := freePort(t, "udp")
-	bPeers := []PeerConfig{{Name: "A", PublicKey: ka.Public(), PSK: DerivePSK("s"), Interface: "gp-a"}}
+	bPeers := []PeerConfig{{Name: "A", PublicKey: ka.Public(), Interface: "gp-a"}}
 	stored := make(chan keys.PublicKey, 1)
 	// Set by the test, read by B's handler: the link orders them, which the
 	// race detector cannot see.
@@ -36,14 +36,14 @@ func TestRekeyOverTheLink(t *testing.T) {
 			}
 			return "", func() {
 				if apply {
-					_ = n.SetPeers([]PeerConfig{{Name: "A", PublicKey: next, PSK: DerivePSK("s"), Interface: "gp-a"}})
+					_ = n.SetPeers([]PeerConfig{{Name: "A", PublicKey: next, Interface: "gp-a"}})
 					stored <- next
 				}
 			}
 		}
 	})
 	aPeers := []PeerConfig{
-		{Name: "B", PublicKey: kb.Public(), PSK: DerivePSK("s"), Interface: "gp-b", Endpoints: []Endpoint{{UDP, bAddr}}},
+		{Name: "B", PublicKey: kb.Public(), Interface: "gp-b", Endpoints: []Endpoint{{UDP, bAddr}}},
 		{Name: "C", PublicKey: genKey(t).Public(), Interface: "gp-c"}, // connects to A: never does
 	}
 	a := runNode(t, "A", "10.255.250.1/32", ka, nil, aPeers, nil)

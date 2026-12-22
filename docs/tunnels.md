@@ -238,7 +238,7 @@ new key by itself, and lists the ones that do not: those without a link now
 in their environment (`TUNNEL_PEER_<NAME>_PUBLIC_KEY` there). Confirmed, the
 new public key goes to the neighbours over their links (the Noise session
 proves who sends it), they store it, and the node restarts with it; the
-overlay address, the PSKs and the path MTUs stay. For an hour its record
+overlay address and the path MTUs stay. For an hour its record
 names the old key, so the other nodes drop the old record at once. To
 manage keys yourself, set `TUNNEL_PRIVATE_KEY` (`docker run --rm
 vpngw:latest keypair` prints a pair).
@@ -271,8 +271,9 @@ is copied between the two:
    that node at another address. It is kept as the link's address.
 
 The new node connects to the inviting one with the string's one-time key;
-in that handshake it tells its name, public key and overlay address, and
-gets a fresh PSK for the link. The inviting node stores it as a neighbour
+in that handshake it tells its name, public key and overlay address. The
+link's PSK both derive from the two node keys, as for every link, so no
+secret is sent. The inviting node stores it as a neighbour
 that connects to it, the new node stores the inviting one with the peer address
 (the string's, or the one given); then they link like any neighbours, and what each offers is
 announced in the mesh.
@@ -298,12 +299,11 @@ announced in the mesh.
 One join is enough: a node joined to any node of the mesh **links with
 every other node by itself**, and they with it, so no node is a single
 point of failure — not even the one everybody joined through. Every node
-announces in its record that it does so (`TUNNEL_AUTO_LINKS`, on by
-default) and where it is reached (`TUNNEL_PUBLIC_ENDPOINTS`, or
+announces in its record that it does so and where it is reached (`TUNNEL_PUBLIC_ENDPOINTS`, or
 `VPN_HOSTNAME` with the `TUNNEL_LISTEN` ports). A node that sees another
 such node reachable in the mesh stores a link to it (*Mesh → Links*, marked
-**auto**): to the addresses of its record, with a PSK derived from the two
-node keys, so the other end, doing the same, accepts it at once and
+**auto**): to the addresses of its record; the PSK of every link is
+derived from the two node keys, so the other end, doing the same, accepts it at once and
 nothing secret is sent anywhere. The links are kept in the database: when
 the node everybody joined through goes down, or a node restarts while it
 is down, the others still reach each other directly.
@@ -320,14 +320,12 @@ is down, the others still reach each other directly.
 - *Disable* keeps two nodes apart (the link stays, disabled, and is not
   made again). *Delete* works once the node has left the mesh (no longer
   reachable); before that the link would come back, and the panel says so.
-  *Edit* makes it a link set by hand: it keeps its PSK and no longer
-  follows the record.
+  *Edit* makes it a link set by hand: it no longer follows the record.
 - Nodes of older versions announce nothing: they keep the links they have
   and get no new ones, and nothing changes for them. A mesh can be updated
   node by node; each updated node links with the updated ones.
-- `TUNNEL_AUTO_LINKS=false` makes a node take part in none of this (a
-  site that may only talk to its hub): it keeps the links made by joining
-  or by hand, and the other nodes link with it only that way.
+- Keeping two nodes apart is *Disable* on the link (above); a firewall
+  rule does the same for a whole site.
 
 ## Map
 
@@ -384,15 +382,12 @@ GEOIP_DB=                         # optional: an mmdb file or https URL for coun
 TUNNEL_EXPORTS="10.20.0.0/16 0.0.0.0/0"   # what this node offers; 0.0.0.0/0 = internet exit
 TUNNEL_EXPORT_ACL=                # nodes that may use it; empty = all
 TUNNEL_PRIVATE_KEY=...            # optional; generated and kept encrypted when empty
-TUNNEL_PSK=...                    # default PSK
 TUNNEL_TRANSPORT=udp              # udp | aead | tls, for addresses written without one
 TUNNEL_MTU=1320                   # see "MTU" below
 TUNNEL_LISTEN=0.0.0.0:444         # default; where neighbours connect to us; several: 0.0.0.0:444, tls://0.0.0.0:8444; off: connect out only
 TUNNEL_PUBLIC_ENDPOINTS=...       # optional: how others reach us (default: VPN_HOSTNAME with the TUNNEL_LISTEN ports); suggested for join strings
 TUNNEL_JOIN=vpngw-join:...        # optional: join the mesh through another node on start (see "Joining")
-TUNNEL_AUTO_LINKS=true            # default; link with every node of the mesh by itself (see "Every node with every other")
 TUNNEL_ADDRESS=                   # optional: overlay address (default 10.255.x.y from the key, kept, moved on a clash)
-TUNNEL_DEAD_AFTER=5s              # a link answering no probe this long is dropped and dialled again
 TUNNEL_TRANSIT_SOURCES=...        # optional: local hosts that use this node as gateway
 ROUTED_SOURCES=...                # optional: sources that reach this node's networks untranslated (see "Routed sources")
 TUNNEL_POLICY="0.0.0.0/0 balance lat nl; 192.168.1.0/24 pin office-a"   # optional: exit rules (see "Exits")
@@ -407,9 +402,11 @@ TUNNEL_PEER_OFFICE_PUBLIC_KEY=<public key of the node>
 ```
 
 Less common, per link: `_TRANSPORT` (for addresses written without one),
-`_PSK`, `_KEEPALIVE`, `_DISABLED`. Name links like the node they lead to
+`_KEEPALIVE`, `_DISABLED`. No PSK is configured: every link's PSK is
+derived from the two node keys, and tls endpoints are not checked (the
+node keys authenticate the link; TLS only makes it look like HTTPS). Name links like the node they lead to
 (its `NODE_NAME`). The settings of the time before the mesh
-(`TUNNEL_PEER_<NAME>_SUBNETS`, `_EXIT`, `_ALLOW`, `_ADDRESS`, `_NAT`) are
+(`TUNNEL_PEER_<NAME>_SUBNETS`, `_EXIT`, `_ALLOW`, `_ADDRESS`, `_NAT`, `_PSK`) are
 refused at startup with what replaced them: each node exports its networks
 itself.
 
@@ -485,8 +482,7 @@ jitter, so they do not form a fixed heartbeat):
   5 % of the probes over the last 30 s or stopped answering for a few
   seconds; *down* with the reason; *waiting* for a site that connects to us.
   RTT and loss are shown for the session in use.
-- **Dead links.** A tunnel that answers no probe for `TUNNEL_DEAD_AFTER`
-  (5 s) is dropped and dialled again. When the host learns at once that the
+- **Dead links.** A tunnel that answers no probe for 5 s is dropped and dialled again. When the host learns at once that the
   site is gone (ICMP port unreachable), the link goes down immediately.
 - **Several addresses.** A site may have several endpoints, each with its
   transport (`host:port, tls://host2:8444`), e.g. through two ISPs or with
@@ -498,8 +494,8 @@ jitter, so they do not form a fixed heartbeat):
   resolve; nothing listens on the port (ICMP); no route; *no answer* (the
   site does not know this node's key or has another key itself, or a
   firewall drops the traffic); the site closed the connection in the
-  handshake (TCP transports: unknown key); *PSK mismatch* (the site knows our
-  key but uses another PSK); TLS errors; probes no longer answered.
+  handshake (TCP transports: unknown key); TLS errors; probes no longer
+  answered.
 - **Refused connections**, as the listening side sees them, are listed in
   *Tunnels* with the address they came from: *unknown key* (with the key, and
   a button to add it as a site) or *not for this node's key* (the other side

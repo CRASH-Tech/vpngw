@@ -7,14 +7,14 @@ import (
 	"vpngw/internal/mesh/keys"
 )
 
-func TestAutoPSKSymmetric(t *testing.T) {
+func TestLinkPSKSymmetric(t *testing.T) {
 	a, b, c := genKey(t), genKey(t), genKey(t)
-	ab, err := AutoPSK(a, b.Public())
+	ab, err := LinkPSK(a, b.Public())
 	if err != nil {
 		t.Fatal(err)
 	}
-	ba, _ := AutoPSK(b, a.Public())
-	ac, _ := AutoPSK(a, c.Public())
+	ba, _ := LinkPSK(b, a.Public())
+	ac, _ := LinkPSK(a, c.Public())
 	if ab != ba {
 		t.Fatal("the two ends derive different PSKs")
 	}
@@ -72,10 +72,6 @@ func TestStarBecomesMesh(t *testing.T) {
 			}
 			s := nodeStatus(m.Node, o.name)
 			pub, _ := keys.ParsePublicKey(s.Key)
-			psk, err := AutoPSK(m.key, pub)
-			if err != nil {
-				t.Fatal(err)
-			}
 			eps, err := ParseEndpoints(s.Public[0], UDP)
 			if err != nil {
 				t.Fatal(err)
@@ -86,7 +82,7 @@ func TestStarBecomesMesh(t *testing.T) {
 			case m == c && o == a:
 				eps = nil // and C has none for A
 			}
-			peers = append(peers, PeerConfig{Name: o.name, PublicKey: pub, PSK: psk, Endpoints: eps})
+			peers = append(peers, PeerConfig{Name: o.name, PublicKey: pub, Endpoints: eps})
 		}
 		if err := m.SetPeers(peers); err != nil {
 			t.Fatal(err)

@@ -62,30 +62,29 @@ func TestMeshSelfAndNodes(t *testing.T) {
 func TestMeshLinksKeepSecrets(t *testing.T) {
 	s := withMesh(t)
 	k, _ := keys.GeneratePrivateKey()
-	link := apiLinkForm{PublicKey: k.Public().String(), Endpoint: "dc1.example.com:444", PSK: "very-secret-psk"}
+	link := apiLinkForm{PublicKey: k.Public().String(), Endpoint: "dc1.example.com:444"}
 	if code, body := s.send("PUT", "/api/mesh/links/dc1", "", link); code != http.StatusForbidden {
 		t.Fatalf("a change without CSRF: %d %s", code, body)
 	}
 	if code, body := s.send("PUT", "/api/mesh/links/dc1", s.csrf, link); code != http.StatusOK {
 		t.Fatalf("save: %d %s", code, body)
 	}
-	// Saved again without a PSK: the old one stays.
-	link.PSK = ""
+	// Saved again with a change.
 	link.Keepalive = 25
 	if code, body := s.send("PUT", "/api/mesh/links/dc1", s.csrf, link); code != http.StatusOK {
 		t.Fatalf("save again: %d %s", code, body)
 	}
 	code, body := s.send("GET", "/api/mesh/links", "", nil)
-	if code != http.StatusOK || strings.Contains(body, "very-secret-psk") {
+	if code != http.StatusOK {
 		t.Fatalf("links: %d %s", code, body)
 	}
 	var links apiLinks
 	_ = json.Unmarshal([]byte(body), &links)
-	if len(links.Links) != 1 || !links.Links[0].PSKSet || links.Links[0].Keepalive != 25 || links.Links[0].Iface == "" {
+	if len(links.Links) != 1 || links.Links[0].Keepalive != 25 || links.Links[0].Iface == "" {
 		t.Fatalf("links: %+v", links.Links)
 	}
 	for _, url := range []string{"/api/mesh/self", "/api/mesh/nodes", "/api/mesh/links/dc1/remote"} {
-		if code, body := s.send("GET", url, "", nil); code != http.StatusOK || strings.Contains(body, "very-secret-psk") || strings.Contains(body, "PRIVATE") {
+		if code, body := s.send("GET", url, "", nil); code != http.StatusOK || strings.Contains(body, "PRIVATE") {
 			t.Fatalf("%s: %d %s", url, code, body)
 		}
 	}

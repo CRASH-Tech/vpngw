@@ -90,7 +90,7 @@ func TestInviteAndAnswer(t *testing.T) {
 		t.Errorf("old protocol: %+v", a)
 	}
 	a := ask("site", nodeKey, "10.255.3.3")
-	if a == nil || a.Error != "" || a.Name != "gw" || a.PSK == "" {
+	if a == nil || a.Error != "" || a.Name != "gw" {
 		t.Fatalf("join: %+v", a)
 	}
 	var p Peer
@@ -99,11 +99,11 @@ func TestInviteAndAnswer(t *testing.T) {
 			p = o
 		}
 	}
-	if p.PublicKey != nodeKey || p.PSK != a.PSK || !p.Incoming() || p.Source != "admin" {
+	if p.PublicKey != nodeKey || !p.Incoming() || p.Source != "admin" {
 		t.Fatalf("stored neighbour %+v", p)
 	}
 	// Asked again (the answer was lost): the same answer; anyone else: used.
-	if again := ask("site", nodeKey, ""); again == nil || again.PSK != a.PSK {
+	if again := ask("site", nodeKey, ""); again == nil || again.Error != "" || again.Name != "gw" {
 		t.Errorf("again: %+v", again)
 	}
 	if other := ask("site2", pub(t), ""); other == nil || !strings.Contains(other.Error, "used already (by site)") {

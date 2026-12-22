@@ -18,8 +18,7 @@ import (
 // join key pair whose public half it keeps as a pending invitation. The new
 // node connects with the join key as its static key; message 1 of the
 // handshake carries its own public key and name (a JoinRequest), message 2
-// the answer: the inviting node's name and a fresh PSK for the link, or why
-// it refuses. Both are encrypted and authenticated by the handshake. The new
+// the answer: the inviting node's name, or why it refuses. Both are encrypted and authenticated by the handshake. The new
 // node then links with its own key, as any neighbour.
 
 // InvitationPrefix starts every join string.
@@ -109,11 +108,10 @@ type JoinRequest struct {
 	AddrAuto bool `json:"aa,omitempty"`
 }
 
-// JoinAnswer is the inviting node's answer: its name and the PSK of the
-// link, or Error.
+// JoinAnswer is the inviting node's answer: its name, or Error. The PSK of
+// the link both derive from their keys (LinkPSK).
 type JoinAnswer struct {
 	Name string `json:"name,omitempty"`
-	PSK  string `json:"psk,omitempty"`
 	// Address: the joining node's address is taken in the mesh; it uses
 	// this one, free there, instead.
 	Address string `json:"addr,omitempty"`
@@ -131,11 +129,10 @@ func (e *JoinRefused) Error() string { return e.Node + " refused the join: " + e
 
 // JoinOptions describe the joining node.
 type JoinOptions struct {
-	Request     JoinRequest
-	MTU         int
-	FwMark      int
-	Wait        time.Duration // per attempt (0 = 5s)
-	TLSInsecure bool          // accept a self-signed certificate of a tls endpoint
+	Request JoinRequest
+	MTU     int
+	FwMark  int
+	Wait    time.Duration // per attempt (0 = 5s)
 }
 
 // Join asks the node of the invitation to admit this one. It tries the
@@ -162,7 +159,7 @@ func Join(ctx context.Context, inv Invitation, o JoinOptions) (*JoinAnswer, erro
 				return nil, err
 			}
 			hello := newClientHello(o.Request.Name, o.MTU, &o.Request)
-			sess, sh, err := handshake(ep, inv.JoinKey, inv.Key, [32]byte{}, hello, o.FwMark, o.Wait, "", o.TLSInsecure)
+			sess, sh, err := handshake(ep, inv.JoinKey, inv.Key, [32]byte{}, hello, o.FwMark, o.Wait, "")
 			if err != nil {
 				why := classify(err, ep)
 				if why.Kind == "noanswer" || why.Kind == "rejected" || why.Kind == "psk" {
@@ -179,8 +176,6 @@ func Join(ctx context.Context, inv Invitation, o JoinOptions) (*JoinAnswer, erro
 				return nil, &JoinRefused{Node: inv.Name, Text: "it does not support joining: update vpngw there"}
 			case sh.Join.Error != "":
 				return nil, &JoinRefused{Node: inv.Name, Text: sh.Join.Error}
-			case sh.Join.PSK == "":
-				return nil, &JoinRefused{Node: inv.Name, Text: "it answered without a key for the link"}
 			}
 			return sh.Join, nil
 		}

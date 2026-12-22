@@ -14,7 +14,6 @@ sed -i '/^TUNNEL_PEER_FAKEDC_/d' $ENV
 cat >> $ENV <<EOT
 TUNNEL_PEER_FAKEDC_PUBLIC_KEY=$FAKEPUB
 TUNNEL_PEER_FAKEDC_ENDPOINT=$FAKEIP:5555
-TUNNEL_PEER_FAKEDC_PSK=fakedc-psk
 EOT
 docker compose -f deploy/dev/docker-compose.yml up -d --force-recreate
 until docker exec vpngw vpngw healthcheck >/dev/null 2>&1; do sleep 2; done

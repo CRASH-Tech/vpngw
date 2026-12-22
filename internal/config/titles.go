@@ -45,13 +45,12 @@ var titles = map[string]string{
 
 	"TUNNEL_PRIVATE_KEY": "Node key", "TUNNEL_ADDRESS": "Overlay address", "TUNNEL_EXPORTS": "Exported networks",
 	"TUNNEL_EXPORT_ACL": "Who may use the exports", "ROUTED_SOURCES": "Routed sources", "TUNNEL_LISTEN": "Listen addresses",
-	"TUNNEL_PUBLIC_ENDPOINTS": "Public addresses", "TUNNEL_TRANSPORT": "Default transport", "TUNNEL_AUTO_LINKS": "Link with every node", "TUNNEL_JOIN": "Join string",
-	"TUNNEL_PSK": "Default pre-shared key", "TUNNEL_MTU": "Link MTU", "TUNNEL_DEAD_AFTER": "Link timeout",
-	"TUNNEL_TLS_INSECURE": "Accept self-signed peers", "TUNNEL_TRANSIT_SOURCES": "Routed hosts",
+	"TUNNEL_PUBLIC_ENDPOINTS": "Public addresses", "TUNNEL_TRANSPORT": "Default transport", "TUNNEL_JOIN": "Join string",
+	"TUNNEL_MTU": "Link MTU", "TUNNEL_TRANSIT_SOURCES": "Routed hosts",
 	"TUNNEL_LOCAL_NETWORKS": "Local networks", "TUNNEL_TRANSIT_GATEWAY": "Internet exit of routed hosts",
 	"TUNNEL_TRANSIT_DOMAINS": "Domains of routed hosts", "TUNNEL_TRANSIT_DOMAINS_GATEWAY": "Exit for those domains",
 	"TUNNEL_TRANSIT_DOMAINS_DNS": "DNS for those domains", "TUNNEL_POLICY": "Exit rules",
-	"TUNNEL_FAILBACK_HOLD": "Failback hold", "TUNNEL_LOG_CONNECTIONS": "Log connections",
+	"TUNNEL_FAILBACK_HOLD": "Failback hold",
 
 	"TLS_CERT_FILE": "Certificate file", "TLS_KEY_FILE": "Key file", "ACME_ENABLED": "Let's Encrypt",
 	"ACME_EMAIL": "Let's Encrypt email",

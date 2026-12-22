@@ -16,7 +16,6 @@
 package mesh
 
 import (
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"net"
@@ -148,7 +147,7 @@ type Config struct {
 	Public  []string       // how other nodes reach this one (in the record)
 	Sources Sources        // client and host ranges here, and what reaches this node untranslated
 	// AutoLinks: this node links with every other node of the mesh that
-	// does too, by itself (the record says so; see AutoPSK). The owner
+	// does too, by itself (the record says so). The owner
 	// stores and configures those links.
 	AutoLinks bool
 	MTU       int
@@ -175,8 +174,7 @@ type Config struct {
 	// IfaceName names the TUN of a node from its name; nil = "gp-" + name.
 	IfaceName func(name string) string
 
-	LogConns bool                          // log every connection through the tunnels
-	Logf     func(format string, a ...any) // nil = discard
+	Logf func(format string, a ...any) // nil = discard
 
 	// KnownPathMTU, if set, gives the path MTU found to a neighbour before
 	// (kept from an earlier run; 0 = none): its links start with it, and
@@ -245,18 +243,16 @@ func (c *Config) validate() error {
 
 // PeerConfig is a neighbour: a node this one has a link with.
 type PeerConfig struct {
-	Name        string
-	PublicKey   keys.PublicKey
-	PSK         [32]byte      // see DerivePSK
-	Endpoints   []Endpoint    // tried in order; empty = the neighbour connects to us
-	Interface   string        // its TUN; empty = IfaceName(Name)
-	Interval    time.Duration // cover/keepalive interval (0 = node default)
-	TLSInsecure bool          // accept self-signed certificates of tls endpoints
-	SNI         string        // server name for tls endpoints (empty = the host)
+	Name      string
+	PublicKey keys.PublicKey
+	Endpoints []Endpoint    // tried in order; empty = the neighbour connects to us
+	Interface string        // its TUN; empty = IfaceName(Name)
+	Interval  time.Duration // cover/keepalive interval (0 = node default)
+	SNI       string        // server name for tls endpoints (empty = the host)
 }
 
 // sessionEqual reports whether two configurations of a site can share its
-// sessions: identity, PSK and handed-out address are part of the handshake,
+// sessions: identity and handed-out address are part of the handshake,
 // endpoints and TLS settings of the dialing, the interface lives as long as
 // the peer.
 func sessionEqual(a, b *PeerConfig) bool {
@@ -268,32 +264,15 @@ func sessionEqual(a, b *PeerConfig) bool {
 			return false
 		}
 	}
-	return a.Name == b.Name && a.PublicKey == b.PublicKey && a.PSK == b.PSK &&
-		a.Interface == b.Interface && a.TLSInsecure == b.TLSInsecure && a.SNI == b.SNI
+	return a.Name == b.Name && a.PublicKey == b.PublicKey &&
+		a.Interface == b.Interface && a.SNI == b.SNI
 }
 
-// DerivePSK turns the configured PSK string into a 32-byte key. Empty yields an
-// all-zero PSK (still a valid IKpsk2 key). A 32-byte base64 value is used as-is;
-// anything else is a passphrase hashed with BLAKE2s. The prefix stays
-// "goproxy-psk:" so sites set up before the mesh keep their PSKs.
-func DerivePSK(s string) [32]byte {
-	var out [32]byte
-	if s == "" {
-		return out
-	}
-	if b, err := base64.StdEncoding.DecodeString(s); err == nil && len(b) == 32 {
-		copy(out[:], b)
-		return out
-	}
-	return blake2s.Sum256([]byte("goproxy-psk:" + s))
-}
-
-// AutoPSK is the PSK of a link two nodes made by themselves (both announce
-// automatic links): derived from their keys, so each end computes it alone
-// and nothing secret travels. X25519(a, B) = X25519(b, A); the static keys
-// authenticate the link anyway (Noise IK), the PSK only binds it to the
-// pair.
-func AutoPSK(priv keys.PrivateKey, pub keys.PublicKey) ([32]byte, error) {
+// LinkPSK is the PSK of the link between two nodes: derived from their
+// keys, so each end computes it alone and nothing secret is configured or
+// travels. X25519(a, B) = X25519(b, A); the static keys authenticate the
+// link anyway (Noise IK), the PSK only binds it to the pair.
+func LinkPSK(priv keys.PrivateKey, pub keys.PublicKey) ([32]byte, error) {
 	shared, err := keys.DH(priv, pub)
 	if err != nil {
 		return [32]byte{}, err

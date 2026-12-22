@@ -262,9 +262,9 @@ func TestLinkTransports(t *testing.T) {
 			ka, kb := genKey(t), genKey(t)
 			bAddr := freePort(t, network(tr))
 			b := runNode(t, "B", "10.255.7.1/24", kb, []Endpoint{{tr, bAddr}},
-				[]PeerConfig{{Name: "A", PublicKey: ka.Public(), PSK: DerivePSK("s"), Interface: "gp-a"}}, nil)
+				[]PeerConfig{{Name: "A", PublicKey: ka.Public(), Interface: "gp-a"}}, nil)
 			a := runNode(t, "A", "10.255.250.1/32", ka, nil,
-				[]PeerConfig{{Name: "B", PublicKey: kb.Public(), PSK: DerivePSK("s"), Interface: "gp-b", Endpoints: []Endpoint{{tr, bAddr}}, TLSInsecure: true}}, nil)
+				[]PeerConfig{{Name: "B", PublicKey: kb.Public(), Interface: "gp-b", Endpoints: []Endpoint{{tr, bAddr}}}}, nil)
 			expectPacket(t, a.devs.get(t, "gp-b"), b.devs.get(t, "gp-a"), "a to b")
 			expectPacket(t, b.devs.get(t, "gp-a"), a.devs.get(t, "gp-b"), "b to a")
 			waitFor(t, "probe answers", 3*time.Second, func() bool {
@@ -363,7 +363,10 @@ func fakeSite(t *testing.T, k keys.PrivateKey, ver int) string {
 				}
 			}
 			write := func(b []byte) error { _, err := pc.WriteTo(b, addr); return err }
-			auth := func(keys.PublicKey, []byte) ([32]byte, []byte, bool) { return [32]byte{}, []byte(hello), true }
+			auth := func(pub keys.PublicKey, _ []byte) ([32]byte, []byte, bool) {
+				psk, _ := LinkPSK(k, pub)
+				return psk, []byte(hello), true
+			}
 			if s, _, _, err := noise.RespondPacket(append([]byte(nil), buf[:n]...), k, auth, write); err == nil {
 				ps = s
 			}
@@ -396,21 +399,19 @@ func TestRefusedHandshakes(t *testing.T) {
 		tr       string
 		bPeers   []PeerConfig
 		aPeerKey keys.PublicKey
-		aPSK     string
 		aKind    string // A's reason
 		bReject  string // in B's refusals; "" = none
 		bKey     bool   // the refusal names A's key
 	}{
-		{"unknown key", UDP, nil, kb.Public(), "", "noanswer", "unknown key", true},
-		{"unknown key over aead", AEAD, nil, kb.Public(), "", "rejected", "unknown key", true},
-		{"wrong key for the site", UDP, []PeerConfig{{Name: "A", PublicKey: ka.Public(), Interface: "gp-a"}}, kOther.Public(), "", "noanswer", "not for this node's key", false},
-		{"psk mismatch", UDP, []PeerConfig{{Name: "A", PublicKey: ka.Public(), Interface: "gp-a", PSK: DerivePSK("one")}}, kb.Public(), "two", "psk", "", false},
+		{"unknown key", UDP, nil, kb.Public(), "noanswer", "unknown key", true},
+		{"unknown key over aead", AEAD, nil, kb.Public(), "rejected", "unknown key", true},
+		{"wrong key for the site", UDP, []PeerConfig{{Name: "A", PublicKey: ka.Public(), Interface: "gp-a"}}, kOther.Public(), "noanswer", "not for this node's key", false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			bAddr := freePort(t, network(c.tr))
 			b := runNode(t, "B", "10.255.7.1/24", kb, []Endpoint{{c.tr, bAddr}}, c.bPeers, nil)
-			a := runNode(t, "A", "10.255.250.1/32", ka, nil, []PeerConfig{{Name: "B", PublicKey: c.aPeerKey, PSK: DerivePSK(c.aPSK),
+			a := runNode(t, "A", "10.255.250.1/32", ka, nil, []PeerConfig{{Name: "B", PublicKey: c.aPeerKey,
 				Interface: "gp-b", Endpoints: []Endpoint{{c.tr, bAddr}}}}, nil)
 			waitFor(t, "a reason", 3*time.Second, func() bool {
 				st := peerStatus(a.Node, "B")
@@ -468,7 +469,7 @@ func TestMTUNegotiated(t *testing.T) {
 	}
 }
 
-// Changing what sessions do not depend on keeps them; changing the PSK does not.
+// Changing what sessions do not depend on keeps them.
 func TestSetPeersKeepsSessions(t *testing.T) {
 	ka, kb := genKey(t), genKey(t)
 	bAddr := freePort(t, "udp")
@@ -484,14 +485,6 @@ func TestSetPeersKeepsSessions(t *testing.T) {
 	if st := peerStatus(a.Node, "B"); st.State != StateUp || !st.Links[0].Since.Equal(since) {
 		t.Fatalf("interval change dropped the session: %+v", st)
 	}
-	pc.PSK = DerivePSK("new")
-	if err := a.SetPeers([]PeerConfig{pc}); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "a PSK reason", 3*time.Second, func() bool {
-		st := peerStatus(a.Node, "B")
-		return st.LastError != nil && st.LastError.Kind == "psk"
-	})
 	if err := a.SetPeers([]PeerConfig{pc, pc}); err == nil {
 		t.Fatal("duplicate sites accepted")
 	}

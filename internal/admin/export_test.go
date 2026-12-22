@@ -12,7 +12,7 @@ import (
 func TestExportEnv(t *testing.T) {
 	s := withMesh(t)
 	if err := s.Hooks.Tunnels.Save(tunnels.Peer{Name: "dc1", PublicKey: "Wj9cD3dHQwWnVYnS/9Fm7lNiUrGf3dL0IcyOqYo5tE0=", Endpoint: "dc1.example.com:444, tls://dc1.example.com:8444",
-		PSK: "link-psk-value", Source: "admin"}); err != nil {
+		Source: "admin"}); err != nil {
 		t.Fatal(err)
 	}
 	seven := "7"
@@ -29,19 +29,18 @@ func TestExportEnv(t *testing.T) {
 		"# TUNNEL_PRIVATE_KEY: generated (a secret, left out)",
 		"TUNNEL_PEER_dc1_PUBLIC_KEY=Wj9cD3dHQwWnVYnS/9Fm7lNiUrGf3dL0IcyOqYo5tE0=",
 		"TUNNEL_PEER_dc1_ENDPOINT='dc1.example.com:444, tls://dc1.example.com:8444'",
-		"# TUNNEL_PEER_dc1_PSK: set (a secret, left out)",
 		"# TUNNEL_ADDRESS: automatic (10.255.",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("no %q in\n%s", want, body)
 		}
 	}
-	if strings.Contains(body, "link-psk-value") || strings.Contains(body, "emergency-pass") || strings.Contains(body, "VPN_POOLS=") {
+	if strings.Contains(body, "PSK") || strings.Contains(body, "emergency-pass") || strings.Contains(body, "VPN_POOLS=") {
 		t.Fatalf("a secret or a default in the export:\n%s", body)
 	}
 	// With secrets: a recent sign-in (withMesh signed in a minute ago).
 	code, body = s.send("GET", "/api/settings/export?secrets=1", "", nil)
-	if code != http.StatusOK || !strings.Contains(body, "TUNNEL_PEER_dc1_PSK=link-psk-value") || !strings.Contains(body, "TUNNEL_PRIVATE_KEY=") {
+	if code != http.StatusOK || !strings.Contains(body, "TUNNEL_PRIVATE_KEY=") {
 		t.Fatalf("export with secrets: %d\n%s", code, body)
 	}
 	old := testSignedIn(t, 24*time.Hour)

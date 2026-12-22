@@ -53,14 +53,13 @@ PUB_A=$(echo "$KEY_A" | docker run --rm -i vpngw:latest pubkey)
 PUB_B=$(echo "$KEY_B" | docker run --rm -i vpngw:latest pubkey)
 PUB_C=$(echo "$KEY_C" | docker run --rm -i vpngw:latest pubkey)
 PUB_D=$(echo "$KEY_D" | docker run --rm -i vpngw:latest pubkey)
-PSK=sites-test-psk
 
 node() { # name ip lan lan-ip env... (lan "-": none)
   name=$1 ip=$2 lan=$3 lanip=$4; shift 4
   docker create --rm --name $P-$name --network $P-wan --ip $ip --cap-add NET_ADMIN --device /dev/net/tun \
     --sysctl net.ipv4.ip_forward=1 --sysctl net.ipv4.conf.all.rp_filter=2 \
     -e PORTAL_HOSTNAME=$name.example.com -e EMERGENCY_USER=admin -e EMERGENCY_PASS=admin-pass \
-    -e TUNNEL_PSK=$PSK -e TUNNEL_MTU=1260 "$@" vpngw:latest >/dev/null
+    -e TUNNEL_MTU=1260 "$@" vpngw:latest >/dev/null
   [ "$lan" = - ] || docker network connect --ip $lanip $P-$lan $P-$name
   docker start $P-$name >/dev/null
 }
@@ -181,7 +180,7 @@ check "failback to C after the hold (another ${i}s)" "[ $fb = 0 ] && [ $i -ge 10
 # A site A does not know: refused, and A shows its key.
 docker run -d --rm --name $P-d --network $P-wan --ip 172.31.240.40 --cap-add NET_ADMIN --device /dev/net/tun \
   -e PORTAL_HOSTNAME=d.example.com -e EMERGENCY_USER=admin -e EMERGENCY_PASS=admin-pass \
-  -e NODE_NAME=SITED -e TUNNEL_PSK=$PSK -e TUNNEL_PRIVATE_KEY=$KEY_D -e TUNNEL_PEER_SITEA_PUBLIC_KEY=$PUB_A -e TUNNEL_PEER_SITEA_ENDPOINT=172.31.240.10:444 \
+  -e NODE_NAME=SITED -e TUNNEL_PRIVATE_KEY=$KEY_D -e TUNNEL_PEER_SITEA_PUBLIC_KEY=$PUB_A -e TUNNEL_PEER_SITEA_ENDPOINT=172.31.240.10:444 \
   vpngw:latest >/dev/null
 sleep 10
 check "A refused the unknown site D and names its key" "docker logs $P-a 2>&1 | grep -q 'refused udp from 172.31.240.40: unknown key.*$PUB_D'"

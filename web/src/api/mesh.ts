@@ -322,7 +322,6 @@ export interface Link {
   public_key: string
   endpoint?: string
   transport?: string
-  psk_set: boolean
   keepalive?: number
   disabled?: boolean
   source: 'admin' | 'auto' | 'env' // auto: linked by itself, every node of the mesh with every other
@@ -388,7 +387,6 @@ export interface LinkForm {
   public_key: string
   endpoint: string
   transport: string
-  psk: string
   keepalive: number
   disabled: boolean
 }

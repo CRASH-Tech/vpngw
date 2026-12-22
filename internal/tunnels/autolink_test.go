@@ -59,8 +59,7 @@ func TestAutoPlan(t *testing.T) {
 	}
 }
 
-// The manager stores the links, keeps them (with the derived PSK for the
-// node), follows a renamed node, and a deleted one would come back.
+// The manager stores the links, keeps them, follows a renamed node, and a deleted one would come back.
 func TestAutoLink(t *testing.T) {
 	m := newManager(t)
 	k, _ := keys.GeneratePrivateKey()
@@ -73,11 +72,8 @@ func TestAutoLink(t *testing.T) {
 	if len(ps) != 1 || ps[0].Name != "dc1" || ps[0].Source != sourceAuto || ps[0].Endpoint != "udp://dc1.example.com:444" {
 		t.Fatalf("peers %+v", ps)
 	}
-	mp := m.meshPeers(ps)
-	mine, _ := keys.ParsePrivateKey(must(m.NodeKey()))
-	want, _ := mesh.AutoPSK(k, mine.Public())
-	if len(mp) != 1 || mp[0].PSK != want {
-		t.Fatal("the link's PSK is not the one the other end derives")
+	if mp := m.meshPeers(ps); len(mp) != 1 || mp[0].PublicKey.String() != other.Key {
+		t.Fatalf("mesh peers %+v", mp)
 	}
 	if !m.Relinks(ps[0]) {
 		t.Fatal("a deleted automatic link of a node in the mesh comes back")
@@ -100,14 +96,6 @@ func TestAutoLink(t *testing.T) {
 	m.autoLink()
 	if ps = m.Peers(); !ps[0].Disabled || ps[0].Source != sourceAuto {
 		t.Fatalf("disabled link %+v", ps[0])
-	}
-
-	// Off: nothing is made.
-	m2 := newManager(t, "TUNNEL_AUTO_LINKS", "false")
-	m2.nodes = m.nodes
-	m2.autoLink()
-	if len(m2.Peers()) != 0 {
-		t.Fatal("automatic links made while off")
 	}
 }
 

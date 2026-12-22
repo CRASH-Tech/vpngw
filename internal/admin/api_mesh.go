@@ -516,7 +516,6 @@ type apiLink struct {
 	PublicKey   string            `json:"public_key"`
 	Endpoint    string            `json:"endpoint,omitempty"` // "": it connects to us
 	Transport   string            `json:"transport,omitempty"`
-	PSKSet      bool              `json:"psk_set"` // its own PSK, else TUNNEL_PSK or the one from joining
 	Keepalive   int               `json:"keepalive,omitempty"`
 	Disabled    bool              `json:"disabled,omitempty"`
 	Source      string            `json:"source"` // admin (panel, join), auto (linked by itself) or env
@@ -620,7 +619,7 @@ func (a *Admin) linksState() apiLinks {
 	}
 	for _, p := range st.Peers {
 		lv := p.Live
-		l := apiLink{Name: p.Name, PublicKey: p.PublicKey, Endpoint: p.Endpoint, Transport: p.Transport, PSKSet: p.PSK != "",
+		l := apiLink{Name: p.Name, PublicKey: p.PublicKey, Endpoint: p.Endpoint, Transport: p.Transport,
 			Keepalive: p.Keepalive, Disabled: p.Disabled, Source: p.Source, Iface: p.Interface(), State: p.State, Connected: p.Connected,
 			From: p.From, InterfaceUp: lv.InterfaceUp, MTU: lv.MTU, LastUp: lv.LastUp, DownSince: lv.DownSince, Reconnects: lv.Reconnects,
 			LastError: reason(lv.LastError), Endpoints: []apiLinkEndpoint{}, Rx: lv.RxBytes, Tx: lv.TxBytes}
@@ -658,12 +657,10 @@ func (a *Admin) linksState() apiLinks {
 }
 
 // apiLinkForm adds or changes a link by hand (PUT /api/mesh/links/{name}).
-// PSK "" keeps the saved one of an existing link.
 type apiLinkForm struct {
 	PublicKey string `json:"public_key"`
 	Endpoint  string `json:"endpoint"`
 	Transport string `json:"transport"`
-	PSK       string `json:"psk"`
 	Keepalive int    `json:"keepalive"`
 	Disabled  bool   `json:"disabled"`
 }
@@ -680,27 +677,16 @@ func (a *Admin) apiSaveLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := tunnels.Peer{Name: name, PublicKey: strings.TrimSpace(in.PublicKey), Endpoint: strings.TrimSpace(in.Endpoint), Transport: in.Transport,
-		PSK: in.PSK, Keepalive: in.Keepalive, Disabled: in.Disabled, Source: "admin"}
+		Keepalive: in.Keepalive, Disabled: in.Disabled, Source: "admin"}
 	old, exists := findPeer(t, name)
 	if exists {
 		if old.Source == "env" {
 			apiError(w, http.StatusConflict, "link "+old.Name+" is set in the environment (TUNNEL_PEER_*) and cannot be changed here")
 			return
 		}
+		// Changed by hand, an automatic link is one like those made by
+		// joining: it no longer follows the node's record.
 		p.Name = old.Name
-		if p.PSK == "" {
-			p.PSK = old.PSK
-		}
-		if old.Source == "auto" && p.PSK == "" {
-			// Changed by hand it is a link like one made by joining: it keeps
-			// its PSK and no longer follows the node's record.
-			psk, err := t.AutoPSK(old.PublicKey)
-			if err != nil {
-				apiError(w, http.StatusInternalServerError, err.Error())
-				return
-			}
-			p.PSK = psk
-		}
 	}
 	if err := t.Validate(p); err != nil {
 		apiError(w, http.StatusUnprocessableEntity, "link not saved: "+err.Error())

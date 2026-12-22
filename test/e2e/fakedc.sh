@@ -22,7 +22,7 @@ up)
   docker create --rm --name $NAME --cap-add NET_ADMIN --device /dev/net/tun \
     --sysctl net.ipv4.ip_forward=1 --sysctl net.ipv4.conf.all.rp_filter=2 \
     -e PORTAL_HOSTNAME=fakedc.example.com -e NODE_NAME=FAKEDC -e EMERGENCY_USER=admin -e EMERGENCY_PASS=fakedc-admin \
-    -e TUNNEL_PRIVATE_KEY="$KEY" -e TUNNEL_LISTEN=0.0.0.0:5555 -e TUNNEL_PSK=fakedc-psk -e TUNNEL_MTU=1260 \
+    -e TUNNEL_PRIVATE_KEY="$KEY" -e TUNNEL_LISTEN=0.0.0.0:5555 -e TUNNEL_MTU=1260 \
     -e "TUNNEL_EXPORTS=10.4.0.0/16 0.0.0.0/0" -e TUNNEL_PEER_VPNGW_PUBLIC_KEY="$2" vpngw:latest >/dev/null
   docker network connect --ip 10.4.254.1 $LAN $NAME
   docker start $NAME >/dev/null
