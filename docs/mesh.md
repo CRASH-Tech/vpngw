@@ -86,7 +86,8 @@ means upgrading every node.
 
 ## Joining
 
-On node A (*Mesh → Links → Invite a node*, or `vpngw invite [ttl]`):
+On node A (*Mesh → Links → Invite a node*, reached by *Add node* on
+Nodes, Links and Map, or `vpngw invite [ttl]`):
 A creates a one-time join key pair, valid for one hour by default (at most
 a week), keeps its public half as a pending invitation and prints:
 

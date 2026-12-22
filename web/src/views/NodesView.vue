@@ -34,6 +34,7 @@ const nets = (n: MeshNode) => n.exports.filter((e) => !isDefault(e.prefix))
     </template>
     <template #actions>
       <RouterLink :to="{ name: 'map' }" class="btn-secondary">Map</RouterLink>
+      <RouterLink :to="{ name: 'links', hash: '#add' }" class="btn-primary">Add node</RouterLink>
     </template>
   </PageHeader>
 

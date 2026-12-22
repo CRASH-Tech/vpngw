@@ -176,6 +176,7 @@ const upCount = computed(() => m.value?.nodes.filter((n) => n.self || n.reachabl
       <label class="flex items-center gap-1.5 text-sm"><input v-model="showNets" type="checkbox" /> Networks</label>
       <label class="flex items-center gap-1.5 text-sm"><input v-model="showUsers" type="checkbox" /> Users</label>
       <RouterLink :to="{ name: 'trace' }" class="btn-secondary">Trace</RouterLink>
+      <RouterLink :to="{ name: 'links', hash: '#add' }" class="btn-primary">Add node</RouterLink>
     </template>
   </PageHeader>
 

@@ -253,7 +253,8 @@ A node that accepts links (every node does, on `0.0.0.0:444` by default:
 invites another one with a
 **join string**; nothing else is copied between the two:
 
-1. On the inviting node: *Mesh → Links → Invite a node* (valid for an
+1. On the inviting node: *Mesh → Links → Invite a node* (the *Add node*
+   button on Nodes, Links and Map leads there; valid for an
    hour, a day or a week), or on its host `docker exec vpngw vpngw invite
    [24h]`. The string is shown once.
 2. On the new node: paste it into *Mesh → Links → Join a mesh*, or run

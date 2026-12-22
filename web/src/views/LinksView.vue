@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import PageHeader from '@/components/PageHeader.vue'
 import StateChip from '@/components/StateChip.vue'
 import CopyButton from '@/components/CopyButton.vue'
@@ -14,6 +15,21 @@ import { usePoll } from '@/lib/live'
 const links = usePoll(() => mesh.links(), 5_000)
 const d = computed<Links | null>(() => links.state.data)
 const up = computed(() => d.value?.links.filter((l) => l.state === 'up' || l.state === 'degraded').length ?? 0)
+
+// --- add a node: the Add node buttons (here, Nodes, Map) lead to #add ---
+const route = useRoute()
+const flash = ref(false)
+async function showAdd() {
+  await nextTick()
+  document.getElementById('add')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  flash.value = true
+  setTimeout(() => (flash.value = false), 1500)
+}
+watch(
+  () => [route.hash, !!d.value] as const,
+  ([hash, loaded]) => void (hash === '#add' && loaded && showAdd()),
+  { immediate: true },
+)
 
 // --- join ---
 const ttl = ref('1h')
@@ -93,6 +109,7 @@ const since = (t?: string) => (t ? duration(Date.now() - Date.parse(t)) : '')
     </template>
     <template #actions>
       <RouterLink :to="{ name: 'map' }" class="btn-secondary">Map</RouterLink>
+      <button v-if="d" type="button" class="btn-primary" @click="showAdd">Add node</button>
     </template>
   </PageHeader>
 
@@ -168,7 +185,7 @@ const since = (t?: string) => (t ? duration(Date.now() - Date.parse(t)) : '')
             </td>
           </tr>
           <tr v-if="!d.links.length">
-            <td colspan="5" class="py-8 text-center text-slate-500">No links yet: join a mesh or invite a node below.</td>
+            <td colspan="5" class="py-8 text-center text-slate-500">No links yet: invite a node or join a mesh below.</td>
           </tr>
         </tbody>
       </table>
@@ -186,8 +203,8 @@ const since = (t?: string) => (t ? duration(Date.now() - Date.parse(t)) : '')
       <pre class="code overflow-x-auto rounded-md bg-slate-50 p-3 dark:bg-slate-800/60">{{ remote.config }}</pre>
     </section>
 
-    <div class="mt-4 grid items-start gap-4 lg:grid-cols-2">
-      <section class="card p-4">
+    <div id="add" class="mt-4 grid scroll-mt-4 items-start gap-4 lg:grid-cols-2">
+      <section class="card p-4 transition-shadow" :class="flash && 'ring-2 ring-accent'">
         <h2 class="mb-1 text-sm font-semibold">Invite a node</h2>
         <p class="mb-3 text-sm text-slate-500">A join string links another vpngw with this node: paste it there (Links → Join a mesh, or TUNNEL_JOIN). It works once; whoever has it can join the mesh until then.</p>
         <template v-if="created">
