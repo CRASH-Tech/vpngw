@@ -301,7 +301,7 @@ panel is at `http://localhost:5173/admin/` and the portal at
 The image is built with or without VPN client installers (build argument
 `CLIENTS`). `make image` includes them when installers lie next to
 `clients/info.txt` (they are not in git); a plain `docker build .` and the
-CI image (`ghcr.io/<owner>/<repo>`, pushed from `main` and `v*` tags) are
+CI image (`ghcr.io/<owner>/<repo>`, pushed from `master` and `v*` tags) are
 built with `CLIENTS=false`, and the portal then shows no client downloads:
 
 ```sh

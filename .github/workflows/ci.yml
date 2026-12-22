@@ -1,7 +1,7 @@
 name: ci
 on:
   push:
-    branches: [main]
+    branches: [master]
     tags: ["v*"]
   pull_request:
 
@@ -33,7 +33,7 @@ jobs:
         run: make chart
 
   # The image without VPN client installers (CLIENTS=false): the portal shows
-  # no client downloads. Pushed to GitHub Container Registry from main and
+  # no client downloads. Pushed to GitHub Container Registry from master and
   # version tags.
   image:
     runs-on: ubuntu-latest
@@ -93,3 +93,39 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
+
+  # The chart as an OCI artifact, oci://ghcr.io/<owner>/charts/vpngw, from a
+  # version tag: the tag v1.2.3 gives the chart 1.2.3 for the image
+  # crashntech/vpngw:v1.2.3 (Docker Hub, built with the clients and pushed by
+  # hand before the tag). Without that image nothing is published.
+  chart-publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, chart]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - name: The image is on Docker Hub
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          repo=$(sed -n 's/^  repository: //p' deploy/k8s/vpngw/values.yaml)
+          code=$(curl -s -o /dev/null -w '%{http_code}' "https://hub.docker.com/v2/repositories/$repo/tags/$TAG")
+          if [ "$code" != 200 ]; then
+            echo "::error::$repo:$TAG is not on Docker Hub ($code): push it, then run this job again"
+            exit 1
+          fi
+      - name: Package and push the chart
+        env:
+          TAG: ${{ github.ref_name }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          owner=$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')
+          echo "$TOKEN" | helm registry login ghcr.io -u "$ACTOR" --password-stdin
+          helm package deploy/k8s/vpngw --version "${TAG#v}" --app-version "$TAG" -d dist
+          helm push "dist/vpngw-${TAG#v}.tgz" "oci://ghcr.io/$owner/charts"

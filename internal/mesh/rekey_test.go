@@ -3,6 +3,7 @@ package mesh
 import (
 	"context"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,23 +18,30 @@ func TestRekeyOverTheLink(t *testing.T) {
 	bAddr := freePort(t, "udp")
 	bPeers := []PeerConfig{{Name: "A", PublicKey: ka.Public(), PSK: DerivePSK("s"), Interface: "gp-a"}}
 	stored := make(chan keys.PublicKey, 1)
-	refuse := ""
-	var b *testNode
-	b = runNode(t, "B", "10.255.7.1/32", kb, []Endpoint{{UDP, bAddr}}, bPeers, nil)
-	b.OnRekey = func(name string, old, next keys.PublicKey, apply bool) (string, func()) {
-		if name != "A" || old != ka.Public() {
-			return "unexpected " + name, nil
-		}
-		if refuse != "" {
-			return refuse, nil
-		}
-		return "", func() {
-			if apply {
-				_ = b.SetPeers([]PeerConfig{{Name: "A", PublicKey: next, PSK: DerivePSK("s"), Interface: "gp-a"}})
-				stored <- next
+	// Set by the test, read by B's handler: the link orders them, which the
+	// race detector cannot see.
+	var refuse atomic.Value
+	refuse.Store("")
+	ds, logs := &devices{}, &logBuf{}
+	cfg := fastConfig("B", kb, "10.255.7.1/32", ds, logs)
+	cfg.Listen, cfg.TLSHost = []Endpoint{{UDP, bAddr}}, "node.example"
+	// The handler is set before the node runs, as tunnels does.
+	b := startNodeWith(t, cfg, bPeers, ds, logs, func(n *Node) {
+		n.OnRekey = func(name string, old, next keys.PublicKey, apply bool) (string, func()) {
+			if name != "A" || old != ka.Public() {
+				return "unexpected " + name, nil
+			}
+			if why := refuse.Load().(string); why != "" {
+				return why, nil
+			}
+			return "", func() {
+				if apply {
+					_ = n.SetPeers([]PeerConfig{{Name: "A", PublicKey: next, PSK: DerivePSK("s"), Interface: "gp-a"}})
+					stored <- next
+				}
 			}
 		}
-	}
+	})
 	aPeers := []PeerConfig{
 		{Name: "B", PublicKey: kb.Public(), PSK: DerivePSK("s"), Interface: "gp-b", Endpoints: []Endpoint{{UDP, bAddr}}},
 		{Name: "C", PublicKey: genKey(t).Public(), Interface: "gp-c"}, // connects to A: never does
@@ -43,12 +51,12 @@ func TestRekeyOverTheLink(t *testing.T) {
 
 	ctx := context.Background()
 	ka2 := genKey(t)
-	refuse = "declared in the environment"
+	refuse.Store("declared in the environment")
 	rs := a.Rekey(ctx, ka2.Public(), false)
-	if len(rs) != 2 || rs[0].Name != "B" || rs[0].OK || rs[0].Why != refuse || rs[1].Name != "C" || !rs[1].Down {
+	if len(rs) != 2 || rs[0].Name != "B" || rs[0].OK || rs[0].Why != "declared in the environment" || rs[1].Name != "C" || !rs[1].Down {
 		t.Fatalf("refused check: %+v", rs)
 	}
-	refuse = ""
+	refuse.Store("")
 	if rs := a.Rekey(ctx, ka2.Public(), false); !rs[0].OK {
 		t.Fatalf("check: %+v", rs)
 	}

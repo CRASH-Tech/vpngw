@@ -9,4 +9,5 @@ version: 0.2.0
 appVersion: v0.2.0
 keywords: [vpn, openvpn, ikev2, anyconnect, mesh]
 sources:
+  - https://github.com/CRASH-Tech/vpngw
   - https://hub.docker.com/r/crashntech/vpngw

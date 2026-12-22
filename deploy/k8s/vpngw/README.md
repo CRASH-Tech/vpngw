@@ -12,8 +12,26 @@ Kubernetes must give the gateway, and what was checked on a cluster, is in
 kubectl create namespace vpngw
 kubectl label namespace vpngw pod-security.kubernetes.io/enforce=privileged
 kubectl -n vpngw create secret tls vpngw-tls --cert=tls.crt --key=tls.key
-helm install vpngw deploy/k8s/vpngw -n vpngw -f my-values.yaml
+helm install vpngw oci://ghcr.io/crash-tech/charts/vpngw --version 0.2.0 \
+  -n vpngw -f my-values.yaml
 ```
+
+The chart is published for every release (the tag `v0.2.0` gives the chart
+`0.2.0` for the image `crashntech/vpngw:v0.2.0`) and every version stays in
+the registry; from a checkout, `helm install vpngw deploy/k8s/vpngw` does the
+same. With Flux (or omni), an OCI `HelmRepository`:
+
+```yaml
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata: { name: vpngw }
+spec:
+  type: oci
+  url: oci://ghcr.io/crash-tech/charts
+```
+
+and the release names `chart: vpngw` with its `version`: it moves to a new
+release only when that changes.
 
 with at least:
 
