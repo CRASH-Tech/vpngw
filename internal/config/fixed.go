@@ -24,6 +24,11 @@ const (
 	// AdminMaxAuthAge: admin changes need a sign-in this recent.
 	AdminMaxAuthAge = 12 * time.Hour
 
+	// FailbackHold: a node that was down takes its clients back only after
+	// it has been up this long, so a flapping node does not move them back
+	// and forth.
+	FailbackHold = 5 * time.Minute
+
 	// Sessions are checked with the IdP every RevalidateInterval, at most
 	// RevalidateConcurrency at a time, and survive an IdP outage for
 	// GracePeriod.

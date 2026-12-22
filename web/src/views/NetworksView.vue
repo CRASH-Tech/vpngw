@@ -1,12 +1,11 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import PageHeader from '@/components/PageHeader.vue'
 import StateChip from '@/components/StateChip.vue'
 import TabBar from '@/components/TabBar.vue'
 import { mesh, roleInfo, type Network, type Offer } from '@/api/mesh'
 import { session } from '@/api/session'
-import { act } from '@/lib/actions'
 import { plural } from '@/lib/format'
 import { contains, parsePrefix } from '@/lib/meshmap'
 import { usePoll } from '@/lib/live'
@@ -15,7 +14,7 @@ import { chainText, seenState, seenText } from '@/lib/nat'
 
 // Networks: every network of the mesh, who offers it and what it is for this
 // node, whether this node's clients keep their addresses there; the exit
-// order of each; the rules that decide it.
+// order of each; the groups' internet exits (vpnGateway).
 const route = useRoute()
 const router = useRouter()
 // ?nat=1: every node says how it delivers this node's sources.
@@ -24,7 +23,7 @@ const d = computed(() => nets.state.data)
 const tabs = computed(() => [
   { id: 'networks', title: 'Networks', count: d.value?.networks.length },
   { id: 'exits', title: 'Exits', count: d.value?.networks.filter((n) => n.exit).length },
-  { id: 'rules', title: 'Rules', count: d.value ? d.value.problems.length + d.value.group_rules.reduce((s, g) => s + g.problems.length, 0) || undefined : undefined },
+  { id: 'gateways', title: 'Group exits', count: d.value?.gateways.length || undefined },
 ])
 const { active } = useTab(() => tabs.value.map((t) => t.id))
 
@@ -57,25 +56,6 @@ const oursInfo: Record<string, { cls: string; text: string; title: string }> = {
 const natErrors = computed(() => (d.value?.nat ?? []).filter((n) => n.error))
 const lanRoutes = computed(() => (d.value?.nat ?? []).filter((n) => !n.error && n.lan.length))
 const reach = (o: Offer) => (o.self ? 'this node' : !o.reachable ? 'unreachable' : o.hops === 1 ? 'direct' : `${o.hops} hops`)
-const ruleText = (n: Network) => (n.exit?.rule ? `${n.exit.mode}` : n.internet ? 'default' : (n.exit?.candidates.length ?? 0) > 1 ? 'balance (default)' : 'default')
-
-// --- rules ---
-// The text follows the gateway's rules until the person edits it.
-const policy = ref('')
-const edited = ref(false)
-watch(
-  () => d.value?.policy,
-  (p) => {
-    if (p !== undefined && !edited.value) policy.value = p
-  },
-  { immediate: true },
-)
-const savePolicy = async () => {
-  if (await act(null, () => mesh.setPolicy(policy.value))) {
-    edited.value = false
-    await nets.reload()
-  }
-}
 </script>
 
 <template>
@@ -93,7 +73,7 @@ const savePolicy = async () => {
   <p v-if="nets.state.error" class="mb-3 text-sm text-red-700 dark:text-red-300">{{ nets.state.error }}</p>
   <p v-if="!d && !nets.state.error" class="text-sm text-slate-500">Loading…</p>
 
-  <template v-if="d && active !== 'rules'">
+  <template v-if="d && active !== 'gateways'">
     <input v-model.lazy="q" class="input mb-3 max-w-xs" placeholder="Address, network or node" aria-label="Filter networks" @keyup.enter="($event.target as HTMLInputElement).blur()" />
   </template>
 
@@ -121,7 +101,7 @@ const savePolicy = async () => {
             <td class="align-top">
               <div v-for="o in n.offers" :key="o.node" class="mb-1 flex flex-wrap items-center gap-1.5">
                 <RouterLink :to="{ name: 'node', params: { name: o.node } }" class="font-medium hover:underline">{{ o.node }}</RouterLink>
-                <StateChip :state="roleInfo[o.role]?.state" :title="o.rule ? `rule: ${o.rule}` : undefined">{{ roleInfo[o.role]?.text ?? o.role }}</StateChip>
+                <StateChip :state="roleInfo[o.role]?.state">{{ roleInfo[o.role]?.text ?? o.role }}</StateChip>
                 <span class="text-xs text-slate-500">{{ reach(o) }}</span>
                 <span v-if="o.ours" class="chip" :class="oursInfo[o.ours]?.cls" :title="`${oursInfo[o.ours]?.title}${o.routed.length ? ` It keeps ${o.routed.join(', ')} untranslated.` : ''}`">{{ oursInfo[o.ours]?.text }}</span>
                 <div v-for="(x, i) in o.seen" :key="i" class="flex w-full flex-wrap items-center gap-1.5 pl-3 text-xs text-slate-500" :title="x.chain.map((c) => `${c.node}: ${c.why}`).join('\n')">
@@ -131,7 +111,7 @@ const savePolicy = async () => {
                   <span v-if="x.routed && x.lan" class="w-full pl-2">its LAN needs <span class="font-mono">{{ x.lan }}</span></span>
                 </div>
               </div>
-              <span v-if="!n.offers.length" class="text-xs text-slate-500">nobody: only this node's rules name it</span>
+              <span v-if="!n.offers.length" class="text-xs text-slate-500">nobody</span>
             </td>
             <td class="text-right align-top">
               <RouterLink :to="{ name: 'trace', query: { node: session.info?.node, dst: n.prefix === '0.0.0.0/0' ? '1.1.1.1' : n.prefix } }" class="btn-secondary !px-2 !py-1 !text-xs">Trace</RouterLink>
@@ -180,90 +160,62 @@ const savePolicy = async () => {
         <thead>
           <tr>
             <th>Network</th>
-            <th>Rule</th>
-            <th>Exits, in order</th>
-            <th>Left out</th>
+            <th>Exits, best first</th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="n in exitRows" :key="n.prefix">
             <td class="align-top font-mono text-xs whitespace-nowrap">{{ n.internet ? 'internet' : n.prefix }}</td>
             <td class="align-top">
-              <span :class="n.exit?.rule ? 'chip' : 'text-slate-500'">{{ ruleText(n) }}</span>
-              <p v-if="n.exit?.rule" class="mt-1 font-mono text-xs text-slate-500">{{ n.exit.rule }}</p>
-            </td>
-            <td class="align-top">
               <div v-for="c in n.exit!.candidates" :key="c.node" class="mb-1 flex flex-wrap items-center gap-1.5">
-                <StateChip v-if="c.self">this gateway</StateChip>
-                <StateChip v-else-if="c.up && c.settled" state="ok">{{ c.node }}</StateChip>
+                <StateChip v-if="c.self" :state="c.in_use ? 'ok' : ''">this gateway</StateChip>
+                <StateChip v-else-if="c.up && c.settled" :state="c.in_use ? 'ok' : ''">{{ c.node }}</StateChip>
                 <StateChip v-else-if="c.up" state="warn" :title="`Back after it was down: takes its clients back once it has been up for ${d.failback_hold}`">{{ c.node }} · holding</StateChip>
                 <StateChip v-else state="bad">{{ c.node }} · down</StateChip>
+                <span v-if="c.in_use" class="text-xs text-emerald-700 dark:text-emerald-300">in use</span>
+                <span v-if="c.backup" class="chip">backup</span>
                 <span v-if="c.hop" class="text-xs text-slate-500">interface or next hop</span>
+                <span v-if="!c.self && c.up && c.cost" class="text-xs text-slate-500" title="Path cost: round-trip time in ms, plus loss">cost {{ c.cost }}</span>
                 <span v-if="c.clients" class="text-xs text-slate-500">{{ plural(c.clients, 'client') }}</span>
               </div>
               <StateChip v-if="!n.exit!.candidates.length" state="bad">none: dropped</StateChip>
             </td>
-            <td class="align-top">
-              <span v-for="o in n.exit!.others" :key="o" class="chip mr-1">{{ o }}</span>
-              <span v-if="!n.exit!.others.length" class="text-slate-500">—</span>
-            </td>
           </tr>
           <tr v-if="!exitRows.length">
-            <td colspan="4" class="py-8 text-center text-slate-500">No network leaves through the mesh.</td>
+            <td colspan="2" class="py-8 text-center text-slate-500">No network leaves through the mesh.</td>
           </tr>
         </tbody>
       </table>
     </div>
     <p class="mt-2 text-xs text-slate-500">
-      Without a rule, a network several nodes offer is balanced over them (each client stays on one while it is up) and the internet leaves through this gateway. A node that was down takes its clients back after {{ d.failback_hold }}. Clients: VPN sessions of this node on each exit.
+      A network several nodes offer leaves through the one exporting the more specific network, then the nearest without the backup mark, then the backups. The one in use keeps the traffic while it is up; a node ranking higher that was down takes it back after {{ d.failback_hold }}. The internet leaves through this gateway, unless a group names exits with vpnGateway. Clients: VPN sessions of this node on each exit.
     </p>
   </template>
 
-  <template v-else-if="d && active === 'rules'">
-    <div class="grid items-start gap-4 lg:grid-cols-2">
-      <section class="card p-4">
-        <h2 class="mb-1 text-sm font-semibold">Rules of this gateway</h2>
-        <p class="mb-3 text-sm text-slate-500">
-          One rule per line: a network (0.0.0.0/0 is the internet, * every network) and <b>pin</b> a node, <b>failover</b> nodes in order, <b>balance</b> nodes, or <b>deny</b> nodes. The most specific network wins. IdP groups override them with vpnPolicy or vpnGateway.
-        </p>
-        <form class="space-y-2" @submit.prevent="savePolicy">
-          <textarea
-            v-model="policy"
-            rows="6"
-            @input="edited = true"
-            spellcheck="false"
-            class="input font-mono text-xs"
-            :disabled="d.policy_from === 'env'"
-            aria-label="Exit rules"
-            placeholder="0.0.0.0/0 balance lat nl&#10;192.168.1.0/24 pin office-a&#10;10.20.0.0/16 failover dc1 dc2&#10;* deny test-site"
-          />
-          <p class="text-xs text-slate-500">TUNNEL_POLICY · {{ d.policy_from === 'env' ? 'set in the environment' : d.policy_from === 'admin' ? 'set in the panel' : 'default' }}</p>
-          <button type="submit" class="btn-primary" :disabled="d.policy_from === 'env'">Apply</button>
-        </form>
-        <p v-for="p in d.problems" :key="p" class="mt-2 rounded-md bg-amber-50 p-2 text-xs text-amber-800 dark:bg-amber-900/30 dark:text-amber-200">{{ p }}</p>
-      </section>
-      <section class="card overflow-x-auto">
-        <h2 class="p-4 pb-1 text-sm font-semibold">Rules of groups</h2>
-        <p class="px-4 pb-2 text-sm text-slate-500">vpnPolicy and vpnGateway of the groups of users with a VPN password.</p>
-        <table v-if="d.group_rules.length" class="data-table">
-          <thead>
-            <tr>
-              <th>Rule</th>
-              <th>Groups</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="g in d.group_rules" :key="g.rule">
-              <td class="align-top font-mono text-xs">{{ g.rule }}</td>
-              <td class="align-top">
-                {{ g.groups.join(', ') }}
-                <p v-for="p in g.problems" :key="p" class="mt-1 text-xs text-amber-700 dark:text-amber-300">{{ p }}</p>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-        <p v-else class="px-4 pb-4 text-sm text-slate-500">No group of a user with a password has vpnPolicy or vpnGateway.</p>
-      </section>
-    </div>
+  <template v-else-if="d && active === 'gateways'">
+    <section class="card overflow-x-auto">
+      <h2 class="p-4 pb-1 text-sm font-semibold">Internet exits of groups</h2>
+      <p class="px-4 pb-2 text-sm text-slate-500">
+        vpnGateway of the groups of users with a VPN password: their internet leaves through the nearest of these nodes that is up; while none is, through the nearest internet exit; with none at all it is dropped.
+      </p>
+      <table v-if="d.gateways.length" class="data-table">
+        <thead>
+          <tr>
+            <th>vpnGateway</th>
+            <th>Groups</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="g in d.gateways" :key="g.gateway">
+            <td class="align-top font-mono text-xs">{{ g.gateway }}</td>
+            <td class="align-top">
+              {{ g.groups.join(', ') }}
+              <p v-for="p in g.problems" :key="p" class="mt-1 text-xs text-amber-700 dark:text-amber-300">{{ p }}</p>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <p v-else class="px-4 pb-4 text-sm text-slate-500">No group of a user with a password has vpnGateway.</p>
+    </section>
   </template>
 </template>

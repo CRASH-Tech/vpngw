@@ -61,7 +61,6 @@ func (a *Admin) registerMeshAPI() {
 	m.HandleFunc("GET /api/mesh/networks", on(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, a.meshNetworks(r.Context(), r.URL.Query().Get("nat") == "1"))
 	}))
-	m.HandleFunc("PUT /api/mesh/policy", on(a.apiSetPolicy))
 }
 
 // readBody decodes a JSON request body into v.
@@ -181,7 +180,7 @@ type apiNode struct {
 	Path      []string            `json:"path"`
 	Exports   []tunnels.MapExport `json:"exports"`
 	Exit      bool                `json:"exit,omitempty"`
-	Backup    []string            `json:"backup"` // exports it offers only as a backup
+	Backup    []string            `json:"backup"`  // exports it offers only as a backup
 	Pools     []string            `json:"pools"`   // its VPN client ranges in use
 	Transit   []string            `json:"transit"` // hosts routed through it
 	Routed    []string            `json:"routed"`  // sources its networks see untranslated
@@ -324,7 +323,7 @@ func (a *Admin) meshSelf() apiSelf {
 		LANRoutes: []apiLANRoute{}, SourceRoutes: []apiSourceRoute{}, RoutedProblems: orEmpty(t.RoutedProblems()),
 		Pools: prefixStrings(t.Sources().Pools), TransitSources: prefixStrings(a.Cfg.TransitSources()),
 		TransitGateway: a.Cfg.TransitGateway(),
-		ExitNodes: orEmpty(t.Exits()), Panel: a.Cfg.PortalURL() + "/admin/"}
+		ExitNodes:      orEmpty(t.Exits()), Panel: a.Cfg.PortalURL() + "/admin/"}
 	if t.KeyConfigured() {
 		s.KeyFrom = "env"
 	}
@@ -802,7 +801,6 @@ type apiOffer struct {
 	Reachable bool   `json:"reachable"`
 	Hops      int    `json:"hops,omitempty"`
 	Role      string `json:"role"` // as tunnels.MapExport
-	Rule      string `json:"rule,omitempty"`
 	// Ours: how this node's clients and routed hosts arrive there: routed
 	// (own addresses), partly, nat (as that node's address); "" for the
 	// internet (always translated) and this node's own networks.
@@ -815,12 +813,9 @@ type apiOffer struct {
 	Asked bool `json:"asked,omitempty"`
 }
 
-// apiExitPlan is the exit order for a network under this node's rules.
+// apiExitPlan is the exit order for a network: the candidates, best first.
 type apiExitPlan struct {
-	Rule       string          `json:"rule,omitempty"`
-	Mode       string          `json:"mode,omitempty"` // pin, failover, balance; "" default
 	Candidates []apiExitChoice `json:"candidates"`
-	Others     []string        `json:"others"` // offered by these, left out by the rule
 }
 
 type apiExitChoice struct {
@@ -829,16 +824,16 @@ type apiExitChoice struct {
 	Up      bool   `json:"up"`
 	Settled bool   `json:"settled"` // up long enough to take its clients back
 	Hop     bool   `json:"hop,omitempty"`
+	Backup  bool   `json:"backup,omitempty"` // it offers the network as a backup
+	InUse   bool   `json:"in_use,omitempty"`
+	Cost    int    `json:"cost,omitempty"` // path cost from this node (round-trip ms, loss)
 	Clients int    `json:"clients"`
 }
 
 type apiNetworks struct {
 	Node         string       `json:"node"`
 	Networks     []apiNetwork `json:"networks"`
-	Policy       string       `json:"policy"` // one rule per line
-	PolicyFrom   string       `json:"policy_from"`
-	Problems     []string     `json:"problems"` // of this gateway's rules
-	GroupRules   []apiGroup   `json:"group_rules"`
+	Gateways     []apiGateway `json:"gateways"` // vpnGateway values of the groups
 	FailbackHold string       `json:"failback_hold"`
 	Sources      []string     `json:"sources"` // this node's pools in use and routed hosts
 	// NAT is every node's answer with ?nat=1: its LAN routes, routes back,
@@ -848,8 +843,8 @@ type apiNetworks struct {
 	SeenProblems []string `json:"seen_problems"`
 }
 
-type apiGroup struct {
-	Rule     string   `json:"rule"`
+type apiGateway struct {
+	Gateway  string   `json:"gateway"`
 	Groups   []string `json:"groups"`
 	Problems []string `json:"problems"`
 }
@@ -886,9 +881,8 @@ func (a *Admin) meshNetworks(ctx context.Context, nat bool) apiNetworks {
 	t := a.Hooks.Tunnels
 	src := t.Sources()
 	ours := append(append([]netip.Prefix{}, src.Pools...), src.Transit...)
-	out := apiNetworks{Node: t.SiteName(), Networks: []apiNetwork{}, Policy: strings.ReplaceAll(a.Cfg.Str("TUNNEL_POLICY"), "; ", "\n"),
-		PolicyFrom: a.origin("TUNNEL_POLICY"), Problems: orEmpty(t.Planner().RuleProblems(t.Rules())), GroupRules: []apiGroup{},
-		FailbackHold: a.Cfg.Dur("TUNNEL_FAILBACK_HOLD").String(), Sources: prefixStrings(ours), SeenProblems: orEmpty(t.ReturnProblems())}
+	out := apiNetworks{Node: t.SiteName(), Networks: []apiNetwork{}, Gateways: []apiGateway{},
+		FailbackHold: config.FailbackHold.String(), Sources: prefixStrings(ours), SeenProblems: orEmpty(t.ReturnProblems())}
 	infos := map[string]*tunnels.NATInfo{}
 	if nat {
 		out.NAT = t.NAT(ctx)
@@ -896,8 +890,8 @@ func (a *Admin) meshNetworks(ctx context.Context, nat bool) apiNetworks {
 			infos[strings.ToLower(out.NAT[i].Node)] = &out.NAT[i]
 		}
 	}
-	for _, g := range a.groupRules() {
-		out.GroupRules = append(out.GroupRules, apiGroup{g.Rule, g.Groups, orEmpty(g.Problems)})
+	for _, g := range a.groupGateways() {
+		out.Gateways = append(out.Gateways, apiGateway{g.Gateway, g.Groups, orEmpty(g.Problems)})
 	}
 
 	by := map[string]*apiNetwork{}
@@ -921,7 +915,7 @@ func (a *Admin) meshNetworks(ctx context.Context, nat bool) apiNetworks {
 	for _, n := range t.Map().Nodes {
 		for _, e := range n.Exports {
 			nw := get(e.Prefix)
-			o := apiOffer{Node: n.Name, Self: n.Self, Reachable: n.Reachable, Hops: n.Hops, Role: e.Role, Rule: e.Rule,
+			o := apiOffer{Node: n.Name, Self: n.Self, Reachable: n.Reachable, Hops: n.Hops, Role: e.Role,
 				Routed: prefixStrings(routedOf[n.Key])}
 			if !n.Self && !nw.Internet {
 				o.Ours = coverage(ours, routedOf[n.Key])
@@ -945,9 +939,11 @@ func (a *Admin) meshNetworks(ctx context.Context, nat bool) apiNetworks {
 	}
 	for _, e := range t.Status().Exits {
 		nw := get(e.Prefix.String())
-		plan := &apiExitPlan{Rule: e.Rule, Mode: e.Mode, Candidates: []apiExitChoice{}, Others: orEmpty(e.Others)}
+		plan := &apiExitPlan{Candidates: []apiExitChoice{}}
 		for _, c := range e.Candidates {
-			plan.Candidates = append(plan.Candidates, apiExitChoice{c.Name, c.Self, c.Up, c.Settled, c.Hop, clients[e.Prefix][c.Name]})
+			inUse := !e.Hop.Drop && strings.EqualFold(c.Name, e.Hop.Node)
+			plan.Candidates = append(plan.Candidates, apiExitChoice{Node: c.Name, Self: c.Self, Up: c.Up, Settled: c.Settled, Hop: c.Hop,
+				Backup: c.Backup, InUse: inUse, Cost: c.Cost, Clients: clients[e.Prefix][c.Name]})
 		}
 		nw.Exit = plan
 		nw.Local = e.Hop.Host
@@ -1000,7 +996,7 @@ func networkState(n *apiNetwork) string {
 	backup, down := false, len(n.Offers) > 0
 	for _, o := range n.Offers {
 		switch o.Role {
-		case "active", "balance":
+		case "active":
 			return "used"
 		case "backup":
 			backup = true
@@ -1014,33 +1010,4 @@ func networkState(n *apiNetwork) string {
 		return "down"
 	}
 	return "unused"
-}
-
-func (a *Admin) apiSetPolicy(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Policy string `json:"policy"`
-	}
-	if !readBody(w, r, &in) {
-		return
-	}
-	if _, env := a.Cfg.EnvValue("TUNNEL_POLICY"); env {
-		apiError(w, http.StatusConflict, "TUNNEL_POLICY is set in the environment and cannot be changed here")
-		return
-	}
-	rules, err := policy.ParseRules(in.Policy)
-	if err != nil {
-		apiError(w, http.StatusUnprocessableEntity, "rules not saved: "+err.Error())
-		return
-	}
-	text := policy.FormatRules(rules)
-	if err := a.Store.SetSetting("TUNNEL_POLICY", &text, a.actor(r)); err != nil {
-		apiError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if err := a.Cfg.Apply(map[string]*string{"TUNNEL_POLICY": &text}); err != nil {
-		apiError(w, http.StatusUnprocessableEntity, err.Error())
-		return
-	}
-	a.auditMesh(r, "info", fmt.Sprintf("exit rules %q", text))
-	msg(w, "Exit rules applied: clients move to their new exits now.")
 }

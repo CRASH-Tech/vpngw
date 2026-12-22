@@ -23,9 +23,8 @@ type GroupRoutes struct {
 	// connections. DNS then names the servers the gateway resolves them
 	// with, not the client's resolvers.
 	Domains []string `json:"vpnDomains,omitempty"`
-	// Policy overrides the gateway's exit rules for the group's members:
-	// "0.0.0.0/0 failover lat nl" (from {"0.0.0.0/0": "failover lat nl"}).
-	Policy []string `json:"vpnPolicy,omitempty"`
+	// OldPolicy: the group has vpnPolicy, which is no longer read.
+	OldPolicy bool `json:"-"`
 	// Pool is the group's client address range (vpnPool): it takes
 	// precedence over the site's pools, for all protocols.
 	Pool string `json:"vpnPool,omitempty"`
@@ -91,41 +90,11 @@ func groupFromMap(m map[string]any) GroupRoutes {
 		g.Domain = strings.TrimSpace(s)
 	}
 	g.Domains = stringList(m["vpnDomains"])
-	g.Policy = policyList(m["vpnPolicy"])
+	_, g.OldPolicy = m["vpnPolicy"]
 	if s, ok := m["vpnPool"].(string); ok {
 		g.Pool = strings.TrimSpace(s)
 	}
 	return g
-}
-
-// policyList reads vpnPolicy: {"network": "mode nodes"} or rules in a
-// string ("0.0.0.0/0 pin lat; * deny test") or an array of them.
-func policyList(v any) []string {
-	var out []string
-	switch t := v.(type) {
-	case string:
-		for _, r := range strings.FieldsFunc(t, func(r rune) bool { return r == ';' || r == '\n' }) {
-			if r = strings.TrimSpace(r); r != "" {
-				out = append(out, r)
-			}
-		}
-	case []any:
-		for _, x := range t {
-			out = append(out, policyList(x)...)
-		}
-	case map[string]any:
-		keys := make([]string, 0, len(t))
-		for k := range t {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			if s, ok := t[k].(string); ok {
-				out = append(out, strings.TrimSpace(k)+" "+strings.TrimSpace(s))
-			}
-		}
-	}
-	return out
 }
 
 func stringList(v any) []string {
@@ -145,13 +114,12 @@ func stringList(v any) []string {
 
 // Profile is the resolved routing policy for one VPN login.
 type Profile struct {
-	ID      string         `json:"id"`
-	Group   string         `json:"group"`
-	Allow   []netip.Prefix `json:"allow"`             // enforced by the firewall
-	Gateway string         `json:"gateway,omitempty"` // vpnGateway as given
-	// Exits are the group's exit rules (vpnPolicy, and vpnGateway as a rule
-	// for 0.0.0.0/0): they override the gateway's rules (TUNNEL_POLICY).
-	Exits      []Rule       `json:"exits,omitempty"`
+	ID    string         `json:"id"`
+	Group string         `json:"group"`
+	Allow []netip.Prefix `json:"allow"` // enforced by the firewall
+	// Gateway is vpnGateway as given: the internet leaves through the
+	// nearest of these nodes (or an interface or next hop of the host).
+	Gateway    string       `json:"gateway,omitempty"`
 	DNS        []netip.Addr `json:"dns,omitempty"`
 	Domain     string       `json:"domain,omitempty"`
 	FullTunnel bool         `json:"fullTunnel"`
@@ -236,7 +204,6 @@ func Build(group string, sources []GroupRoutes, defaultDNS []netip.Addr, default
 	var domains []string
 	p := &Profile{Group: group}
 	gateways := map[string]bool{}
-	var ruleSets [][]Rule
 	pool, err := commonPool(sources)
 	if err != nil {
 		return nil, err
@@ -273,26 +240,9 @@ func Build(group string, sources []GroupRoutes, defaultDNS []netip.Addr, default
 		if src.Gateway != "" {
 			gateways[src.Gateway] = true
 		}
-		var rules []Rule
-		internet := false
-		for _, line := range src.Policy {
-			r, err := ParseRule(line)
-			if err != nil {
-				p.Warnings = append(p.Warnings, "ignored vpnPolicy rule: "+err.Error())
-				continue
-			}
-			internet = internet || r.Mode != Deny && !r.All() && r.Network.Bits() == 0
-			rules = append(rules, r)
+		if src.OldPolicy {
+			p.Warnings = append(p.Warnings, "vpnPolicy is no longer read: vpnGateway names the internet exits, TUNNEL_EXPORTS (backup) orders the nodes of a network")
 		}
-		if src.Gateway != "" && !internet {
-			if r, err := GatewayRule(src.Gateway); err == nil {
-				rules = append(rules, r)
-			}
-		}
-		if err := checkDuplicates(rules); err != nil {
-			p.Warnings = append(p.Warnings, "vpnPolicy: "+err.Error())
-		}
-		ruleSets = append(ruleSets, rules)
 		if src.Domain != "" && p.Domain == "" {
 			p.Domain = src.Domain
 		}
@@ -321,9 +271,6 @@ func Build(group string, sources []GroupRoutes, defaultDNS []netip.Addr, default
 	if err := ValidGatewayList(p.Gateway); err != nil {
 		return nil, err
 	}
-	var warns []string
-	p.Exits, warns = mergeRules(ruleSets)
-	p.Warnings = append(p.Warnings, warns...)
 	p.Allow = Subtract(inc, exc)
 	p.Domains = uniqDomains(domains)
 	if len(domainLabels(p.Domains, false)) == 0 {
@@ -491,8 +438,22 @@ func (p *Profile) WithFullTunnelDNS(dns []netip.Addr) *Profile {
 	return p
 }
 
+// GatewayNodes splits a vpnGateway value ("lat, nl") into its names, each
+// once (case-insensitively), in the order given.
+func GatewayNodes(g string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, n := range strings.Split(g, ",") {
+		if n = strings.TrimSpace(n); n != "" && !seen[strings.ToLower(n)] {
+			seen[strings.ToLower(n)] = true
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
 // ValidGatewayList checks a vpnGateway value: a node name, an interface or
-// an IPv4 next hop, or several nodes ("lat,nl": balanced over them).
+// an IPv4 next hop, or several nodes ("lat,nl": the nearest that is up).
 func ValidGatewayList(g string) error {
 	for _, n := range strings.Split(g, ",") {
 		if err := ValidGateway(strings.TrimSpace(n)); err != nil {
@@ -601,9 +562,6 @@ func (p *Profile) hash() string {
 		fmt.Fprintf(h, "d:%s\n", d)
 	}
 	fmt.Fprintf(h, "g:%s\nn:%s\n", p.Gateway, p.Domain)
-	for _, r := range p.Exits {
-		fmt.Fprintf(h, "e:%s\n", r)
-	}
 	for _, d := range p.Domains {
 		fmt.Fprintf(h, "x:%s\n", d)
 	}
@@ -678,15 +636,9 @@ func merged(claim Claim, avail map[string][]GroupRoutes, defDNS []netip.Addr, de
 		poolStr = pool.String()
 	}
 	var allow []netip.Prefix
-	var dns, rules []string
+	var dns []string
 	domain := ""
 	for _, src := range srcs {
-		for _, line := range src.Policy {
-			// No internet in this login: its exit rules do not apply.
-			if r, err := ParseRule(line); err == nil && (r.All() || r.Network.Bits() > 0) {
-				rules = append(rules, line)
-			}
-		}
 		var routes []string
 		for _, r := range src.Routes {
 			if pfx, err := parsePrefix(strings.TrimSpace(r)); err == nil && pfx.Bits() == 0 {
@@ -712,7 +664,7 @@ func merged(claim Claim, avail map[string][]GroupRoutes, defDNS []netip.Addr, de
 	for i, a := range allow {
 		routes[i] = a.String()
 	}
-	return Build("", []GroupRoutes{{Routes: routes, DNS: dns, Domain: domain, Policy: rules, Pool: poolStr}}, defDNS, defDomain)
+	return Build("", []GroupRoutes{{Routes: routes, DNS: dns, Domain: domain, Pool: poolStr}}, defDNS, defDomain)
 }
 
 // GroupNames returns sorted names of available groups.

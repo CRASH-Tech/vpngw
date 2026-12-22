@@ -1,8 +1,8 @@
 # Mesh of sites — design
 
 Status: stages 0–5 done — links (probes, failover, reasons, path MTU), mesh
-routing (records, transit, exports), exit policy (rules, group overrides,
-balance, failover and failback), joining with a string and the mesh map
+routing (records, transit, exports), exits (the nearest, backups, a
+group's vpnGateway, failover and failback), joining with a string and the mesh map
 (topology, link history, networks, users of every node, their paths, trace);
 see [tunnels.md](tunnels.md).
 
@@ -13,9 +13,10 @@ see [tunnels.md](tunnels.md).
    hand.
 2. **Sites announce their networks.** What is behind a node is said by the
    node itself, not mirrored by hand on every other node.
-3. **The operator still steers traffic.** For networks announced by several
-   sites: pin one, never use another, or let them back each other up and
-   share the clients.
+3. **Exits choose themselves.** For networks announced by several sites:
+   the nearest is used, others back it up; `backup` marks a site that
+   should carry a network only while the others are down. A group may name
+   its internet exits (`vpnGateway`).
 4. **Full mesh with transit.** A reaches C through B without a direct A–C
    tunnel. Any number of sites. Every node links with every other by
    itself; one join is enough and no node is a single point of failure.
@@ -209,66 +210,40 @@ of the mesh: the mesh is one trust domain, a joined node is our
 infrastructure, and which users reach a network is the IdP's call. `0.0.0.0/0` is the internet:
 private networks of an exit are reachable only where exported explicitly.
 
-A network exported by several nodes is chosen per client by policy (below).
+A network exported by several nodes: see the exits below.
 
-## Policy: choosing the exit
+## Choosing the exit
 
 Candidates for a destination are the nodes exporting a network that contains
-it (longest prefix first, backups after the others), reachable now. Policy
-then filters and orders them.
+it. They rank: the ingress node itself; the more specific network; the nodes
+without `backup`, nearest first (path cost: the links' round-trip times plus
+loss); then those with `backup`, nearest first. The internet leaves through
+the ingress node's host, unless the client's group names exits with
+`vpnGateway: lat,nl`: the nearest of them that is up; none up: the nearest
+internet exit; none at all: dropped. What a user may reach is still only
+`vpnRoutes`; the exit decides where it goes, never widens access.
 
-### Gateway rules (*Mesh → Networks*, or `TUNNEL_POLICY`)
-
-| Network | Mode | Sites | Effect |
-|---|---|---|---|
-| `192.168.1.0/24` | pin | office-a | only office-a, even if others export it; nothing if it is down |
-| `*` | deny | test-site | never use test-site as an exit |
-| `10.20.0.0/16` | failover | dc1, dc2 | dc1; dc2 only while dc1 is down |
-| `0.0.0.0/0` | balance | lat, nl | clients are spread over lat and nl; each client stays on one |
-
-Without a rule: one candidate is used; several candidates are **balance**
-(the most specific exporters first). The internet without a rule leaves
-through the ingress node's host. The most specific rule wins; `0.0.0.0/0`
-is the internet only, `*` every network; deny rules always apply. A rule may
-name the node itself: the host's routes.
-
-### Group overrides (IdP)
-
-A group can override the gateway rules for its members (same syntax), e.g.:
-
-```json
-{ "vpnRoutes": ["10.6.0.0/16", "0.0.0.0/0"],
-  "vpnPolicy": { "0.0.0.0/0": "failover lat nl", "10.6.0.0/16": "pin lat" } }
-```
-
-`vpnGateway: lat,nl` stays as a shorthand for `"0.0.0.0/0": "balance lat nl"`
-(`vpnGateway: lat` = pin lat, as today). What a user may reach is still only
-`vpnRoutes`; policy decides where it goes, never widens access.
-
-### Stickiness and failover
-
-- **balance** assigns each client one exit: rendezvous hashing of the user
-  name (VPN clients) or source address (routed hosts) over the candidates.
-  Adding or losing a node moves only the clients of that node.
-- When the client's exit (or every path to it) is down, the client moves to
-  the next candidate. Open connections break (the address the destination
-  sees changes); new ones work at once.
-- **Failback:** a client returns to its original exit only after it has been
-  up for `TUNNEL_FAILBACK_HOLD` (default 5 minutes), so a flapping node does
-  not move clients back and forth.
+- The exit in use keeps the traffic while it is up (round-trip times that
+  change do not move it); a choice younger than 30 s still moves to a nearer
+  node of the same rank (the times are measured only after links come up).
+- When it (or every path to it) is down, the traffic moves to the next
+  candidate. Open connections break (the address the destination sees
+  changes); new ones work at once.
+- **Failback:** a higher ranking node that was down takes the traffic back
+  only after it has been up for 5 minutes, so a flapping node does not move
+  it back and forth.
 - No candidate left: traffic is dropped, never sent through the host's
-  default route (as today).
+  default route.
 
 ### Data plane
 
 Clients whose traffic goes the same ways share a *route set*: a mark and two
 tables (the mesh's networks before the host's specific routes, the internet
 exit after them). vpngw keeps an nftables map *client → set mark* for VPN
-sessions and a `jhash` of the source address over 64 buckets for routed
-hosts, each bucket with its set. A set is installed before clients move to
-it and removed after the last one left. Failback without per-client state:
-a node that comes back counts as available for its clients only after the
-hold; until then everyone stays where they are.
+sessions; routed hosts all share one set (chain `transit_mark`). A set is
+installed before clients move to it and removed after the last one left.
+The exit in use is kept per destination and `vpnGateway`, so all clients of
+a node with the same `vpnGateway` leave the same way.
 
 ## Mesh map (*Mesh*)
 
@@ -324,9 +299,8 @@ Done:
   per neighbour), tracked per reporting end so that two ends never mix.
 - **Node panel:** country, the address it is seen
   from, its endpoints, the path to it (every hop, from the shortest-path tree),
-  exports and what each means for this node (offered here, in use, shares the
-  clients, backup, left out by a rule, not offered to us, not used because it
-  is a default route of the host), its links, traffic, record age, key.
+  exports and what each means for this node (offered here, in use, backup,
+  down, not used because the internet leaves through the host here), its links, traffic, record age, key.
   Selecting a node highlights the path on the map.
 - **Link panel:** RTT, loss and throughput over the last hour, as one end
   measures it (this node when it is an end, otherwise asked from the other
@@ -337,7 +311,7 @@ Done:
   (in use, backup, down, not used); a network offered by several nodes is
   one box tied to all of them, placed where it covers the fewest links,
   nodes and boxes. Network panel: the path from here to the exits in use
-  (highlighted), who offers it with their roles, the rule. Data from the map
+  (highlighted), who offers it with their roles. Data from the map
   stream; no queries.
 - **Show users:** VPN users beside their ingress node's card, a chip each
   (flag of the address they connect from, name, VPN address, the traffic
@@ -358,9 +332,9 @@ Done:
   the user page's *Traffic* tab shows the same, with a row per node.
 - **User paths:** clicking a user asks their ingress node (query `user`,
   body: the pool address) how its planner routes them, with the same inputs
-  as the firewall (the user name, the group's exit rules): per network they
-  may reach (vpnRoutes ∩ the destination), the exit in use, the backups in
-  order, nodes a rule denies, the rule; the internet when they may reach it;
+  as the firewall (the group's vpnGateway): per network they may reach
+  (vpnRoutes ∩ the destination), the exit in use, the backups in order; the
+  internet when they may reach it;
   the private networks nobody offers as the ingress node's own routes. Every
   exit comes with its path from the ingress node (its shortest-path tree,
   not the viewer's) and the user's traffic through it. The map draws the
@@ -378,20 +352,16 @@ Done:
   destination and the client) where the traffic of one client to one
   destination goes. Clients: a VPN login of that node (the users with a
   password and the emergency admin, with the profile their sessions get),
-  a host it routes (a transit network; its key is its firewall
-  bucket: `HostBucket` computes the kernel's `jhash` of the address, checked
-  against a kernel), or none (gateway rules only). Destinations: an address,
+  a host it routes (a transit network), or none (no vpnGateway). Destinations: an address,
   a network (its first address) or a name the node resolves; a name of the
-  client's vpnDomains goes through the domain proxy, with the exit rules of
-  its domain connections. The answer follows the firewall: the access check
+  client's vpnDomains goes through the domain proxy, with the exit of its
+  domain connections. The answer follows the firewall: the access check
   (vpnRoutes), the node's own networks (steer chain), overlay addresses, the
   most specific network of the mesh, the internet only for public
   addresses, the host's specific routes before the internet exit; then the
-  rule (the group's or the gateway's), the exits in this client's order with
-  their roles (in use, shares the clients, backup, waiting out the failback
-  hold, down, bypassed), denied nodes, the path to each, and the decision in
-  words. Without a particular client a balance names every exit that takes
-  some clients. The asking node then asks every exit in use (query
+  vpnGateway (for the internet), the exits best first with their roles (in
+  use, backup, waiting out the failback hold, down, bypassed), the path to
+  each, and the decision in words. The asking node then asks every exit in use (query
   `deliver`) whether its exports take the traffic from the ingress
   node and how its host routes it (`ip route show table main match`).
   Without a destination the answer is every way of the client, as for a
@@ -416,8 +386,6 @@ TUNNEL_LISTEN=0.0.0.0:444                      # the default
 TUNNEL_PUBLIC_ENDPOINTS=gw1.example.com:444,gw1-isp2.example.com:444   # how others reach us
 TUNNEL_EXPORTS="10.6.0.0/16, 10.4.0.0/16 backup, 10.221.0.0/24 transit via lat, 0.0.0.0/0"   # what we offer to the mesh
 TUNNEL_JOIN=vpngw-join:...                     # join on first start
-TUNNEL_POLICY="0.0.0.0/0 balance lat nl; 192.168.1.0/24 pin office-a"
-TUNNEL_FAILBACK_HOLD=5m
 ```
 
 `TUNNEL_PEER_<NAME>_SUBNETS/EXIT/ALLOW/ADDRESS/NAT` are gone (refused at

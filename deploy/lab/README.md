@@ -19,17 +19,19 @@ use [site.compose.yml](site.compose.yml), which adds `lan-host`
 (traefik/whoami, answers HTTP on :80 with `LAB_SITE_NAME` and its address)
 in the network behind the site (`LAB_LAN_SUBNET`, `LAB_LAN_HOST`).
 
-Test networks for the mesh's policy, enabled per host by profiles of the
+Test networks for the mesh's exits, enabled per host by profiles of the
 same compose file (`COMPOSE_PROFILES` in `.env`):
 
 - **dc** (vpn-test3 and vpn-test4): `10.210.0.0/24`, the same network at two
   sites, each with a whoami host at `10.210.0.10` answering `<site>-dc`, so
-  the answer tells which site a client was sent to (balance, failover,
-  pin, deny). Both offer it to the mesh (*Mesh → Nodes → this node → Settings → Offered to the mesh*).
+  the answer tells which site a client was sent to (the nearest, the
+  backup, failover). Both offer it to the mesh (*Mesh → Nodes → this node →
+  Settings → Offered to the mesh*); vpn-test4 as a backup (`10.210.0.0/24
+  backup`), so vpn-test3 carries it while it is up.
 - **branch** (vpn-test2): `10.221.0.0/24`, hosts that use the gateway as
   their router (`10.221.0.0/24 transit via vpn-test3,vpn-test4` in its
   `TUNNEL_EXPORTS`, *Offered to the mesh*): `branch-host`
-  (curl) at `10.221.0.10`. More hosts, each in its own firewall bucket:
+  (curl) at `10.221.0.10`. More hosts (they all take the same exit):
   `sudo docker run --rm --network vpngw_branch --ip 10.221.0.11 curlimages/curl -s 10.210.0.10`.
   The internet goes through the mesh: the lab's router does not know the
   branch, so the host's own default gateway would not do. vpn-test2's own

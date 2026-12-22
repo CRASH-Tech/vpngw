@@ -338,16 +338,10 @@ func run() error {
 		// This site's own networks: what it exports to the mesh, transit
 		// networks included.
 		LocalNetworks: tun.LocalNetworks,
-		// Transit hosts: their via for the internet, else the gateway
-		// rules; their domain proxy connections may have an exit of their
-		// own.
-		TransitPolicy: func() string { return gatewayPolicy(cfg.TransitGateway()) },
-		TransitDomainsPolicy: func() string {
-			if gw := cfg.Str("TUNNEL_TRANSIT_DOMAINS_GATEWAY"); gw != "" {
-				return gatewayPolicy(gw)
-			}
-			return gatewayPolicy(cfg.TransitGateway())
-		},
+		// Transit hosts: their via for the internet; their domain proxy
+		// connections may have an exit of their own.
+		TransitGateway:        cfg.TransitGateway,
+		TransitDomainsGateway: cfg.TransitDomainsGateway,
 		Allowances: func() []firewall.Allowance {
 			var out []firewall.Allowance
 			for _, a := range tun.Allowances() {
@@ -416,10 +410,9 @@ func run() error {
 		if !ok {
 			return tunnels.LocalUser{}, false
 		}
-		// The planner's key as the firewall gives it (core: firewall.Session.Key).
-		u := tunnels.LocalUser{Key: strings.ToLower(s.Username), Session: meshSession(s)}
+		u := tunnels.LocalUser{Session: meshSession(s)}
 		if s.Profile != nil {
-			u.Rules, u.Allow = s.Profile.Exits, s.Profile.Allow
+			u.Gateway, u.Allow = s.Profile.Gateway, s.Profile.Allow
 		}
 		usage, err := fw.SessionUsage(ip)
 		if err != nil {
@@ -474,7 +467,7 @@ func run() error {
 				return tunnels.Subject{}, fmt.Errorf("group %s: %s", g.Name, g.Error)
 			}
 			p = g.Profile
-			s := tunnels.Subject{Label: "group " + g.Name, Rules: p.Exits, Allow: p.Networks(), Domains: p.Domains, RulesFrom: "group " + g.Name,
+			s := tunnels.Subject{Label: "group " + g.Name, Gateway: p.Gateway, Allow: p.Networks(), Domains: p.Domains, GatewayFrom: "group " + g.Name,
 				Sources: tunnels.PoolSources(cfg, p.ClientPool)}
 			s.About = fmt.Sprintf("the group's settings from the claims of %s as of %s", g.From, g.FromAt.Format("2006-01-02 15:04"))
 			return s, nil
@@ -492,7 +485,7 @@ func run() error {
 		if err != nil {
 			return tunnels.Subject{}, fmt.Errorf("%s: %v", login, err)
 		}
-		s := tunnels.Subject{Label: login, Key: strings.ToLower(user), Rules: p.Exits, Allow: p.Networks(), Domains: p.Domains}
+		s := tunnels.Subject{Label: login, Gateway: p.Gateway, Allow: p.Networks(), Domains: p.Domains}
 		// Its addresses: its live sessions', else the pool it would get one
 		// from.
 		for _, sess := range c.Sessions() {
@@ -504,11 +497,11 @@ func run() error {
 			s.Sources = tunnels.PoolSources(cfg, p.ClientPool)
 		}
 		if p.Group != "" {
-			s.RulesFrom = "group " + p.Group
+			s.GatewayFrom = "group " + p.Group
 		} else if c.IsEmergency(user) {
-			s.RulesFrom = "the emergency administrator (everything)"
+			s.GatewayFrom = "the emergency administrator (everything)"
 		} else {
-			s.RulesFrom = "the user's groups"
+			s.GatewayFrom = "the user's groups"
 		}
 		return s, nil
 	}
@@ -516,7 +509,6 @@ func run() error {
 		r := fw.HostRoute(dst)
 		return tunnels.RouteInfo{Prefix: r.Prefix, Dev: r.Dev, Via: r.Via, Error: r.Error}
 	}
-	tun.HostKey = firewall.HostKey
 	tun.HostSource = fw.HostSource
 	var dp *dnsproxy.Server
 	// Indexed vpnDomains: per profile, and TUNNEL_TRANSIT_DOMAINS until it
@@ -555,7 +547,7 @@ func run() error {
 				// Hosts routed through this node (transit networks).
 				for _, src := range cfg.TransitSources() {
 					if src.Contains(ip) {
-						mark, exit := fw.TransitDomainsMark(ip)
+						mark, exit := fw.TransitDomainsMark()
 						return dnsproxy.Policy{Domains: transitDomains(), Upstream: cfg.Addrs("TUNNEL_TRANSIT_DOMAINS_DNS"), Gateway: exit, Mark: mark}, true
 					}
 				}
@@ -663,7 +655,7 @@ func run() error {
 				continue
 			case "TUNNEL_TRANSIT_DOMAINS_DNS":
 				continue // read per lookup
-			case "TUNNEL_EXPORTS", "TUNNEL_TRANSIT_DOMAINS_GATEWAY", "TUNNEL_POLICY", "TUNNEL_FAILBACK_HOLD", "ROUTED_SOURCES":
+			case "TUNNEL_EXPORTS", "TUNNEL_TRANSIT_DOMAINS_GATEWAY", "ROUTED_SOURCES":
 				// Applied without restarting the node (the tunnels manager
 				// gives the running node its exports and transit networks):
 				// a restart drops every link, and the other nodes then hold

@@ -9,11 +9,10 @@
 #            and site.test through the domain proxy
 #   site C — a node in between with links to A and B
 # A and C both offer 10.89.0.0/24 and 10.90.0.0/24 (a server with
-# 10.89.0.10 and 10.90.0.10-12 behind both): B balances its hosts over them
-# for 10.89.0.0/24 (no rule) and follows its rules (TUNNEL_POLICY) for
-# 10.90.0.0/24: failover C then A, 10.90.0.11 pinned to A, C denied for
-# 10.90.0.12; when C stops, its hosts fail over to A and come back after
-# TUNNEL_FAILBACK_HOLD.
+# 10.89.0.10 and 10.90.0.10 behind both), A 10.90.0.0/24 as a backup: B
+# sends all its hosts through the nearest for 10.89.0.0/24 and through C for
+# 10.90.0.0/24; when C stops, they fail over to A, and stay there for the
+# failback hold when C comes back.
 # B learns what A offers from A itself (records) and links to A directly
 # (two addresses, the first dead) and to C. Then: an unknown site is refused
 # with its key; when the direct link B–A is cut, B reaches A through C and
@@ -68,7 +67,7 @@ node() { # name ip lan lan-ip env... (lan "-": none)
 # the internet; its hosts reach B's network.
 node a 172.31.240.10 lan-a 10.66.0.2 \
   -e NODE_NAME=SITEA -e TUNNEL_PRIVATE_KEY=$KEY_A -e TUNNEL_LISTEN=0.0.0.0:444 -e TUNNEL_PUBLIC_ENDPOINTS=172.31.240.10:444 \
-  -e "TUNNEL_EXPORTS=10.66.0.0/24 transit, 10.88.0.0/24, 0.0.0.0/0, 10.89.0.0/24, 10.90.0.0/24" \
+  -e "TUNNEL_EXPORTS=10.66.0.0/24 transit, 10.88.0.0/24, 0.0.0.0/0, 10.89.0.0/24, 10.90.0.0/24 backup" \
   -e TUNNEL_PEER_SITEB_PUBLIC_KEY=$PUB_B -e TUNNEL_PEER_SITEC_PUBLIC_KEY=$PUB_C
 # Site B: gateway for its hosts; links to A (first address dead) and C.
 node b 172.31.240.20 lan-b 10.77.0.2 \
@@ -76,8 +75,7 @@ node b 172.31.240.20 lan-b 10.77.0.2 \
   -e "TUNNEL_EXPORTS=10.77.0.0/24 transit via SITEA" \
   -e TUNNEL_PEER_SITEA_PUBLIC_KEY=$PUB_A -e "TUNNEL_PEER_SITEA_ENDPOINT=172.31.240.99:444, 172.31.240.10:444" \
   -e TUNNEL_PEER_SITEC_PUBLIC_KEY=$PUB_C -e TUNNEL_PEER_SITEC_ENDPOINT=172.31.240.30:444 \
-  -e "TUNNEL_TRANSIT_DOMAINS=site.test !private.site.test" -e TUNNEL_TRANSIT_DOMAINS_GATEWAY=SITEA -e TUNNEL_TRANSIT_DOMAINS_DNS=10.88.0.10 \
-  -e "TUNNEL_POLICY=10.90.0.0/24 failover SITEC SITEA; 10.90.0.11/32 pin SITEA; 10.90.0.12/32 deny SITEC" -e TUNNEL_FAILBACK_HOLD=20s
+  -e "TUNNEL_TRANSIT_DOMAINS=site.test !private.site.test" -e TUNNEL_TRANSIT_DOMAINS_GATEWAY=SITEA -e TUNNEL_TRANSIT_DOMAINS_DNS=10.88.0.10
 # Site C: in between, offers the networks A offers too.
 node c 172.31.240.30 - - \
   -e NODE_NAME=SITEC -e TUNNEL_PRIVATE_KEY=$KEY_C -e TUNNEL_LISTEN=0.0.0.0:444 -e TUNNEL_PUBLIC_ENDPOINTS=172.31.240.30:444 -e "TUNNEL_EXPORTS=10.89.0.0/24 10.90.0.0/24" \
@@ -100,9 +98,7 @@ for n in a:2 c:3; do
 done
 client dual net-y 10.89.0.10 10.89.0.1
 docker network connect --ip 10.90.0.10 $P-net-z $P-dual
-ZIF=$(docker exec $P-dual ip -o -4 addr show | awk '/10\.90\.0\.10/ {print $2}')
-docker exec $P-dual sh -c "ip addr add 10.90.0.11/24 dev $ZIF && ip addr add 10.90.0.12/24 dev $ZIF"
-# More addresses of B's host: routed hosts are spread over exits by address.
+# More addresses of B's host: all of them take the same exit.
 for i in $(seq 20 31); do docker exec $P-host-b ip addr add 10.77.0.$i/24 dev eth0; done
 # Bulk TCP targets on both sites (MTU checks).
 STATE=$(cd "$(dirname "$0")" && pwd)/.state; mkdir -p "$STATE"
@@ -151,31 +147,28 @@ check "domain proxy: an excluded subdomain (!private.site.test) is not given a p
 check "domain proxy: unknown names are not given pool addresses" "! docker exec $P-host-b dig +short +time=3 @198.18.0.1 other.test A | grep -q '^198\.18\.'"
 check "domain proxy: site A without TUNNEL_TRANSIT_DOMAINS gives its hosts no pool addresses" "! docker exec $P-target dig +short +time=3 @198.18.0.1 www.site.test A | grep -q '^198\.18\.'"
 
-# Exit policy. exit SRC DST: the address of the exit that carried a request
+# Exits. exit_of SRC DST: the address of the exit that carried a request
 # from B's host (A is .2, C is .3 in these networks).
 exit_of() { docker exec $P-host-b curl -s -m 5 --interface $1 http://$2:8080/ip; }
 seen=""; for i in $(seq 20 31); do seen="$seen $(exit_of 10.77.0.$i 10.89.0.10)"; done
-check "balance (no rule): B's hosts are spread over A and C for 10.89.0.0/24 ($seen)" "echo '$seen' | grep -q '10\.89\.0\.2' && echo '$seen' | grep -q '10\.89\.0\.3'"
+one=$(echo $seen | tr ' ' '\n' | sort -u)
+check "nearest: all of B's hosts leave through one exit for 10.89.0.0/24 ($one)" "[ \"\$(echo '$one' | wc -l)\" = 1 ] && echo '$one' | grep -qxE '10\.89\.0\.[23]'"
 E1=$(exit_of 10.77.0.20 10.89.0.10); E2=$(exit_of 10.77.0.20 10.89.0.10)
-check "balance: a host keeps its exit ($E1, $E2)" "[ -n '$E1' ] && [ '$E1' = '$E2' ]"
-check "failover rule: 10.90.0.0/24 through C, the first" "[ \"\$(exit_of 10.77.0.10 10.90.0.10)\" = 10.90.0.3 ]"
-check "pin rule: 10.90.0.11 through A only" "[ \"\$(exit_of 10.77.0.10 10.90.0.11)\" = 10.90.0.2 ]"
-check "deny rule: 10.90.0.12 never through C" "[ \"\$(exit_of 10.77.0.10 10.90.0.12)\" = 10.90.0.2 ]"
-check "B routes 10.90.0.11 into A's tunnel for its hosts" "docker exec $P-b ip route show table all | grep -q '10.90.0.11 dev gp-sitea'"
-# C stops: B's hosts fail over to A for 10.90.0.0/24, and come back to C
-# only after C has been up for TUNNEL_FAILBACK_HOLD (20 s).
+check "a host keeps its exit ($E1, $E2)" "[ -n '$E1' ] && [ '$E1' = '$E2' ]"
+check "backup: 10.90.0.0/24 through C, A offers it as a backup" "[ \"\$(exit_of 10.77.0.10 10.90.0.10)\" = 10.90.0.3 ]"
+check "B routes 10.90.0.0/24 into C's tunnel for its hosts" "docker exec $P-b ip route show table all | grep -q '10.90.0.0/24 dev gp-sitec'"
+# C stops: B's hosts fail over to A for 10.90.0.0/24, and stay there for
+# the failback hold (5 minutes, not waited for here) when C comes back.
 UP_C=$(count b 'SITEC\] reached directly')
 docker pause $P-c >/dev/null
 fo=1; for i in $(seq 1 30); do [ "$(exit_of 10.77.0.10 10.90.0.10)" = 10.90.0.2 ] && { fo=0; break; }; sleep 1; done
-check "C down: failover to A (after ${i}s)" "[ $fo = 0 ]"
+check "C down: failover to the backup A (after ${i}s)" "[ $fo = 0 ]"
 check "C down: 10.89.0.0/24 all through A" "[ \"\$(exit_of 10.77.0.20 10.89.0.10)\$(exit_of 10.77.0.21 10.89.0.10)\$(exit_of 10.77.0.22 10.89.0.10)\" = 10.89.0.210.89.0.210.89.0.2 ]"
 docker unpause $P-c >/dev/null
 back=1; for i in $(seq 1 40); do [ "$(count b 'SITEC\] reached directly')" -gt "$UP_C" ] && { back=0; break; }; sleep 1; done
 check "C is back (after ${i}s)" "[ $back = 0 ]"
 sleep 3
 check "failback hold: still through A just after C came back" "[ \"\$(exit_of 10.77.0.10 10.90.0.10)\" = 10.90.0.2 ]"
-fb=1; for i in $(seq 1 40); do [ "$(exit_of 10.77.0.10 10.90.0.10)" = 10.90.0.3 ] && { fb=0; break; }; sleep 1; done
-check "failback to C after the hold (another ${i}s)" "[ $fb = 0 ] && [ $i -ge 10 ]"
 
 # A site A does not know: refused, and A shows its key.
 docker run -d --rm --name $P-d --network $P-wan --ip 172.31.240.40 --cap-add NET_ADMIN --device /dev/net/tun \
@@ -223,8 +216,12 @@ check "F is refused with the used string, with the reason" "docker logs $P-f 2>&
 check "A journals the refusal" "docker logs $P-a 2>&1 | grep -q 'mesh join refused.*SITEF'"
 JOIN_C=$(docker exec $P-c vpngw invite 2>/dev/null)
 check "F joins through C with vpngw join" "docker exec $P-f vpngw join '$JOIN_C' | grep -q 'linked with SITEC'"
-seen=1; for i in $(seq 1 20); do docker logs $P-a 2>&1 | grep -q 'SITEF\] reached via SITEC' && { seen=0; break; }; sleep 1; done
+# A learns F from C's records, then links with it by itself: it may reach
+# it directly before it ever routed through C.
+seen=1; for i in $(seq 1 20); do docker logs $P-a 2>&1 | grep -qE 'SITEF\] reached (via SITEC|directly)' && { seen=0; break; }; sleep 1; done
 check "A learns F through C (${i}s)" "[ $seen = 0 ]"
+# Seen flaky (2 of 3 runs, 2026-12-22): on failure, what A, C and F logged.
+[ $seen = 0 ] || { echo "--- DEBUG A"; docker logs $P-a 2>&1 | grep -i 'SITEF\|join' | tail -20; echo "--- DEBUG C"; docker logs $P-c 2>&1 | grep -i 'SITEF\|join' | tail -20; echo "--- DEBUG F"; docker logs $P-f 2>&1 | tail -40; }
 check "vpngw join says when the node is linked already" "docker exec $P-f vpngw join '$JOIN_C' 2>&1 | grep -q 'linked with SITEC already'"
 CONN_E=$(count e 'SITEA\] connected to')
 docker restart -t 1 $P-e >/dev/null

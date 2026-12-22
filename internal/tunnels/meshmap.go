@@ -64,11 +64,10 @@ type MapNode struct {
 // MapExport is a network a node offers and what it is for this node.
 type MapExport struct {
 	Prefix string `json:"prefix"`
-	// Role: here (this node's own), active, balance (shares the clients),
-	// backup, down, rule (the rule leaves it out), host (this node uses
-	// its own routes for it).
+	// Role: here (this node's own), active (in use), backup (up, not in
+	// use), down, host (not for clients without vpnGateway: the internet
+	// leaves through this node's own route).
 	Role string `json:"role"`
-	Rule string `json:"rule,omitempty"`
 }
 
 // MapLink is a link between two nodes.
@@ -297,45 +296,16 @@ func exportRole(s mesh.NodeStatus, p netip.Prefix, exits []Exit) MapExport {
 		e.Role = "host"
 		return e
 	}
-	e.Rule = ex.Rule
-	if slices.ContainsFunc(ex.Others, func(o string) bool { return strings.EqualFold(o, s.Name) }) {
-		e.Role = "rule" // left out by a rule; the internet without one: this node's routes
-		if ex.Rule == "" && p.Bits() == 0 {
-			e.Role = "host"
-		}
-		return e
-	}
-	idx := slices.IndexFunc(ex.Candidates, func(c ExitNode) bool { return strings.EqualFold(c.Name, s.Name) })
-	if idx < 0 {
-		e.Role = "host"
-		if ex.Rule != "" {
-			e.Role = "rule"
-		}
-		return e
-	}
-	c := ex.Candidates[idx]
-	earlierUp := slices.ContainsFunc(ex.Candidates[:idx], func(o ExitNode) bool { return o.Up })
-	peers := 0 // candidates offering it as this one does (both backups or neither)
-	for _, o := range ex.Candidates {
-		if o.Backup == c.Backup {
-			peers++
-		}
-	}
+	c := slices.IndexFunc(ex.Candidates, func(c Candidate) bool { return !c.Self && strings.EqualFold(c.Name, s.Name) })
 	switch {
-	case !c.Up:
+	case c < 0:
+		e.Role = "host" // not for clients without vpnGateway (the internet: this node's own route)
+	case !ex.Candidates[c].Up:
 		e.Role = "down"
-	case c.Backup && earlierUp:
-		e.Role = "backup" // offered as a backup: others carry it
-	case ex.Mode == "balance" || ex.Mode == "" && peers > 1 && !ex.Hop.Host:
-		e.Role = "balance"
+	case !ex.Hop.Drop && strings.EqualFold(ex.Hop.Node, s.Name):
+		e.Role = "active"
 	default:
 		e.Role = "backup"
-		for _, o := range ex.Candidates[:idx] {
-			if o.Up {
-				return e
-			}
-		}
-		e.Role = "active"
 	}
 	return e
 }

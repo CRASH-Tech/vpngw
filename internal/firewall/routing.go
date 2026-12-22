@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"hash/fnv"
 	"log/slog"
 	"net"
 	"net/netip"
@@ -16,9 +15,8 @@ import (
 // node. Each class of clients whose traffic goes the same ways — a route
 // set: for every network of the mesh the node it leaves through, and the
 // exit for the internet — has a mark (markBase | index) and two tables.
-// Sessions get their set's mark (sessmark); routed hosts are spread over 64
-// buckets by a hash of their address (transit_bucket), each bucket with
-// its set. The rules only match marked packets, so the host's own traffic
+// Sessions get their set's mark (sessmark); routed hosts all get theirs
+// (chain transit_mark). The rules only match marked packets, so the host's own traffic
 // is never affected:
 //
 //	15010+i  fwmark markBase+i       lookup 15100+i   the set's networks of the mesh
@@ -46,8 +44,6 @@ const (
 	tableReplyBase = 15500
 	maxSets        = 199
 	replyMark      = 0x76680000
-	buckets        = 64
-	hashSeed       = 0x7667
 )
 
 // Route is where traffic for a network goes, for one class of clients.
@@ -87,11 +83,9 @@ func (r Route) Exit() string {
 	}
 }
 
-// Planner decides the routes of a client: key identifies it (a user name,
-// or "host-<bucket>" for routed hosts), policy are its exit rules (opaque
-// here).
+// Planner decides the routes of clients with a vpnGateway ("" = none).
 type Planner interface {
-	Routes(key, policy string) []Route
+	Routes(gateway string) []Route
 }
 
 // routeSet is a set of routes several clients share.
@@ -142,11 +136,11 @@ func (m *Manager) planner() Planner {
 
 // setFor returns the route set of a client, creating it (not installed
 // yet); nil: the host's routes.
-func (m *Manager) setFor(pl Planner, key, policy string) *routeSet {
+func (m *Manager) setFor(pl Planner, gateway string) *routeSet {
 	if pl == nil {
 		return nil
 	}
-	routes := pl.Routes(key, policy)
+	routes := pl.Routes(gateway)
 	k := setKey(routes)
 	if k == "" {
 		return nil
@@ -162,7 +156,7 @@ func (m *Manager) setFor(pl Planner, key, policy string) *routeSet {
 	for ; idx <= maxSets && used[idx]; idx++ {
 	}
 	if idx > maxSets {
-		slog.Error("too many different route sets: this client uses the host's routes", "key", key, "sets", maxSets)
+		slog.Error("too many different route sets: this client uses the host's routes", "gateway", gateway, "sets", maxSets)
 		return nil
 	}
 	s := &routeSet{idx: idx, key: k, routes: routes, installed: map[string]string{}}
@@ -278,15 +272,15 @@ func (m *Manager) ensureRule(prio int, args ...string) error {
 	return err
 }
 
-// policies returns the exit rules of routed hosts and of their domain
+// gateways returns the internet exits of routed hosts and of their domain
 // proxy connections.
-func (m *Manager) policies() (transit, domains string) {
-	if m.opt.TransitPolicy != nil {
-		transit = m.opt.TransitPolicy()
+func (m *Manager) gateways() (transit, domains string) {
+	if m.opt.TransitGateway != nil {
+		transit = m.opt.TransitGateway()
 	}
 	domains = transit
-	if m.opt.TransitDomainsPolicy != nil {
-		domains = m.opt.TransitDomainsPolicy()
+	if m.opt.TransitDomainsGateway != nil {
+		domains = m.opt.TransitDomainsGateway()
 	}
 	return transit, domains
 }
@@ -311,23 +305,22 @@ func (m *Manager) sync() {
 	}
 	var moves []move
 	for ip, st := range m.sessions {
-		s := m.setFor(pl, st.key, st.policy)
+		s := m.setFor(pl, st.gateway)
 		use(s)
 		if s.keyOf() != st.set {
 			moves = append(moves, move{ip, s})
 		}
 	}
 	srcs := m.transitSources()
-	var hostSets, domSets [buckets]*routeSet
-	transitPol, domPol := m.policies()
+	var hostSet, domSet *routeSet
+	transitGw, domGw := m.gateways()
+	ownDom := domGw != transitGw && m.opt.DomainPool.IsValid()
 	if len(srcs) > 0 {
-		for b := 0; b < buckets; b++ {
-			hostSets[b] = m.setFor(pl, hostKey(b), transitPol)
-			use(hostSets[b])
-			if domPol != transitPol && m.opt.DomainPool.IsValid() {
-				domSets[b] = m.setFor(pl, hostKey(b), domPol)
-				use(domSets[b])
-			}
+		hostSet = m.setFor(pl, transitGw)
+		use(hostSet)
+		if ownDom {
+			domSet = m.setFor(pl, domGw)
+			use(domSet)
 		}
 	}
 	m.installSets(fresh)
@@ -338,18 +331,11 @@ func (m *Manager) sync() {
 		fmt.Fprintf(&b, "delete element inet %s sessmark { %s }\n", table, mv.ip)
 		fmt.Fprintf(&b, "add element inet %s sessmark { %s : 0x%x }\n", table, mv.ip, mv.set.mark())
 	}
-	fmt.Fprintf(&b, "flush map inet %s transit_bucket\nflush map inet %s transit_dom_bucket\n", table, table)
+	fmt.Fprintf(&b, "flush chain inet %s transit_mark\n", table)
 	if len(srcs) > 0 {
-		var el, del []string
-		for i := 0; i < buckets; i++ {
-			el = append(el, fmt.Sprintf("%d : 0x%x", i, hostSets[i].mark()))
-			if domPol != transitPol && m.opt.DomainPool.IsValid() {
-				del = append(del, fmt.Sprintf("%d : 0x%x", i, domSets[i].mark()))
-			}
-		}
-		fmt.Fprintf(&b, "add element inet %s transit_bucket { %s }\n", table, strings.Join(el, ", "))
-		if len(del) > 0 {
-			fmt.Fprintf(&b, "add element inet %s transit_dom_bucket { %s }\n", table, strings.Join(del, ", "))
+		fmt.Fprintf(&b, "add rule inet %s transit_mark meta mark set 0x%x\n", table, hostSet.mark())
+		if ownDom {
+			fmt.Fprintf(&b, "add rule inet %s transit_mark ip daddr @domain_pool meta mark set 0x%x\n", table, domSet.mark())
 		}
 	}
 	b.WriteString(m.transitScript(srcs))
@@ -361,7 +347,7 @@ func (m *Manager) sync() {
 			}
 			st.set, st.moved = mv.set.keyOf(), true
 		}
-		m.hostSets, m.domSets = hostSets, domSets
+		m.hostSet, m.domSet = hostSet, domSet
 	}
 	m.removeSets(m.usedSets())
 	m.syncSourceRoutes()
@@ -373,10 +359,8 @@ func (m *Manager) usedSets() map[string]bool {
 	for _, st := range m.sessions {
 		used[st.set] = true
 	}
-	for i := 0; i < buckets; i++ {
-		used[m.hostSets[i].keyOf()] = true
-		used[m.domSets[i].keyOf()] = true
-	}
+	used[m.hostSet.keyOf()] = true
+	used[m.domSet.keyOf()] = true
 	return used
 }
 
@@ -639,18 +623,13 @@ func (m *Manager) SessionMark(ip netip.Addr) (uint32, string) {
 }
 
 // TransitDomainsMark returns the mark and internet exit for the domain
-// proxy connections of a routed host. The bucket is chosen here by a hash
-// of its own (not the kernel's): with balanced exits the host's lookups may
-// leave through another exit of the same rule than its traffic.
-func (m *Manager) TransitDomainsMark(ip netip.Addr) (uint32, string) {
+// proxy connections of routed hosts.
+func (m *Manager) TransitDomainsMark() (uint32, string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	h := fnv.New32a()
-	_, _ = h.Write(ip.AsSlice())
-	b := h.Sum32() % buckets
-	s := m.domSets[b]
+	s := m.domSet
 	if s == nil {
-		s = m.hostSets[b]
+		s = m.hostSet
 	}
 	return s.mark(), defaultExit(s)
 }

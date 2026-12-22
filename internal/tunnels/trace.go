@@ -17,7 +17,7 @@ import (
 
 // Trace: where the traffic of one client to one destination goes, as its
 // ingress node (the node the client is connected or routed to) decides it
-// — the network, the rule, the exit and its backups, the path through the
+// — the network, the exit and its backups, the path through the
 // mesh — and what the exit then does with it. The ingress node answers
 // the query "trace"; the asker then asks every exit in use ("deliver")
 // whether it takes the traffic and where its host sends it.
@@ -32,19 +32,18 @@ type TraceQuery struct {
 // Subject is the client a trace is for.
 type Subject struct {
 	Label string // for people
-	Key   string // the planner's key: spreads balanced exits ("" = no particular client)
-	Rules []policy.Rule
-	// RulesFrom says where Rules come from ("group dc1").
-	RulesFrom string
+	// Gateway is its vpnGateway, the internet exits ("" = this node's own
+	// route); GatewayFrom says where it comes from ("group dc1").
+	Gateway     string
+	GatewayFrom string
 	// Allow is what it may reach; nil: not limited by this node.
 	Allow   []netip.Prefix
 	Domains []string // names its connections to go through the domain proxy (vpnDomains)
-	// DomainRules are the exit rules of its domain proxy connections when
-	// they differ from Rules (routed hosts).
-	DomainRules    []policy.Rule
-	DomainRulesSet bool
-	Note           string // how Key was chosen, for people
-	About          string // where the subject's settings come from, for people
+	// DomainGateway is the internet exit of its domain proxy connections
+	// when it differs from Gateway (routed hosts).
+	DomainGateway    string
+	DomainGatewaySet bool
+	About            string // where the subject's settings come from, for people
 	// Sources are the addresses its traffic starts from: its live
 	// sessions' addresses at the ingress node, else the pool it would get
 	// an address from; a routed host's own address.
@@ -83,18 +82,19 @@ type Trace struct {
 	// Kind: mesh (through the mesh to a node offering it), internet,
 	// host (the ingress host's own routes), node (a node's overlay
 	// address), drop (no usable exit).
-	Kind     string      `json:"kind,omitempty"`
-	Prefix   string      `json:"prefix,omitempty"` // the destination as the planner has it
-	Rule     string      `json:"rule,omitempty"`
-	RuleFrom string      `json:"rule_from,omitempty"` // "gateway" or what Subject.RulesFrom says
-	Mode     string      `json:"mode,omitempty"`      // the rule's; "" = default
-	Exit     string      `json:"exit,omitempty"`      // the node in use; "" when shared or dropped
-	Via      string      `json:"via,omitempty"`       // a next hop or interface of the ingress host
-	Shared   []string    `json:"shared,omitempty"`    // no particular client: each of these takes some
-	Exits    []TraceExit `json:"exits"`
-	Denied   []string    `json:"denied,omitempty"`
-	Host     *RouteInfo  `json:"host_route,omitempty"` // the ingress host's route, when its routes decide
-	Steps    []string    `json:"steps"`
+	Kind   string `json:"kind,omitempty"`
+	Prefix string `json:"prefix,omitempty"` // the destination as the planner has it
+	// Gateway is the client's vpnGateway when it decides (the internet),
+	// GatewayFrom where it comes from; Fallback: none of its nodes is up,
+	// the nearest internet exit carries the traffic.
+	Gateway     string      `json:"gateway,omitempty"`
+	GatewayFrom string      `json:"gateway_from,omitempty"`
+	Fallback    bool        `json:"fallback,omitempty"`
+	Exit        string      `json:"exit,omitempty"` // the node in use; "" when dropped
+	Via         string      `json:"via,omitempty"`  // a next hop or interface of the ingress host
+	Exits       []TraceExit `json:"exits"`
+	Host        *RouteInfo  `json:"host_route,omitempty"` // the ingress host's route, when its routes decide
+	Steps       []string    `json:"steps"`
 	// Delivery is what the exits in use say (the asker fills it in).
 	Delivery []Delivery `json:"delivery,omitempty"`
 	// Ways is every way of the client (no destination given).
@@ -110,7 +110,7 @@ type TraceExit struct {
 	Node      string   `json:"node"`
 	Self      bool     `json:"self,omitempty"` // the ingress node itself
 	Hop       bool     `json:"hop,omitempty"`  // an interface or next hop of the ingress host
-	Role      string   `json:"role"`           // in use, shares, backup, down, waiting
+	Role      string   `json:"role"`           // in use, backup, down, waiting, bypassed
 	Path      []string `json:"path,omitempty"` // from the ingress node, the exit last
 	Reachable bool     `json:"reachable"`
 }
@@ -159,22 +159,11 @@ func (m *Manager) subject(q TraceQuery) (Subject, error) {
 		if !in {
 			return Subject{}, fmt.Errorf("%s is in no transit network here (TUNNEL_EXPORTS ... transit)", a)
 		}
-		s := Subject{Label: "routed host " + a.String(), Allow: nil, Domains: m.Cfg.TransitDomains(), RulesFrom: "TUNNEL_EXPORTS (transit via)",
-			Sources: []Source{{Prefix: netip.PrefixFrom(a, 32), Host: true}}}
-		if gw := m.Cfg.TransitGateway(); gw != "" {
-			if r, err := policy.GatewayRule(gw); err == nil {
-				s.Rules = []policy.Rule{r}
-			}
-		}
-		// As the firewall has them (TransitDomainsPolicy).
-		if gw := m.Cfg.Str("TUNNEL_TRANSIT_DOMAINS_GATEWAY"); gw != "" && gw != m.Cfg.TransitGateway() {
-			if r, err := policy.GatewayRule(gw); err == nil {
-				s.DomainRules, s.DomainRulesSet = []policy.Rule{r}, true
-			}
-		}
-		if m.HostKey != nil {
-			s.Key = m.HostKey(a)
-			s.Note = "routed hosts are spread over 64 buckets by their address: this one is " + strings.Replace(s.Key, "host-", "bucket ", 1)
+		s := Subject{Label: "routed host " + a.String(), Allow: nil, Domains: m.Cfg.TransitDomains(), GatewayFrom: "TUNNEL_EXPORTS (transit via)",
+			Gateway: m.Cfg.TransitGateway(), Sources: []Source{{Prefix: netip.PrefixFrom(a, 32), Host: true}}}
+		// As the firewall has it (TransitDomainsGateway).
+		if gw := m.Cfg.TransitDomainsGateway(); gw != s.Gateway {
+			s.DomainGateway, s.DomainGatewaySet = gw, true
 		}
 		return s, nil
 	case q.Login != "":
@@ -183,7 +172,7 @@ func (m *Manager) subject(q TraceQuery) (Subject, error) {
 		}
 		return m.LoginSubject(strings.TrimSpace(q.Login))
 	}
-	return Subject{Label: "any client without group rules", Sources: PoolSources(m.Cfg, netip.Prefix{})}, nil
+	return Subject{Label: "any client without vpnGateway", Sources: PoolSources(m.Cfg, netip.Prefix{})}, nil
 }
 
 // localSubjects answers "subjects".
@@ -228,7 +217,7 @@ func (m *Manager) traceRoute(ctx context.Context, q TraceQuery, sub Subject) (Tr
 		if allow == nil {
 			allow = []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}
 		}
-		ways := p.Paths(LocalUser{Key: sub.Key, Rules: sub.Rules, Allow: allow, Session: MeshSession{User: sub.Label}})
+		ways := p.Paths(LocalUser{Gateway: sub.Gateway, Allow: allow, Session: MeshSession{User: sub.Label}})
 		t.Ways = &ways
 		return t, nil
 	}
@@ -242,12 +231,12 @@ func (m *Manager) traceRoute(ctx context.Context, q TraceQuery, sub Subject) (Tr
 	if name != "" {
 		step("%s resolves to %s at %s.", name, addr, p.self)
 	}
-	rules := sub.Rules
+	gw := sub.Gateway
 	if name != "" && len(sub.Domains) > 0 && policy.MatchDomain(sub.Domains, name) {
 		t.Domain = true
 		step("%s is in the domain list of %s (vpnDomains): the client gets an address of the domain pool, and %s makes the connections to %s for it.", name, who, p.self, addr)
-		if sub.DomainRulesSet {
-			rules = sub.DomainRules
+		if sub.DomainGatewaySet {
+			gw = sub.DomainGateway
 		}
 	}
 
@@ -291,14 +280,14 @@ func (m *Manager) traceRoute(ctx context.Context, q TraceQuery, sub Subject) (Tr
 	// the most specific network of the mesh; the internet only for public
 	// addresses.
 	var hop *Hop
-	hops := p.Plan(sub.Key, rules)
+	hops := p.Plan(gw)
 	for i := range hops {
 		h := &hops[i]
 		switch {
 		case h.Overlay:
 			if h.Prefix.Contains(addr) {
 				t.Kind, t.Prefix, t.Exit = "node", h.Prefix.String(), h.Node
-				step("%s is the overlay address of node %s: straight to it, no exit rules.", addr, h.Node)
+				step("%s is the overlay address of node %s: straight to it.", addr, h.Node)
 				if s, ok := p.node(h.Node); ok {
 					t.Exits = append(t.Exits, TraceExit{Node: s.Name, Role: "in use", Path: s.Path, Reachable: s.Reachable})
 					step("%s", pathStep(p.self, s))
@@ -321,12 +310,12 @@ func (m *Manager) traceRoute(ctx context.Context, q TraceQuery, sub Subject) (Tr
 	}
 	t.Prefix = hop.Prefix.String()
 	internet := hop.Prefix.Bits() == 0
-	cands, nextHops := p.candidates(hop.Prefix, rules)
-	byName := map[string]policy.Candidate{}
+	cands := p.candidates(hop.Prefix, gw)
+	byName := map[string]Candidate{}
 	var offering []string
 	for _, c := range cands {
 		byName[strings.ToLower(c.Name)] = c
-		if !c.Self && !nextHops[strings.ToLower(c.Name)] {
+		if !c.Self && !c.Hop {
 			offering = append(offering, c.Name)
 		}
 	}
@@ -338,67 +327,40 @@ func (m *Manager) traceRoute(ctx context.Context, q TraceQuery, sub Subject) (Tr
 		step("The most specific network of the mesh containing %s is %s, offered to %s by %s.", addr, hop.Prefix, p.self, listOr(offering, "no other node"))
 	}
 
-	// The rule.
-	t.Rule = hop.Rule
-	if hop.Rule != "" {
-		t.RuleFrom = "gateway"
-		for _, r := range rules {
-			if r.String() == hop.Rule {
-				t.RuleFrom = sub.RulesFrom
-				if t.RuleFrom == "" {
-					t.RuleFrom = "group"
-				}
-			}
+	// How the exit is chosen.
+	switch {
+	case internet && gw != "":
+		t.Gateway, t.GatewayFrom = gw, sub.GatewayFrom
+		from := sub.GatewayFrom
+		if from == "" {
+			from = "its group"
 		}
-		if r, err := policy.ParseRule(hop.Rule); err == nil {
-			t.Mode = r.Mode
-		}
-		from := "this node's rule (TUNNEL_POLICY)"
-		if t.RuleFrom != "gateway" {
-			from = "the rule of " + t.RuleFrom + ", over the gateway's"
-		}
-		step("Rule %q decides: %s.", hop.Rule, from)
-	} else if internet {
-		step("No rule for the internet: it leaves through %s's own default route.", p.self)
-	} else if len(offering) == 1 {
-		step("No rule for it, and %s is the only node offering it.", offering[0])
-	} else {
-		step("No rule for it: the nodes offering the most specific network share the clients, each client staying on one; the others are backups.")
-	}
-	if len(hop.Denied) > 0 {
-		t.Denied = hop.Denied
-		step("Never %s: a deny rule.", strings.Join(hop.Denied, ", "))
+		step("vpnGateway %q (%s) decides: the nearest of these that is up; while none is, the nearest internet exit; with none at all the traffic is dropped.", gw, from)
+	case internet:
+		step("No vpnGateway: the internet leaves through %s's own default route.", p.self)
+	case len(offering) == 1:
+		step("%s is the only node offering it.", offering[0])
+	default:
+		step("Several nodes offer it: the more specific network first, then the nodes without the backup mark, nearest first, then the backups. The one in use keeps the traffic while it is up.")
 	}
 
 	// Who takes it.
-	shared := p.shared(hop, byName, sub.Key)
-	if len(shared) > 1 {
-		t.Shared = shared
-	}
-	inUse := map[string]bool{}
-	for _, n := range shared {
-		inUse[strings.ToLower(n)] = true
-	}
-	if !hop.Drop && len(t.Shared) == 0 {
-		switch {
-		case hop.NextHop != "":
+	inUse := ""
+	if !hop.Drop {
+		inUse = hop.Node
+		if hop.NextHop != "" {
+			inUse = hop.NextHop
 			t.Exit, t.Via = p.self, hop.NextHop
-			inUse[strings.ToLower(hop.NextHop)] = true
-		default:
+		} else {
 			t.Exit = hop.Node
-			inUse[strings.ToLower(hop.Node)] = true
 		}
 	}
+	t.Fallback = hop.Fallback
 	for _, n := range hop.Order {
 		c := byName[strings.ToLower(n)]
-		e := TraceExit{Node: n, Self: c.Self, Hop: nextHops[strings.ToLower(n)], Reachable: c.Up}
-		if e.Hop {
-			e.Node = ruleSpelling(rules, n)
-		}
+		e := TraceExit{Node: n, Self: c.Self, Hop: c.Hop, Reachable: c.Up}
 		switch {
-		case inUse[strings.ToLower(n)] && len(t.Shared) > 0:
-			e.Role = "shares"
-		case inUse[strings.ToLower(n)]:
+		case inUse != "" && strings.EqualFold(n, inUse):
 			e.Role = "in use"
 		case !c.Up:
 			e.Role = "down"
@@ -414,25 +376,22 @@ func (m *Manager) traceRoute(ctx context.Context, q TraceQuery, sub Subject) (Tr
 		}
 		t.Exits = append(t.Exits, e)
 	}
+	for _, e := range t.Exits {
+		if e.Hop && !e.Reachable {
+			step("%s is no node of the mesh, and no interface or next hop of %s's host.", e.Node, p.self)
+		}
+	}
 	switch {
 	case hop.Drop:
 		t.Kind = "drop"
-		for _, e := range t.Exits {
-			if e.Hop && !e.Reachable {
-				step("%s is no node of the mesh, and no interface or next hop of %s's host.", e.Node, p.self)
-			}
-		}
 		step("No exit is usable now: the traffic is dropped, never sent through %s's default route instead.", p.self)
-	case len(t.Shared) > 0:
-		step("Shared by %s: each client stays on one of them (by its user name, or a routed host by its address). Pick a login to see one client's.", strings.Join(t.Shared, ", "))
 	case hop.NextHop != "":
 		step("In use: %s of %s's host (a vpnGateway naming no node).", hop.NextHop, p.self)
 	case hop.Host:
+		t.Kind = "host"
 		if internet {
-			t.Kind = "host"
 			step("In use: %s's own default route.", p.self)
 		} else {
-			t.Kind = "host"
 			step("In use: %s itself, its host's routes.", p.self)
 		}
 		if m.HostRoute != nil {
@@ -441,29 +400,19 @@ func (m *Manager) traceRoute(ctx context.Context, q TraceQuery, sub Subject) (Tr
 			step("%s", describeHostRoute(p.self, r))
 		}
 	default:
-		same := 0
-		for _, c := range cands {
-			if !c.Self && c.Spec == byName[strings.ToLower(hop.Node)].Spec {
-				same++
-			}
-		}
-		if sub.Key != "" && (t.Mode == policy.Balance || t.Mode == "" && !internet && same > 1) {
-			if sub.Note != "" {
-				step("This client's share: %s (%s).", hop.Node, sub.Note)
-			} else {
-				step("This client's share: %s (by the user name).", hop.Node)
-			}
-		}
 		if s, ok := p.node(hop.Node); ok {
 			step("In use: %s. %s", s.Name, pathStep(p.self, s))
 		}
 	}
+	if hop.Fallback {
+		step("None of %s is up: the nearest internet exit carries it until one is back.", gw)
+	}
 	if internet && t.Kind == "internet" && m.HostRoute != nil {
 		// The host's specific routes come before the internet exit.
 		if r := m.HostRoute(addr); r.Error == "" && r.Prefix != "" && r.Prefix != "default" {
-			t.Kind, t.Exit, t.Shared, t.Host = "host", p.self, nil, &r
+			t.Kind, t.Exit, t.Host = "host", p.self, &r
 			for i := range t.Exits {
-				if t.Exits[i].Role == "in use" || t.Exits[i].Role == "shares" {
+				if t.Exits[i].Role == "in use" {
 					t.Exits[i].Role = "bypassed"
 				}
 			}
@@ -474,7 +423,7 @@ func (m *Manager) traceRoute(ctx context.Context, q TraceQuery, sub Subject) (Tr
 	if t.Kind != "host" {
 		for _, e := range t.Exits {
 			if e.Role == "waiting" {
-				step("%s came back less than TUNNEL_FAILBACK_HOLD (%s) ago: it takes clients again after that, so a flapping node does not move them back and forth.", e.Node, m.Cfg.Dur("TUNNEL_FAILBACK_HOLD"))
+				step("%s came back less than %s ago: it takes the traffic again after that, so a flapping node does not move it back and forth.", e.Node, m.failbackHold())
 			}
 		}
 	}
@@ -488,70 +437,6 @@ func (m *Manager) traceRoute(ctx context.Context, q TraceQuery, sub Subject) (Tr
 		step("While it is down: %s, in this order.", strings.Join(backups, ", "))
 	}
 	return t, nil
-}
-
-// shared returns the nodes that take some clients for a destination when
-// no particular client is asked for (key ""): a balance rule, or several
-// nodes offering the most specific network without a rule.
-func (p *Planner) shared(h *Hop, byName map[string]policy.Candidate, key string) []string {
-	if key != "" || h.Drop {
-		return nil
-	}
-	ok := func(n string) bool { c := byName[strings.ToLower(n)]; return c.Up && c.Settled }
-	var out []string
-	mode := ""
-	if h.Rule != "" {
-		if r, err := policy.ParseRule(h.Rule); err == nil {
-			mode = r.Mode
-		}
-	}
-	switch {
-	case mode == policy.Balance:
-		for _, n := range h.Order {
-			if ok(n) {
-				out = append(out, n)
-			}
-		}
-	case h.Rule == "" && h.Prefix.Bits() > 0:
-		// The first group of equally specific candidates with a usable one.
-		for i := 0; i < len(h.Order); {
-			spec := byName[strings.ToLower(h.Order[i])].Spec
-			j := i
-			var group []string
-			self := false
-			for j < len(h.Order) && byName[strings.ToLower(h.Order[j])].Spec == spec {
-				if ok(h.Order[j]) {
-					group = append(group, h.Order[j])
-					self = self || byName[strings.ToLower(h.Order[j])].Self
-				}
-				j++
-			}
-			if len(group) > 0 {
-				if !self {
-					out = group
-				}
-				break
-			}
-			i = j
-		}
-	}
-	if len(out) < 2 {
-		return nil
-	}
-	return out
-}
-
-// ruleSpelling returns a name as the rules write it (candidates have it
-// lower-cased).
-func ruleSpelling(rules []policy.Rule, name string) string {
-	for _, r := range rules {
-		for _, n := range r.Nodes {
-			if strings.EqualFold(n, name) {
-				return n
-			}
-		}
-	}
-	return name
 }
 
 func listOr(names []string, none string) string {

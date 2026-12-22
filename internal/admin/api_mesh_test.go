@@ -124,14 +124,8 @@ func TestMeshSettings(t *testing.T) {
 	if code, body := s.send("PUT", "/api/mesh/self/exports", s.csrf, map[string]any{"exports": "10.1.0.0/16 via dc1"}); code != http.StatusUnprocessableEntity {
 		t.Fatalf("via without transit: %d %s", code, body)
 	}
-	if code, body := s.send("PUT", "/api/mesh/policy", s.csrf, map[string]string{"policy": "10.0.0.0/8 sideways dc1"}); code != http.StatusUnprocessableEntity {
-		t.Fatalf("a bad rule: %d %s", code, body)
-	}
-	if code, body := s.send("PUT", "/api/mesh/policy", s.csrf, map[string]string{"policy": "0.0.0.0/0 failover dc1 dc2"}); code != http.StatusOK {
-		t.Fatalf("a rule: %d %s", code, body)
-	}
 	var nets apiNetworks
-	if code := s.do("GET", "/api/mesh/networks", "", &nets); code != http.StatusOK || nets.PolicyFrom != "admin" || len(nets.Networks) == 0 || !nets.Networks[0].Internet {
+	if code := s.do("GET", "/api/mesh/networks", "", &nets); code != http.StatusOK || nets.FailbackHold != "5m0s" || len(nets.Networks) == 0 || !nets.Networks[0].Internet {
 		t.Fatalf("networks: %d %+v", code, nets)
 	}
 }

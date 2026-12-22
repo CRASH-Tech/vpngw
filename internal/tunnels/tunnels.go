@@ -100,9 +100,6 @@ type Manager struct {
 	// HostSource, if set, finds the host's interface and own address
 	// towards an address (the address it masquerades to).
 	HostSource func(dst netip.Addr) (string, netip.Addr)
-	// HostKey, if set, gives the planner's key of a routed host (its
-	// bucket in the firewall).
-	HostKey func(addr netip.Addr) string
 	// Pools, if set, returns this gateway's VPN client ranges in use (site
 	// pools and group pools with sessions), announced to the mesh.
 	Pools func() []netip.Prefix
@@ -119,8 +116,10 @@ type Manager struct {
 	nodes     func() []mesh.NodeStatus
 	testPeers map[string]*Manager
 
-	amu   sync.Mutex
-	avail map[string]*availState // reachability history (failback hold)
+	amu     sync.Mutex
+	avail   map[string]*availState // reachability history (failback hold)
+	hold    time.Duration          // failback hold (tests: shorter)
+	choices exitChoices            // the exits in use
 
 	addr addrCache // the automatic overlay address (address.go)
 	auto autoState // automatic links (autolink.go)

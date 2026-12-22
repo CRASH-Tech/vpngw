@@ -6,11 +6,27 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
+	"vpngw/internal/config"
 	"vpngw/internal/mesh"
 	"vpngw/internal/policy"
 )
+
+// Exits: where the traffic for a destination leaves the mesh.
+//
+// A network several nodes offer: this host (its own networks always stay
+// here, see the firewall's local_nets); then the node exporting the more
+// specific network; then the nodes without the backup mark, nearest
+// first (path cost: round-trip time and loss); then the backup ones,
+// nearest first. The internet leaves through this host, unless the client
+// has a vpnGateway: the nearest of its nodes that is up; none up: the
+// nearest internet exit; none at all: dropped.
+//
+// The choice sticks while its node is up, so connections are not moved
+// when round-trip times change; a node ranking higher (a preferred one
+// that came back) takes over once it has been up for config.FailbackHold.
 
 // Hop is where a client's traffic for one destination goes.
 type Hop struct {
@@ -21,28 +37,92 @@ type Hop struct {
 	// NextHop is a vpnGateway that names no node: an IPv4 next hop or an
 	// interface of this host.
 	NextHop string
-	Drop    bool     // no usable exit: dropped, never sent elsewhere
-	Rule    string   // the rule that decided ("" = default)
-	Order   []string // the nodes the rules admit, in this client's order
-	Denied  []string // nodes deny rules removed
-	Overlay bool     // a node's overlay address (not subject to rules)
+	Drop    bool // no usable exit: dropped, never sent elsewhere
+	// Fallback: the vpnGateway's nodes are all down, the nearest internet
+	// exit carries it.
+	Fallback bool
+	Order    []string // the candidates, best first
+	Overlay  bool     // a node's overlay address
 }
+
+// Candidate is a way out for one destination.
+type Candidate struct {
+	Name string
+	// Spec is the length of its export containing the destination (-1:
+	// none, this host's default route).
+	Spec    int
+	Backup  bool // it offers the network as a backup
+	Listed  bool // named by the client's vpnGateway
+	Self    bool // this node: the host's routes
+	Hop     bool // an interface or next hop of this host (vpnGateway)
+	Up      bool
+	Settled bool // up long enough to take clients back (failback hold)
+	Cost    int  // path cost from this node; 0 here
+}
+
+// better orders candidates: the client's vpnGateway, this host, the more
+// specific network, without backup, then the nearest.
+func better(a, b Candidate) bool {
+	if t := tierCmp(a, b); t != 0 {
+		return t < 0
+	}
+	if a.Cost != b.Cost {
+		return a.Cost < b.Cost
+	}
+	return strings.ToLower(a.Name) < strings.ToLower(b.Name)
+}
+
+// tierCmp compares what ranks candidates apart from their distance: < 0
+// when a ranks higher.
+func tierCmp(a, b Candidate) int {
+	switch {
+	case a.Listed != b.Listed:
+		return boolCmp(a.Listed)
+	case a.Self != b.Self:
+		return boolCmp(a.Self)
+	case a.Spec != b.Spec:
+		if a.Spec > b.Spec {
+			return -1
+		}
+		return 1
+	case a.Backup != b.Backup:
+		return boolCmp(!a.Backup)
+	}
+	return 0
+}
+
+func boolCmp(first bool) int {
+	if first {
+		return -1
+	}
+	return 1
+}
+
+// exitChoices are the exits in use, by destination and vpnGateway.
+type exitChoices struct {
+	mu sync.Mutex
+	m  map[string]exitChoice
+}
+
+type exitChoice struct {
+	name string
+	at   time.Time // when it was made
+}
+
+// choiceGrace: a choice younger than this still moves to a nearer node of
+// the same rank (round-trip times are measured only after links come up).
+const choiceGrace = 30 * time.Second
 
 // Planner decides exits from one snapshot of the mesh.
 type Planner struct {
 	self    string
 	nodes   []mesh.NodeStatus // other nodes with an interface
 	own     []netip.Prefix    // this node's exports
-	rules   []policy.Rule     // TUNNEL_POLICY
 	settled map[string]bool   // lower-case name → may take clients (back)
 	base    []netip.Prefix    // destinations for every client
 	hopUp   func(string) bool // a next hop or interface is usable
-}
-
-// Rules returns the gateway rules (TUNNEL_POLICY).
-func (m *Manager) Rules() []policy.Rule {
-	rs, _ := policy.ParseRules(m.Cfg.Str("TUNNEL_POLICY")) // validated when set
-	return rs
+	choices *exitChoices      // nil: nothing sticks (tests)
+	changed func()            // a choice changed or settles later
 }
 
 // availState follows a node's reachability for the failback hold.
@@ -53,11 +133,18 @@ type availState struct {
 	upAt     time.Time
 }
 
+func (m *Manager) failbackHold() time.Duration {
+	if m.hold > 0 {
+		return m.hold
+	}
+	return config.FailbackHold
+}
+
 // observe updates the nodes' reachability history and returns which nodes
-// may take clients: reachable, and either never lost or back for
-// TUNNEL_FAILBACK_HOLD.
+// may take clients: reachable, and either never lost or back for the
+// failback hold.
 func (m *Manager) observe(nodes []mesh.NodeStatus) map[string]bool {
-	hold := m.Cfg.Dur("TUNNEL_FAILBACK_HOLD")
+	hold := m.failbackHold()
 	now := time.Now()
 	m.amu.Lock()
 	defer m.amu.Unlock()
@@ -80,12 +167,8 @@ func (m *Manager) observe(nodes []mesh.NodeStatus) map[string]bool {
 			st.up, st.upAt = true, now
 			st.returned = st.wasUp
 			st.wasUp = true
-			if st.returned && hold > 0 {
-				time.AfterFunc(hold+time.Second, func() {
-					if m.OnChange != nil {
-						m.OnChange()
-					}
-				})
+			if st.returned {
+				time.AfterFunc(hold+time.Second, m.changed)
 			}
 		case !s.Reachable && st.up:
 			st.up = false
@@ -95,10 +178,19 @@ func (m *Manager) observe(nodes []mesh.NodeStatus) map[string]bool {
 	return out
 }
 
+// changed tells the firewall to look at the exits again (not from within
+// the planner's caller: it may hold the firewall's lock).
+func (m *Manager) changed() {
+	if m.OnChange != nil {
+		go m.OnChange()
+	}
+}
+
 // Planner takes a snapshot of the mesh to decide exits with.
 func (m *Manager) Planner() *Planner {
 	all := m.Nodes()
-	p := &Planner{self: m.SiteName(), own: m.Exports(), rules: m.Rules(), settled: m.observe(all), hopUp: hopUsable}
+	p := &Planner{self: m.SiteName(), own: m.Exports(), settled: m.observe(all), hopUp: hopUsable,
+		choices: &m.choices, changed: m.changed}
 	for _, s := range all {
 		if !s.Self && s.Iface != "" {
 			p.nodes = append(p.nodes, s)
@@ -122,11 +214,6 @@ func (m *Manager) Planner() *Planner {
 			if e.Bits() > 0 {
 				add(e)
 			}
-		}
-	}
-	for _, r := range p.rules {
-		if !r.All() && r.Network.Bits() > 0 {
-			add(r.Network)
 		}
 	}
 	return p
@@ -202,53 +289,6 @@ func (p *Planner) node(name string) (mesh.NodeStatus, bool) {
 	return mesh.NodeStatus{}, false
 }
 
-// candidates returns who can carry traffic to dst for a client with these
-// group rules, and the next hops among them.
-func (p *Planner) candidates(dst netip.Prefix, group []policy.Rule) ([]policy.Candidate, map[string]bool) {
-	var out []policy.Candidate
-	for _, s := range p.nodes {
-		if sp, backup := specBackup(s, dst); sp >= 0 {
-			out = append(out, policy.Candidate{Name: s.Name, Spec: sp, Backup: backup, Up: s.Reachable, Settled: p.settled[strings.ToLower(s.Name)]})
-		}
-	}
-	// This node: for the internet and its own networks, or where a rule
-	// names it (the host's routes).
-	named := map[string]bool{}
-	for _, rs := range [][]policy.Rule{group, p.rules} {
-		for _, r := range rs {
-			if r.Mode != policy.Deny && r.Applies(dst) {
-				for _, n := range r.Nodes {
-					named[strings.ToLower(n)] = true
-				}
-			}
-		}
-	}
-	if sp := spec(p.own, dst); sp >= 0 || dst.Bits() == 0 || named[strings.ToLower(p.self)] {
-		out = append(out, policy.Candidate{Name: p.self, Spec: sp, Up: true, Settled: true, Self: true})
-	}
-	// A vpnGateway may name an interface or a next hop instead of a node.
-	hops := map[string]bool{}
-	if dst.Bits() == 0 {
-		names := make([]string, 0, len(named))
-		for n := range named {
-			names = append(names, n)
-		}
-		sort.Strings(names)
-		for _, n := range names {
-			if _, ok := p.node(n); ok || p.isSelf(n) {
-				continue
-			}
-			if _, known := p.nodeKnown(n); known {
-				continue // a node without its interface yet: dropped
-			}
-			hops[n] = true
-			up := p.hopUp(n)
-			out = append(out, policy.Candidate{Name: n, Up: up, Settled: up})
-		}
-	}
-	return out, hops
-}
-
 // nodeKnown reports whether a name is a node of the mesh (with or without
 // interface): such names are never taken for interfaces of this host.
 func (p *Planner) nodeKnown(name string) (string, bool) {
@@ -260,57 +300,156 @@ func (p *Planner) nodeKnown(name string) (string, bool) {
 	return "", false
 }
 
-// Destinations returns the networks a client with these group rules gets
-// routes for: 0.0.0.0/0 first, then the networks of the mesh and of the
-// rules (where some node offers them).
-func (p *Planner) Destinations(group []policy.Rule) []netip.Prefix {
-	out := append([]netip.Prefix(nil), p.base...)
-	seen := map[netip.Prefix]bool{}
-	for _, d := range out {
-		seen[d] = true
-	}
-	for _, r := range group {
-		if !r.All() && r.Network.Bits() > 0 && !seen[r.Network] {
-			seen[r.Network] = true
-			out = append(out, r.Network)
+// candidates returns who can carry traffic to dst for a client with this
+// vpnGateway, best first.
+func (p *Planner) candidates(dst netip.Prefix, gateway string) []Candidate {
+	var out []Candidate
+	listed := map[string]bool{}
+	internet := dst.Bits() == 0
+	if internet {
+		for _, n := range policy.GatewayNodes(gateway) {
+			listed[strings.ToLower(n)] = true
 		}
 	}
+	for _, s := range p.nodes {
+		sp, backup := specBackup(s, dst)
+		if sp < 0 {
+			continue
+		}
+		c := Candidate{Name: s.Name, Spec: sp, Backup: backup, Up: s.Reachable, Settled: p.settled[strings.ToLower(s.Name)],
+			Cost: s.Cost, Listed: listed[strings.ToLower(s.Name)] || listed[strings.ToLower(s.Iface)]}
+		if internet && len(listed) == 0 {
+			continue // the internet without vpnGateway: this host's
+		}
+		out = append(out, c)
+	}
+	// This node: its own networks, the internet (its default route; with a
+	// vpnGateway only when it names it or exports 0.0.0.0/0).
+	sp := spec(p.own, dst)
+	switch {
+	case internet && len(listed) > 0:
+		if listed[strings.ToLower(p.self)] || sp >= 0 {
+			out = append(out, Candidate{Name: p.self, Spec: 0, Self: true, Up: true, Settled: true, Listed: listed[strings.ToLower(p.self)]})
+		}
+	case internet || sp >= 0:
+		out = append(out, Candidate{Name: p.self, Spec: sp, Self: true, Up: true, Settled: true})
+	}
+	// A vpnGateway may name an interface or a next hop instead of a node.
+	if internet {
+		for _, n := range policy.GatewayNodes(gateway) {
+			if _, ok := p.node(n); ok || p.isSelf(n) {
+				continue
+			}
+			if _, known := p.nodeKnown(n); known {
+				continue // a node without its interface yet: not usable
+			}
+			up := p.hopUp(n)
+			out = append(out, Candidate{Name: n, Hop: true, Listed: true, Up: up, Settled: up})
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return better(out[i], out[j]) })
 	return out
 }
 
-// Plan decides every destination for a client: key spreads clients over
-// balanced nodes (the user name; for routed hosts their bucket), group are
-// the client's group rules (vpnPolicy, vpnGateway). Nodes' overlay
-// addresses come last.
-func (p *Planner) Plan(key string, group []policy.Rule) []Hop {
-	var out []Hop
-	for _, dst := range p.Destinations(group) {
-		cands, hops := p.candidates(dst, group)
-		if dst.Bits() > 0 {
-			usable := false
-			for _, c := range cands {
-				usable = usable || !c.Self || c.Spec >= 0
-			}
-			if !usable {
-				continue // nobody offers it: not the mesh's business
+// choose picks the exit among candidates (best first) for traffic to dst
+// of clients with this vpnGateway: the one in use while it is up, unless a
+// higher ranking one has settled.
+func (p *Planner) choose(dst netip.Prefix, gateway string, cands []Candidate) (Candidate, bool) {
+	best := -1
+	for i, c := range cands {
+		if c.Up && c.Settled {
+			best = i
+			break
+		}
+	}
+	if best < 0 {
+		for i, c := range cands {
+			if c.Up {
+				best = i
+				break
 			}
 		}
-		d := policy.Decide(dst, cands, group, p.rules, key)
-		h := Hop{Prefix: dst, Rule: d.Rule, Order: d.Order, Denied: d.Denied}
+	}
+	if p.choices == nil {
+		if best < 0 {
+			return Candidate{}, false
+		}
+		return cands[best], true
+	}
+	key := dst.String() + "|" + strings.ToLower(strings.Join(policy.GatewayNodes(gateway), ","))
+	now := time.Now()
+	ch := p.choices
+	ch.mu.Lock()
+	defer ch.mu.Unlock()
+	if ch.m == nil {
+		ch.m = map[string]exitChoice{}
+	}
+	cur, had := ch.m[key]
+	pick := best
+	if had {
+		i := slices.IndexFunc(cands, func(c Candidate) bool { return strings.EqualFold(c.Name, cur.name) })
 		switch {
-		case d.Chosen == "":
-			h.Drop = true
-			if len(d.Order) > 0 {
-				h.Node = d.Order[0]
-			}
-		case p.isSelf(d.Chosen):
-			h.Host, h.Node = true, p.self
-		case hops[strings.ToLower(d.Chosen)]:
-			h.NextHop = d.Chosen
+		case i < 0 || !cands[i].Up:
+			// Its node is gone: the best one now.
+		case now.Sub(cur.at) < choiceGrace:
+			// Young: still the nearest.
+		case best >= 0 && tierCmp(cands[best], cands[i]) < 0 && cands[best].Settled:
+			// A higher ranking node is back for the failback hold.
 		default:
-			s, _ := p.node(d.Chosen)
+			pick = i
+		}
+	}
+	if pick < 0 {
+		if had {
+			delete(ch.m, key)
+			p.changed()
+		}
+		return Candidate{}, false
+	}
+	c := cands[pick]
+	if !had || !strings.EqualFold(cur.name, c.Name) {
+		at := now
+		if had && now.Sub(cur.at) < choiceGrace {
+			at = cur.at // moved within the grace: it ends as it would have
+		}
+		ch.m[key] = exitChoice{name: c.Name, at: at}
+		p.changed()
+		if !had {
+			time.AfterFunc(choiceGrace+time.Second, p.changed)
+		}
+	}
+	return c, true
+}
+
+// Plan decides every destination for a client with this vpnGateway ("" =
+// none). Nodes' overlay addresses come last.
+func (p *Planner) Plan(gateway string) []Hop {
+	var out []Hop
+	for _, dst := range p.base {
+		cands := p.candidates(dst, gateway)
+		if dst.Bits() > 0 && !slices.ContainsFunc(cands, func(c Candidate) bool { return !c.Self || c.Spec >= 0 }) {
+			continue // nobody offers it: not the mesh's business
+		}
+		h := Hop{Prefix: dst}
+		for _, c := range cands {
+			h.Order = append(h.Order, c.Name)
+		}
+		c, ok := p.choose(dst, gateway, cands)
+		switch {
+		case !ok:
+			h.Drop = true
+			if len(cands) > 0 {
+				h.Node = cands[0].Name
+			}
+		case c.Self:
+			h.Host, h.Node = true, p.self
+		case c.Hop:
+			h.NextHop = c.Name
+		default:
+			s, _ := p.node(c.Name)
 			h.Node, h.Dev = s.Name, s.Iface
 		}
+		h.Fallback = ok && dst.Bits() == 0 && gateway != "" && !c.Listed
 		out = append(out, h)
 	}
 	for _, s := range p.nodes {
@@ -321,57 +460,22 @@ func (p *Planner) Plan(key string, group []policy.Rule) []Hop {
 	return out
 }
 
-// Exit describes a destination for the panel: the rule for it and its
-// candidates, without a particular client.
+// Exit describes a destination for the panel: its candidates and the one
+// in use, for clients without vpnGateway.
 type Exit struct {
 	Prefix     netip.Prefix
-	Rule       string
-	Mode       string // pin, failover, balance; "" = default
-	Candidates []ExitNode
-	Others     []string // nodes offering it that the rule leaves out
-	Hop        Hop      // for a client without group rules (the first of a balance)
+	Candidates []Candidate
+	Hop        Hop
 }
 
-// ExitNode is a candidate exit as the panel shows it.
-type ExitNode struct {
-	Name    string
-	Self    bool
-	Up      bool
-	Settled bool
-	Hop     bool // an interface or next hop of this host
-	Backup  bool // it offers the network as a backup
-}
-
-// Exits describes the destinations under the gateway rules.
+// Exits describes the destinations for clients without vpnGateway.
 func (p *Planner) Exits() []Exit {
 	var out []Exit
-	for _, h := range p.Plan("", nil) {
+	for _, h := range p.Plan("") {
 		if h.Overlay {
 			continue
 		}
-		cands, hops := p.candidates(h.Prefix, nil)
-		e := Exit{Prefix: h.Prefix, Rule: h.Rule, Hop: h}
-		if h.Rule != "" {
-			if r, err := policy.ParseRule(h.Rule); err == nil {
-				e.Mode = r.Mode
-			}
-		}
-		in := map[string]bool{}
-		for _, n := range h.Order {
-			in[strings.ToLower(n)] = true
-		}
-		byName := map[string]policy.Candidate{}
-		for _, c := range cands {
-			byName[strings.ToLower(c.Name)] = c
-			if !in[strings.ToLower(c.Name)] && !c.Self {
-				e.Others = append(e.Others, c.Name)
-			}
-		}
-		for _, n := range h.Order {
-			c := byName[strings.ToLower(n)]
-			e.Candidates = append(e.Candidates, ExitNode{Name: n, Self: c.Self, Up: c.Up, Settled: c.Settled, Hop: hops[strings.ToLower(n)], Backup: c.Backup})
-		}
-		out = append(out, e)
+		out = append(out, Exit{Prefix: h.Prefix, Hop: h, Candidates: p.candidates(h.Prefix, "")})
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if (out[i].Prefix.Bits() == 0) != (out[j].Prefix.Bits() == 0) {
@@ -382,29 +486,20 @@ func (p *Planner) Exits() []Exit {
 	return out
 }
 
-// RuleProblems lists rules naming nodes this node does not know, or
-// networks nobody offers.
-func (p *Planner) RuleProblems(rules []policy.Rule) []string {
+// GatewayProblems lists names of a vpnGateway value that cannot carry the
+// internet from this node: no node of the mesh, interface or next hop by
+// that name, or a node that is no internet exit.
+func (p *Planner) GatewayProblems(gateway string) []string {
 	var out []string
-	for _, r := range rules {
-		for _, n := range r.Nodes {
-			if _, ok := p.nodeKnown(n); ok || p.isSelf(n) {
-				continue
+	for _, n := range policy.GatewayNodes(gateway) {
+		switch name, known := p.nodeKnown(n); {
+		case p.isSelf(n):
+		case known:
+			if s, ok := p.node(name); ok && spec(s.Exports, netip.MustParsePrefix("0.0.0.0/0")) < 0 {
+				out = append(out, n+" is no internet exit (its TUNNEL_EXPORTS has no 0.0.0.0/0)")
 			}
-			if r.Mode != policy.Deny && !r.All() && r.Network.Bits() == 0 && p.hopUp(n) {
-				continue // an interface or next hop of this host
-			}
-			out = append(out, r.String()+": no node "+n+" in the mesh")
-		}
-		if r.All() || r.Network.Bits() == 0 || r.Mode == policy.Deny {
-			continue
-		}
-		offered := false
-		for _, s := range p.nodes {
-			offered = offered || spec(s.Exports, r.Network) >= 0
-		}
-		if !offered && spec(p.own, r.Network) < 0 {
-			out = append(out, r.String()+": no node offers "+r.Network.String()+" to this one")
+		case !p.hopUp(n):
+			out = append(out, "no node, interface or next hop "+n)
 		}
 	}
 	return out

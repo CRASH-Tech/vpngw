@@ -40,9 +40,9 @@ type Options struct {
 	// LocalNetworks returns this site's own networks: traffic to them uses
 	// the host's routes even when a gateway is set for the rest.
 	LocalNetworks func() []netip.Prefix
-	// TransitPolicy returns the exit rules of TransitSources (opaque, for
-	// the planner).
-	TransitPolicy func() string
+	// TransitGateway returns the internet exits of TransitSources (a
+	// vpnGateway value, for the planner).
+	TransitGateway func() string
 	// Allowances returns what each tunnel interface may reach through this
 	// node (masqueraded); other new connections from tunnels are dropped.
 	Allowances func() []Allowance
@@ -59,9 +59,9 @@ type Options struct {
 	DomainPool netip.Prefix
 	DNSServer  netip.Addr
 	DNSPort    int
-	// TransitDomainsPolicy returns the exit rules for TransitSources'
-	// connections to domain pool addresses; nil: TransitPolicy.
-	TransitDomainsPolicy func() string
+	// TransitDomainsGateway returns the internet exits for TransitSources'
+	// connections to domain pool addresses; nil: TransitGateway.
+	TransitDomainsGateway func() string
 }
 
 // Allowance lets traffic arriving on a tunnel interface reach a network.
@@ -77,8 +77,7 @@ type profileState struct {
 // sessState is a VPN session in the firewall.
 type sessState struct {
 	profile string
-	key     string // spreads balanced exits (user name)
-	policy  string // its exit rules
+	gateway string // its vpnGateway
 	set     string // its route set ("" = the host's routes)
 	moved   bool   // had a set assigned before
 }
@@ -90,8 +89,8 @@ type Manager struct {
 	profiles   map[string]*profileState
 	sessions   map[netip.Addr]*sessState
 	sets       map[string]*routeSet               // route sets by key
-	hostSets   [buckets]*routeSet                 // routed hosts' buckets
-	domSets    [buckets]*routeSet                 // their domain proxy connections (nil: hostSets)
+	hostSet    *routeSet                          // routed hosts' (nil: the host's routes)
+	domSet     *routeSet                          // their domain proxy connections (nil: hostSet)
 	moves      uint64                             // clients moved to another exit
 	srcRoutes  map[netip.Prefix]string            // routed sources of other nodes → interface (main table)
 	replies    map[string]int                     // tunnel interface → reply table index
@@ -160,7 +159,7 @@ func (m *Manager) Init() error {
 	}
 	m.profiles = map[string]*profileState{}
 	m.sessions = map[netip.Addr]*sessState{}
-	m.hostSets, m.domSets = [buckets]*routeSet{}, [buckets]*routeSet{}
+	m.hostSet, m.domSet = nil, nil
 	m.domainNAT = map[netip.Addr]netip.Addr{}
 	m.grants = map[netip.Addr]map[netip.Addr]bool{}
 	m.transitSig = "-"
@@ -207,12 +206,10 @@ func (m *Manager) steerRules() []string {
 	mark := fmt.Sprintf("0x%x", markBase)
 	return []string{
 		"ip saddr @pools meta mark set ip saddr map @sessmark",
-		// Hosts routed through this node: a bucket by their address, with
-		// the route set of the bucket.
-		fmt.Sprintf("ip saddr @transit_src meta mark set jhash ip saddr mod %d seed 0x%x map @transit_bucket", buckets, hashSeed),
-		// Their domain proxy connections: the domains' exit
-		// (TUNNEL_TRANSIT_DOMAINS_GATEWAY), if it has one of its own.
-		fmt.Sprintf("ip saddr @transit_src ip daddr @domain_pool meta mark set jhash ip saddr mod %d seed 0x%x map @transit_dom_bucket", buckets, hashSeed),
+		// Hosts routed through this node: their route set, and that of
+		// their domain proxy connections (the domains' exit,
+		// TUNNEL_TRANSIT_DOMAINS_GATEWAY, if it has one of its own).
+		"ip saddr @transit_src jump transit_mark",
 		// This site's own networks always use the host's routes, also when
 		// the internet or another network goes through another node.
 		fmt.Sprintf("meta mark and 0x%x == 0x%x ip daddr @local_nets meta mark set %s", markMask, markBase, mark),
@@ -299,13 +296,13 @@ table inet %[1]s {
 	set transit_src { type ipv4_addr; flags interval; auto-merge; }
 	set site_allow { type ifname . ipv4_addr; flags interval; }
 	map tunmark { type ifname : mark; }
-	map transit_bucket { type mark : mark; }
-	map transit_dom_bucket { type mark : mark; }
 	set local_nets { type ipv4_addr; flags interval; auto-merge; }
 	set routed_src { type ipv4_addr; flags interval; auto-merge; }
 %[9]s	chain forward {
 		type filter hook forward priority filter - 10; policy accept;
 %[3]s
+	}
+	chain transit_mark {
 	}
 	chain steer {
 		type filter hook prerouting priority mangle; policy accept;
@@ -357,8 +354,7 @@ type Session struct {
 	IP      netip.Addr
 	Profile string
 	Allow   []netip.Prefix
-	Key     string // the user: spreads balanced exits, each user keeps one
-	Policy  string // the profile's exit rules (opaque, for the planner)
+	Gateway string // the profile's vpnGateway (for the planner)
 }
 
 // AddSession allows traffic from ip according to its profile and routes
@@ -366,7 +362,7 @@ type Session struct {
 func (m *Manager) AddSession(s Session) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	set := m.setFor(m.planner(), s.Key, s.Policy)
+	set := m.setFor(m.planner(), s.Gateway)
 	if set != nil {
 		m.installSets([]*routeSet{set})
 	}
@@ -385,7 +381,7 @@ func (m *Manager) AddSession(s Session) error {
 		m.removeSets(m.usedSets())
 		return err
 	}
-	st := &sessState{profile: s.Profile, key: s.Key, policy: s.Policy, set: set.keyOf()}
+	st := &sessState{profile: s.Profile, gateway: s.Gateway, set: set.keyOf()}
 	if ok {
 		st.moved = old.moved || old.set != ""
 	}

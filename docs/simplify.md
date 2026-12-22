@@ -100,7 +100,7 @@ TUNNEL_EXPORTS=10.4.0.0/16 backup, 10.221.0.0/24 transit via vpn-test3,vpn-test4
   defaults to their `via`. All transit networks of a node take the same
   `via` (the node routes its transit hosts alike).
 
-### S5 — Exits without policies
+### S5 — Exits without policies (done)
 
 - A network offered by several nodes: this host; then the more specific
   network; then the nodes without `backup`, nearest by round-trip time;

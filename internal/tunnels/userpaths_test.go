@@ -7,16 +7,15 @@ import (
 	"testing"
 
 	"vpngw/internal/mesh"
-	"vpngw/internal/policy"
 )
 
 func userPathsManager(t *testing.T) *Manager {
-	m := newManager(t, "TUNNEL_EXPORTS", "10.1.0.0/16 0.0.0.0/0", "TUNNEL_POLICY", "10.90.0.0/24 failover SITE2 SITE1")
+	m := newManager(t, "TUNNEL_EXPORTS", "10.1.0.0/16 0.0.0.0/0")
 	m.nodes = func() []mesh.NodeStatus {
 		return []mesh.NodeStatus{
 			{Name: "vpn", Key: m.PublicKey(), Self: true, Reachable: true, Exports: []netip.Prefix{pfx("10.1.0.0/16"), pfx("0.0.0.0/0")}},
 			{Name: "SITE1", Iface: "gp-site1", Reachable: true, Hops: 1, Path: []string{"SITE1"}, Exit: true,
-				Exports: []netip.Prefix{pfx("10.201.0.0/24"), pfx("10.90.0.0/24"), pfx("0.0.0.0/0")}},
+				Exports: []netip.Prefix{pfx("10.201.0.0/24"), pfx("10.90.0.0/24"), pfx("0.0.0.0/0")}, Backup: []netip.Prefix{pfx("10.90.0.0/24")}},
 			{Name: "SITE2", Iface: "gp-site2", Reachable: true, Hops: 2, Path: []string{"SITE1", "SITE2"},
 				Exports: []netip.Prefix{pfx("10.90.0.0/24")}},
 		}
@@ -34,15 +33,11 @@ func routesByPrefix(up UserPaths) map[string]UserRoute {
 
 func TestUserPaths(t *testing.T) {
 	m := userPathsManager(t)
-	pin, err := policy.ParseRule("0.0.0.0/0 pin SITE1")
-	if err != nil {
-		t.Fatal(err)
-	}
 	m.LocalUser = func(ip netip.Addr) (LocalUser, bool) {
 		if ip != netip.MustParseAddr("10.250.0.2") {
 			return LocalUser{}, false
 		}
-		return LocalUser{Session: MeshSession{User: "alice", Addr: ip.String()}, Key: "alice", Rules: []policy.Rule{pin},
+		return LocalUser{Session: MeshSession{User: "alice", Addr: ip.String()}, Gateway: "SITE1",
 			Allow: []netip.Prefix{pfx("0.0.0.0/0")},
 			Usage: []IfaceTraffic{{Iface: "eth1", Out: 5, In: 7}, {Iface: "gp-site1", Out: 100, In: 1000}}}, true
 	}
@@ -55,7 +50,7 @@ func TestUserPaths(t *testing.T) {
 		t.Errorf("who: %+v", up)
 	}
 	rs := routesByPrefix(up)
-	if r := rs["0.0.0.0/0"]; !r.Internet || r.Exit != "SITE1" || len(r.Networks) != 0 || r.Rule == "" {
+	if r := rs["0.0.0.0/0"]; !r.Internet || r.Exit != "SITE1" || len(r.Networks) != 0 || r.Fallback || strings.Join(r.Backups, ",") != "vpn" {
 		t.Errorf("internet: %+v", r)
 	}
 	if r := rs["10.1.0.0/16"]; !r.Host || r.Exit != "vpn" {
@@ -64,8 +59,8 @@ func TestUserPaths(t *testing.T) {
 	if r := rs["10.201.0.0/24"]; r.Exit != "SITE1" || r.Host {
 		t.Errorf("site network: %+v", r)
 	}
-	if r := rs["10.90.0.0/24"]; r.Exit != "SITE2" || strings.Join(r.Backups, ",") != "SITE1" || !strings.Contains(r.Rule, "failover") {
-		t.Errorf("failover network: %+v", r)
+	if r := rs["10.90.0.0/24"]; r.Exit != "SITE2" || strings.Join(r.Backups, ",") != "SITE1" {
+		t.Errorf("network with a backup: %+v", r)
 	}
 	// Private networks nobody offers: this node's own routes.
 	rest := rs[""]
@@ -96,7 +91,7 @@ func TestUserPaths(t *testing.T) {
 func TestUserPathsNarrow(t *testing.T) {
 	m := userPathsManager(t)
 	pl := m.Planner()
-	up := pl.Paths(LocalUser{Key: "bob", Allow: []netip.Prefix{pfx("10.90.0.0/25")}})
+	up := pl.Paths(LocalUser{Allow: []netip.Prefix{pfx("10.90.0.0/25")}})
 	if len(up.Routes) != 1 { // all it may reach is offered: no rest
 		t.Fatalf("routes %+v", up.Routes)
 	}

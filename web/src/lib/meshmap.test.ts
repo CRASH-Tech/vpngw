@@ -39,8 +39,8 @@ const map: MeshMap = {
   nodes: [
     { key: 'ka', name: 'a', self: true, reachable: true, sessions: 2, exports: [{ prefix: '10.1.0.0/24', role: 'here' }] },
     { key: 'kb', name: 'b', reachable: true, hops: 1, path: ['b'], sessions: 0, exit: true, exports: [{ prefix: '0.0.0.0/0', role: 'host' }] },
-    { key: 'kc', name: 'c', reachable: true, hops: 1, path: ['c'], sessions: 0, exports: [{ prefix: '10.210.0.0/24', role: 'balance' }] },
-    { key: 'kd', name: 'd', reachable: true, hops: 2, path: ['c', 'd'], sessions: 0, exports: [{ prefix: '10.210.0.0/24', role: 'balance' }], pos: { x: 900, y: 500 } },
+    { key: 'kc', name: 'c', reachable: true, hops: 1, path: ['c'], sessions: 0, exports: [{ prefix: '10.210.0.0/24', role: 'active' }] },
+    { key: 'kd', name: 'd', reachable: true, hops: 2, path: ['c', 'd'], sessions: 0, exports: [{ prefix: '10.210.0.0/24', role: 'backup' }], pos: { x: 900, y: 500 } },
   ],
   links: [
     { a: 'ka', b: 'kb', state: 'up', rate: 0 },

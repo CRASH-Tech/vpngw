@@ -317,7 +317,7 @@ const upCount = computed(() => m.value?.nodes.filter((n) => n.self || n.reachabl
         <div v-for="e in selNode.exports" :key="e.prefix" class="mt-1 flex flex-wrap items-center gap-1.5">
           <button v-if="!isDefault(e.prefix)" type="button" class="font-mono text-xs hover:underline" @click="select({ kind: 'net', id: e.prefix })">{{ e.prefix }}</button>
           <span v-else class="font-mono text-xs">internet</span>
-          <StateChip :state="roleInfo[e.role]?.state" :title="e.rule ? `rule: ${e.rule}` : undefined">{{ roleInfo[e.role]?.text ?? e.role }}</StateChip>
+          <StateChip :state="roleInfo[e.role]?.state">{{ roleInfo[e.role]?.text ?? e.role }}</StateChip>
         </div>
         <template v-if="selNode.pools?.length || selNode.transit?.length || selNode.routed?.length">
           <h3 class="mt-4 mb-1 font-medium">Behind it</h3>
@@ -406,23 +406,6 @@ const upCount = computed(() => m.value?.nodes.filter((n) => n.self || n.reachabl
                   : `not through the mesh: ${selNet.every((x) => x.exp.role === 'host') ? "this node's own routes" : 'no node offering it is in use'}`
             }}
           </dd>
-          <template v-if="selNet.filter((x) => usedRole(x.exp.role)).length > 1">
-            <dt class="text-slate-500">Clients</dt>
-            <dd>
-              shared over
-              {{
-                selNet
-                  .filter((x) => usedRole(x.exp.role))
-                  .map((x) => x.node.name)
-                  .join(', ')
-              }}
-              (each client stays on one)
-            </dd>
-          </template>
-          <template v-if="selNet.find((x) => x.exp.rule)">
-            <dt class="text-slate-500">Rule</dt>
-            <dd class="font-mono text-xs">{{ selNet.find((x) => x.exp.rule)?.exp.rule }}</dd>
-          </template>
         </dl>
         <h3 class="mt-4 mb-1 font-medium">Offered by</h3>
         <div v-for="x in selNet" :key="x.node.key" class="mt-1 flex flex-wrap items-center gap-1.5">

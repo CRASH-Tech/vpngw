@@ -3,6 +3,7 @@ package admin
 import (
 	"net"
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 
@@ -21,62 +22,55 @@ type gatewayInfo struct {
 	Missing bool
 }
 
-// groupRule is an exit rule of IdP groups (vpnPolicy, vpnGateway) with
-// the groups using it and what is wrong with it here.
-type groupRule struct {
-	Rule     string
+// groupGateway is a vpnGateway value of IdP groups with the groups using
+// it and what is wrong with it here.
+type groupGateway struct {
+	Gateway  string
 	Groups   []string
 	Problems []string
 }
 
-// groupRules lists the exit rules of the groups of users with a password
-// and of the emergency admin.
-func (a *Admin) groupRules() []groupRule {
-	by := map[string]*groupRule{}
-	add := func(r policy.Rule, group string) {
-		g := by[r.String()]
-		if g == nil {
-			g = &groupRule{Rule: r.String()}
-			if a.Hooks.Tunnels != nil {
-				g.Problems = a.Hooks.Tunnels.Planner().RuleProblems([]policy.Rule{r})
-			}
-			by[r.String()] = g
-		}
-		for _, o := range g.Groups {
-			if o == group {
-				return
-			}
-		}
-		g.Groups = append(g.Groups, group)
-	}
+// groupGateways lists the vpnGateway values of the groups of users with a
+// password and of the emergency admin.
+func (a *Admin) groupGateways() []groupGateway {
+	by := map[string]*groupGateway{}
 	if users, err := a.Store.UsersWithPassword(); err == nil {
 		for _, u := range users {
 			for _, o := range a.Core.AvailableLogins(u) {
-				if o.Profile == nil {
+				if o.Profile == nil || o.Profile.Gateway == "" {
 					continue
+				}
+				gw := o.Profile.Gateway
+				g := by[gw]
+				if g == nil {
+					g = &groupGateway{Gateway: gw}
+					if a.Hooks.Tunnels != nil {
+						g.Problems = a.Hooks.Tunnels.Planner().GatewayProblems(gw)
+					}
+					by[gw] = g
 				}
 				group := o.Group
 				if group == "" {
 					group = "(all groups)"
 				}
-				for _, r := range o.Profile.Exits {
-					add(r, group)
+				if !slices.Contains(g.Groups, group) {
+					g.Groups = append(g.Groups, group)
 				}
 			}
 		}
 	}
-	out := make([]groupRule, 0, len(by))
+	out := make([]groupGateway, 0, len(by))
 	for _, g := range by {
 		sort.Strings(g.Groups)
 		out = append(out, *g)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Rule < out[j].Rule })
+	sort.Slice(out, func(i, j int) bool { return out[i].Gateway < out[j].Gateway })
 	return out
 }
 
 func (a *Admin) gatewayInfo(gw string) gatewayInfo {
 	if strings.Contains(gw, ",") {
-		// Several nodes: balanced over them.
+		// Several nodes: the nearest that is up.
 		var descs []string
 		missing := true
 		for _, n := range strings.Split(gw, ",") {
@@ -84,7 +78,7 @@ func (a *Admin) gatewayInfo(gw string) gatewayInfo {
 			descs = append(descs, info.Desc)
 			missing = missing && info.Missing
 		}
-		return gatewayInfo{Desc: "balanced: " + strings.Join(descs, "; "), Missing: missing}
+		return gatewayInfo{Desc: "the nearest that is up of: " + strings.Join(descs, "; "), Missing: missing}
 	}
 	if a.Cfg.IsSelf(gw) {
 		return gatewayInfo{Desc: "this gateway (host default gateway)"}
@@ -138,7 +132,7 @@ func describeHop(h tunnels.Hop) string {
 	case h.Drop && h.Node != "":
 		d = "dropped: node " + h.Node + " is down"
 	case h.Drop:
-		d = "dropped: no exit the rules allow"
+		d = "dropped: no usable exit"
 	case h.Host:
 		d = "this gateway (host routes)"
 	case h.NextHop != "":
@@ -159,8 +153,8 @@ func describeHop(h tunnels.Hop) string {
 		}
 		d += ", then " + strings.Join(backups, ", ")
 	}
-	if h.Rule != "" {
-		d += " · rule " + h.Rule
+	if h.Fallback {
+		d += " (its vpnGateway is down: the nearest internet exit)"
 	}
 	return d
 }
@@ -172,7 +166,7 @@ func (a *Admin) profileTunnels(user string, p *policy.Profile) (via []string, de
 	if a.Hooks.Tunnels == nil {
 		return nil, def
 	}
-	for _, h := range a.Hooks.Tunnels.Planner().Plan(strings.ToLower(user), p.Exits) {
+	for _, h := range a.Hooks.Tunnels.Planner().Plan(p.Gateway) {
 		if h.Prefix.Bits() == 0 {
 			def = describeHop(h)
 			continue

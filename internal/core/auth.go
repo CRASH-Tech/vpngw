@@ -204,7 +204,7 @@ func (c *Core) Authorize(cr Credentials, p *Principal) (*Session, error) {
 	if p.User != nil {
 		s.UserID, s.Email = p.User.ID, p.User.Email
 	}
-	if err := c.FW.AddSession(fwSession(ip, s.Username, prof)); err != nil {
+	if err := c.FW.AddSession(fwSession(ip, prof)); err != nil {
 		c.IPAM.Release(ip)
 		return nil, fmt.Errorf("firewall: %w", err)
 	}

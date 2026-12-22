@@ -106,7 +106,7 @@ func (a *Admin) checkSession(s core.Session, dst string) checkResult {
 		}
 	}
 	if a.Hooks.Tunnels != nil {
-		for _, h := range a.Hooks.Tunnels.Planner().Plan(strings.ToLower(s.Username), s.Profile.Exits) {
+		for _, h := range a.Hooks.Tunnels.Planner().Plan(s.Profile.Gateway) {
 			if h.Overlay || h.Host || h.Prefix.Bits() == 0 {
 				continue // a node's overlay address, this site, the internet
 			}
@@ -217,7 +217,7 @@ func (a *Admin) checkSession(s core.Session, dst string) checkResult {
 	}
 	gw := "host default gateway"
 	if a.Hooks.Tunnels != nil {
-		for _, h := range a.Hooks.Tunnels.Planner().Plan(strings.ToLower(s.Username), s.Profile.Exits) {
+		for _, h := range a.Hooks.Tunnels.Planner().Plan(s.Profile.Gateway) {
 			if h.Prefix.Bits() == 0 {
 				gw = describeHop(h)
 			}

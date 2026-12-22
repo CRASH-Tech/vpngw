@@ -412,8 +412,6 @@ func (m *Manager) traceSeen(sub Subject, t *Trace, dst netip.Addr) {
 	switch {
 	case t.Kind == "host" || t.Via != "" || strings.EqualFold(t.Exit, t.Node):
 		exits = []string{t.Node}
-	case len(t.Shared) > 0:
-		exits = t.Shared
 	case t.Exit != "":
 		exits = []string{t.Exit}
 	}

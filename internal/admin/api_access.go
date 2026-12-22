@@ -612,12 +612,12 @@ func (a *Admin) userProblems() []Problem {
 				Title: fmt.Sprintf("Logins of %s have %s", u.Username, plural(len(warns), "problem")), Detail: strings.Join(warns, "; ")})
 		}
 	}
-	// The groups' exit rules (vpnPolicy, vpnGateway) come from the same users.
+	// The groups' internet exits (vpnGateway) come from the same users.
 	if a.Hooks.Tunnels != nil {
-		for _, g := range a.groupRules() {
+		for _, g := range a.groupGateways() {
 			for _, p := range g.Problems {
 				a.upList = append(a.upList, Problem{Page: "networks", Severity: "warning",
-					Title: "Exit rule " + g.Rule + " of " + strings.Join(g.Groups, ", "), Detail: p})
+					Title: "vpnGateway " + g.Gateway + " of " + strings.Join(g.Groups, ", "), Detail: p})
 			}
 		}
 	}

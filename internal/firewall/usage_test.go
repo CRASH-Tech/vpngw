@@ -80,7 +80,7 @@ func TestSessionUsage(t *testing.T) {
 	if len(got) != 2 || got[0] != (IfaceUsage{Iface: "gp-vpn-test2", Out: 1000, In: 9000}) || got[1] != (IfaceUsage{Iface: "ens18", Out: 300}) {
 		t.Errorf("%+v", got)
 	}
-	if err := m.AddSession(Session{IP: ip, Profile: "rp-a", Key: "alice"}); err != nil {
+	if err := m.AddSession(Session{IP: ip, Profile: "rp-a"}); err != nil {
 		t.Fatal(err)
 	}
 	scripts = nil

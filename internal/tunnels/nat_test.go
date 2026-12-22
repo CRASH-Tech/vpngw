@@ -150,9 +150,17 @@ func TestSeenNotListed(t *testing.T) {
 	}
 }
 
+// viaBR gives vpn the login "u", whose internet leaves through br.
+func viaBR(vpn *Manager) {
+	vpn.LoginSubject = func(string) (Subject, error) {
+		return Subject{Label: "u", Gateway: "br", Sources: PoolSources(vpn.Cfg, netip.Prefix{})}, nil
+	}
+}
+
 func TestSeenInternet(t *testing.T) {
-	vpn, _, _ := natLab(t, []string{"TUNNEL_POLICY", "0.0.0.0/0 pin br"}, []string{"10.240.0.0/20"})
-	tr := natTrace(t, vpn, TraceQuery{Dst: "8.8.8.8"})
+	vpn, _, _ := natLab(t, nil, []string{"10.240.0.0/20"})
+	viaBR(vpn)
+	tr := natTrace(t, vpn, TraceQuery{Dst: "8.8.8.8", Login: "u"})
 	want := "10.240.0.0/20: overlay@vpn>10.255.250.1 masquerade@br>192.0.2.3 = 192.0.2.3"
 	if got := seenLines(tr); got != want {
 		t.Fatalf("seen %q, want %q", got, want)
@@ -227,8 +235,9 @@ func TestSeenNoReturnRoute(t *testing.T) {
 }
 
 func TestSeenWays(t *testing.T) {
-	vpn, _, _ := natLab(t, []string{"TUNNEL_POLICY", "0.0.0.0/0 pin br"}, []string{"10.240.0.0/20"})
-	tr := natTrace(t, vpn, TraceQuery{})
+	vpn, _, _ := natLab(t, nil, []string{"10.240.0.0/20"})
+	viaBR(vpn)
+	tr := natTrace(t, vpn, TraceQuery{Login: "u"})
 	if tr.Ways == nil {
 		t.Fatal("no ways")
 	}

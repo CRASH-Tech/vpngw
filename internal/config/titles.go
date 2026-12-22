@@ -47,8 +47,7 @@ var titles = map[string]string{
 	"TUNNEL_PUBLIC_ENDPOINTS": "Public addresses", "TUNNEL_TRANSPORT": "Default transport", "TUNNEL_JOIN": "Join string",
 	"TUNNEL_MTU":             "Link MTU",
 	"TUNNEL_TRANSIT_DOMAINS": "Domains of transit hosts", "TUNNEL_TRANSIT_DOMAINS_GATEWAY": "Exit for those domains",
-	"TUNNEL_TRANSIT_DOMAINS_DNS": "DNS for those domains", "TUNNEL_POLICY": "Exit rules",
-	"TUNNEL_FAILBACK_HOLD": "Failback hold",
+	"TUNNEL_TRANSIT_DOMAINS_DNS": "DNS for those domains",
 
 	"TLS_CERT_FILE": "Certificate file", "TLS_KEY_FILE": "Key file", "ACME_ENABLED": "Let's Encrypt",
 	"ACME_EMAIL": "Let's Encrypt email",

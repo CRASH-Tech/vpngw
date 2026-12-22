@@ -498,7 +498,7 @@ export function traceWays(map: MeshMap, placed: Record<string, Pt>, boxes: Recor
   const internet = isDefault(t.prefix)
   for (const backup of [true, false]) {
     for (const e of t.exits ?? []) {
-      const use = e.role === 'in use' || e.role === 'shares'
+      const use = e.role === 'in use'
       if (e.role === 'bypassed' || backup === use) continue
       const end = e.self || e.hop ? ingress : hops(map, placed, ingress, e.path ?? [], backup, drawn, out)
       const p = end ? placed[end] : undefined
@@ -627,7 +627,7 @@ export function traceLabels(
   } else if (t.trace?.seen_as?.length) {
     const tr = t.trace
     for (const e of tr.exits ?? []) {
-      if (e.role !== 'in use' && e.role !== 'shares') continue
+      if (e.role !== 'in use') continue
       const seen = tr.seen_as!.filter((s) => (s.exit ?? '').toLowerCase() === (e.self || e.hop ? tr.node : e.node).toLowerCase())
       items.push({ exit: e.node, path: pathTo(e.node, e.self || e.hop, e.path), prefix: tr.prefix, seen })
     }

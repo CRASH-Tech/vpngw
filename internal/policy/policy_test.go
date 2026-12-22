@@ -186,45 +186,28 @@ func TestFullTunnelDNS(t *testing.T) {
 	}
 }
 
-func TestGatewayAsRule(t *testing.T) {
+func TestGatewayNodes(t *testing.T) {
+	if got := strings.Join(GatewayNodes(" lat, nl,LAT,, eth1"), "|"); got != "lat|nl|eth1" {
+		t.Fatalf("got %s", got)
+	}
 	p, _ := Build("vpn-inet", []GroupRoutes{{Routes: []string{"0.0.0.0/0"}, Gateway: "lat,nl"}}, nil, "")
-	if len(p.Exits) != 1 || p.Exits[0].String() != "0.0.0.0/0 balance lat nl" {
-		t.Fatalf("vpnGateway lat,nl = balance: %+v", p.Exits)
-	}
 	one, _ := Build("vpn-inet", []GroupRoutes{{Routes: []string{"0.0.0.0/0"}, Gateway: "lat"}}, nil, "")
-	if one.Exits[0].String() != "0.0.0.0/0 pin lat" || one.ID == p.ID {
-		t.Fatalf("vpnGateway lat = pin: %+v", one.Exits)
-	}
-	// vpnPolicy for the internet wins over vpnGateway.
-	pol, _ := Build("vpn-inet", []GroupRoutes{{Routes: []string{"0.0.0.0/0"}, Gateway: "lat",
-		Policy: []string{"0.0.0.0/0 failover nl lat", "10.6.0.0/16 pin dc1", "garbage"}}}, nil, "")
-	if got := FormatRules(pol.Exits); got != "0.0.0.0/0 failover nl lat; 10.6.0.0/16 pin dc1" {
-		t.Fatalf("rules: %s", got)
-	}
-	if len(pol.Warnings) != 1 || !strings.Contains(pol.Warnings[0], "garbage") {
-		t.Fatalf("warnings: %v", pol.Warnings)
+	if p.Gateway != "lat,nl" || one.ID == p.ID {
+		t.Fatalf("gateway: %q %q %s %s", p.Gateway, one.Gateway, p.ID, one.ID)
 	}
 }
 
-func TestPolicyClaim(t *testing.T) {
-	c, err := ParseClaim(json.RawMessage(`{"vpn-a": {"vpnRoutes": ["0.0.0.0/0"], "vpnPolicy": {"0.0.0.0/0": "failover lat nl", "10.6.0.0/16": "pin lat"}},
-		"vpn-b": {"vpnRoutes": ["10.7.0.0/16"], "vpnPolicy": "* deny test; 10.7.0.0/16 balance x y"}}`))
+func TestOldPolicyWarns(t *testing.T) {
+	c, err := ParseClaim(json.RawMessage(`{"vpn-a": {"vpnRoutes": ["0.0.0.0/0"], "vpnGateway": "lat", "vpnPolicy": {"0.0.0.0/0": "failover lat nl"}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(c.Groups["vpn-a"].Policy, "|"); got != "0.0.0.0/0 failover lat nl|10.6.0.0/16 pin lat" {
-		t.Fatalf("map form: %s", got)
-	}
-	if got := strings.Join(c.Groups["vpn-b"].Policy, "|"); got != "* deny test|10.7.0.0/16 balance x y" {
-		t.Fatalf("string form: %s", got)
-	}
-	// The login without a group merges the rules (without the internet).
-	p, err := Resolve("", c, nil, "")
+	p, err := Resolve("vpn-a", c, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := FormatRules(p.Exits); got != "* deny test; 10.6.0.0/16 pin lat; 10.7.0.0/16 balance x y" {
-		t.Fatalf("merged: %s", got)
+	if p.Gateway != "lat" || len(p.Warnings) != 1 || !strings.Contains(p.Warnings[0], "vpnPolicy") {
+		t.Fatalf("gateway %q, warnings %v", p.Gateway, p.Warnings)
 	}
 }
 

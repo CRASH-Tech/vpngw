@@ -5,12 +5,11 @@ import type { MeshSession } from './access'
 // node, links, networks, trace.
 
 // What a network a node offers is for this node (tunnels.MapExport).
-export type ExportRole = 'here' | 'active' | 'balance' | 'backup' | 'down' | 'rule' | 'host'
+export type ExportRole = 'here' | 'active' | 'backup' | 'down' | 'host'
 
 export interface MapExport {
   prefix: string
   role: ExportRole
-  rule?: string
 }
 
 export interface MapNode {
@@ -126,8 +125,7 @@ export interface UserRoute {
   via?: string
   drop?: boolean
   backups?: string[]
-  denied?: string[]
-  rule?: string
+  fallback?: boolean // its vpnGateway is down: the nearest internet exit
   seen?: SeenAs[]
 }
 
@@ -161,7 +159,7 @@ export interface TraceExit {
   node: string
   self?: boolean
   hop?: boolean
-  role: string // in use, shares, backup, down, waiting, bypassed
+  role: string // in use, backup, down, waiting, bypassed
   path?: string[]
   reachable: boolean
 }
@@ -194,14 +192,12 @@ export interface Trace {
   network?: string
   kind?: string // mesh, internet, node, host, drop
   prefix?: string
-  rule?: string
-  rule_from?: string
-  mode?: string
+  gateway?: string // the client's vpnGateway, when it decides (the internet)
+  gateway_from?: string
+  fallback?: boolean // none of its nodes is up: the nearest internet exit
   exit?: string
   via?: string
-  shared?: string[]
   exits: TraceExit[]
-  denied?: string[]
   host_route?: RouteInfo
   steps: string[]
   delivery?: Delivery[]
@@ -393,7 +389,6 @@ export interface Offer {
   reachable: boolean
   hops?: number
   role: ExportRole
-  rule?: string
   ours?: 'routed' | 'partly' | 'nat'
   routed: string[]
   seen: SeenAs[]
@@ -406,6 +401,9 @@ export interface ExitChoice {
   up: boolean
   settled: boolean
   hop?: boolean
+  backup?: boolean
+  in_use?: boolean
+  cost?: number // path cost: round-trip ms plus loss
   clients: number
 }
 
@@ -415,17 +413,14 @@ export interface Network {
   here?: boolean
   state: 'here' | 'used' | 'backup' | 'down' | 'unused'
   offers: Offer[]
-  exit?: { rule?: string; mode?: string; candidates: ExitChoice[]; others: string[] }
+  exit?: { candidates: ExitChoice[] }
   local?: boolean
 }
 
 export interface Networks {
   node: string
   networks: Network[]
-  policy: string
-  policy_from: Origin
-  problems: string[]
-  group_rules: { rule: string; groups: string[]; problems: string[] }[]
+  gateways: { gateway: string; groups: string[]; problems: string[] }[] // vpnGateway of the groups
   failback_hold: string
   sources: string[]
   nat?: NATInfo[]
@@ -470,7 +465,6 @@ export const mesh = {
   join: (join: string, endpoints: string) => api.post<Message>('/api/mesh/join', { join, endpoints }),
 
   networks: (nat = false) => api.get<Networks>(`/api/mesh/networks${nat ? '?nat=1' : ''}`),
-  setPolicy: (policy: string) => api.put<Message>('/api/mesh/policy', { policy }),
 }
 
 // traceParams: a client that is an IPv4 address is a routed host, anything
@@ -489,14 +483,12 @@ export const isDefault = (prefix?: string) => prefix === '0.0.0.0/0' || prefix =
 export const roleInfo: Record<string, { state: 'ok' | 'warn' | 'bad' | ''; text: string }> = {
   here: { state: 'ok', text: 'offered here' },
   active: { state: 'ok', text: 'in use' },
-  balance: { state: 'ok', text: 'shares the clients' },
   backup: { state: '', text: 'backup' },
   down: { state: 'bad', text: 'down' },
-  rule: { state: '', text: 'left out by a rule' },
-  host: { state: '', text: "not used: this node's own routes" },
+  host: { state: '', text: "not used: the internet leaves through this node's own route (vpnGateway may name it)" },
 }
 
-export const usedRole = (r: string) => r === 'here' || r === 'active' || r === 'balance'
+export const usedRole = (r: string) => r === 'here' || r === 'active'
 
 export function linkState(l: { state: string; loss?: number }): 'ok' | 'warn' | 'bad' | '' {
   if (l.state === 'down') return 'bad'

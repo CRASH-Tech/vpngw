@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"vpngw/internal/core"
-	"vpngw/internal/policy"
 	"vpngw/internal/tunnels"
 )
 
@@ -47,15 +46,14 @@ type apiGroupNetwork struct {
 
 type apiGroupDetail struct {
 	apiGroupBrief
-	Profile    *apiProfile         `json:"profile,omitempty"`
-	Rules      []string            `json:"rules"`
-	PoolSource []tunnels.Source    `json:"pool_sources"` // the addresses its clients get here
-	PoolError  string              `json:"pool_error,omitempty"`
-	Members    []apiGroupMember    `json:"members"`
-	Live       []LiveSession       `json:"live"`
-	Problems   []string            `json:"problems"`
-	Routes     []apiGroupNetwork   `json:"routes"`
-	RuleIssues map[string][]string `json:"rule_problems"`
+	Profile       *apiProfile       `json:"profile,omitempty"`
+	PoolSource    []tunnels.Source  `json:"pool_sources"` // the addresses its clients get here
+	PoolError     string            `json:"pool_error,omitempty"`
+	Members       []apiGroupMember  `json:"members"`
+	Live          []LiveSession     `json:"live"`
+	Problems      []string          `json:"problems"`
+	Routes        []apiGroupNetwork `json:"routes"`
+	GatewayIssues []string          `json:"gateway_problems"` // of its vpnGateway here
 }
 
 func (a *Admin) registerGroupsAPI() {
@@ -86,8 +84,8 @@ func (a *Admin) groupProblems(g core.Group) (problems []string, poolErr string) 
 			}
 		}
 		if t := a.Hooks.Tunnels; t != nil {
-			for _, x := range t.Planner().RuleProblems(p.Exits) {
-				problems = append(problems, "exit rules: "+x)
+			for _, x := range t.Planner().GatewayProblems(p.Gateway) {
+				problems = append(problems, "vpnGateway: "+x)
 			}
 		}
 	}
@@ -139,8 +137,8 @@ func (a *Admin) apiGroup(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusNotFound, "no user of this node has the group "+r.PathValue("name")+" in their claims")
 		return
 	}
-	out := apiGroupDetail{apiGroupBrief: a.groupBrief(g), Rules: []string{}, PoolSource: []tunnels.Source{}, Members: []apiGroupMember{},
-		Live: []LiveSession{}, Routes: []apiGroupNetwork{}, RuleIssues: map[string][]string{}}
+	out := apiGroupDetail{apiGroupBrief: a.groupBrief(g), PoolSource: []tunnels.Source{}, Members: []apiGroupMember{},
+		Live: []LiveSession{}, Routes: []apiGroupNetwork{}, GatewayIssues: []string{}}
 	out.Problems, out.PoolError = a.groupProblems(g)
 	if out.Problems == nil {
 		out.Problems = []string{}
@@ -160,13 +158,8 @@ func (a *Admin) apiGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	out.Profile = profileView(p)
 	out.PoolSource = tunnels.PoolSources(a.Cfg, p.ClientPool)
-	for _, x := range p.Exits {
-		out.Rules = append(out.Rules, x.String())
-		if t := a.Hooks.Tunnels; t != nil {
-			if ps := t.Planner().RuleProblems([]policy.Rule{x}); len(ps) > 0 {
-				out.RuleIssues[x.String()] = ps
-			}
-		}
+	if t := a.Hooks.Tunnels; t != nil {
+		out.GatewayIssues = orEmpty(t.Planner().GatewayProblems(p.Gateway))
 	}
 	if t := a.Hooks.Tunnels; t != nil {
 		nets := p.Networks()

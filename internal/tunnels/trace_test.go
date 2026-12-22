@@ -8,24 +8,22 @@ import (
 	"testing"
 
 	"vpngw/internal/mesh"
-	"vpngw/internal/policy"
 )
 
 func traceManager(t *testing.T, kv ...string) *Manager {
-	m := newManager(t, append([]string{"TUNNEL_EXPORTS", "10.1.0.0/16 10.50.0.0/24 transit 0.0.0.0/0", "TUNNEL_POLICY", "10.90.0.0/24 failover SITE2 SITE1; * deny SITE5"},
-		kv...)...)
+	m := newManager(t, append([]string{"TUNNEL_EXPORTS", "10.1.0.0/16 10.50.0.0/24 transit 0.0.0.0/0"}, kv...)...)
 	m.nodes = func() []mesh.NodeStatus {
 		return []mesh.NodeStatus{
 			{Name: "vpn", Key: m.PublicKey(), Self: true, Reachable: true, Exports: []netip.Prefix{pfx("10.1.0.0/16"), pfx("0.0.0.0/0")}},
-			{Name: "SITE1", Key: "k1", Iface: "gp-site1", Reachable: true, Hops: 1, Path: []string{"SITE1"}, Exit: true,
-				Exports: []netip.Prefix{pfx("10.201.0.0/24"), pfx("10.90.0.0/24"), pfx("0.0.0.0/0")}},
-			{Name: "SITE2", Key: "k2", Iface: "gp-site2", Reachable: true, Hops: 2, Path: []string{"SITE1", "SITE2"},
+			{Name: "SITE1", Key: "k1", Iface: "gp-site1", Reachable: true, Hops: 1, Cost: 10, Path: []string{"SITE1"}, Exit: true,
+				Exports: []netip.Prefix{pfx("10.201.0.0/24"), pfx("10.90.0.0/24"), pfx("0.0.0.0/0")}, Backup: []netip.Prefix{pfx("10.90.0.0/24")}},
+			{Name: "SITE2", Key: "k2", Iface: "gp-site2", Reachable: true, Hops: 2, Cost: 30, Path: []string{"SITE1", "SITE2"},
 				Exports: []netip.Prefix{pfx("10.90.0.0/24")}},
-			{Name: "SITE3", Key: "k3", Iface: "gp-site3", Reachable: true, Hops: 1, Path: []string{"SITE3"},
+			{Name: "SITE3", Key: "k3", Iface: "gp-site3", Reachable: true, Hops: 1, Cost: 10, Path: []string{"SITE3"},
 				Exports: []netip.Prefix{pfx("10.77.0.0/16")}},
-			{Name: "SITE4", Key: "k4", Iface: "gp-site4", Reachable: true, Hops: 1, Path: []string{"SITE4"},
+			{Name: "SITE4", Key: "k4", Iface: "gp-site4", Reachable: true, Hops: 1, Cost: 20, Path: []string{"SITE4"},
 				Exports: []netip.Prefix{pfx("10.77.0.0/16")}},
-			{Name: "SITE5", Key: "k5", Iface: "gp-site5", Reachable: true, Hops: 1, Path: []string{"SITE5"},
+			{Name: "SITE5", Key: "k5", Iface: "gp-site5", Reachable: true, Hops: 1, Cost: 30, Path: []string{"SITE5"},
 				Exports: []netip.Prefix{pfx("10.77.0.0/16")}},
 		}
 	}
@@ -35,21 +33,12 @@ func traceManager(t *testing.T, kv ...string) *Manager {
 		}
 		return RouteInfo{Prefix: "default", Dev: "eth0", Via: "192.0.2.1"}
 	}
-	m.HostKey = func(a netip.Addr) string { return fmt.Sprintf("host-%d", a.As4()[3]%64) }
 	m.Logins = func() []string { return []string{"alice@dc"} }
 	m.LoginSubject = func(login string) (Subject, error) {
 		if login != "alice@dc" {
 			return Subject{}, fmt.Errorf("no user %s", login)
 		}
-		var rules []policy.Rule
-		for _, s := range []string{"10.77.0.0/16 pin SITE4", "0.0.0.0/0 pin SITE1"} {
-			r, err := policy.ParseRule(s)
-			if err != nil {
-				t.Fatal(err)
-			}
-			rules = append(rules, r)
-		}
-		return Subject{Label: login, Key: "alice", Rules: rules, RulesFrom: "group dc",
+		return Subject{Label: login, Gateway: "SITE1", GatewayFrom: "group dc",
 			Allow: []netip.Prefix{pfx("10.77.0.0/16"), pfx("10.90.0.0/24"), pfx("128.0.0.0/1")}}, nil
 	}
 	return m
@@ -72,10 +61,10 @@ func roles(tr Trace) string {
 	return strings.Join(s, ",")
 }
 
-func TestTraceFailover(t *testing.T) {
+func TestTraceBackup(t *testing.T) {
 	m := traceManager(t)
 	tr := trace(t, m, TraceQuery{Dst: "10.90.0.5"})
-	if tr.Kind != "mesh" || tr.Prefix != "10.90.0.0/24" || tr.Exit != "SITE2" || tr.RuleFrom != "gateway" || tr.Mode != "failover" || tr.Access != "" {
+	if tr.Kind != "mesh" || tr.Prefix != "10.90.0.0/24" || tr.Exit != "SITE2" || tr.Gateway != "" || tr.Access != "" {
 		t.Errorf("trace %+v", tr)
 	}
 	if roles(tr) != "SITE2=in use,SITE1=backup" || strings.Join(tr.Exits[0].Path, ",") != "SITE1,SITE2" {
@@ -89,18 +78,15 @@ func TestTraceFailover(t *testing.T) {
 	}
 }
 
-func TestTraceShared(t *testing.T) {
+func TestTraceNearest(t *testing.T) {
 	m := traceManager(t)
 	tr := trace(t, m, TraceQuery{Dst: "10.77.1.1"})
-	if tr.Exit != "" || strings.Join(tr.Shared, ",") != "SITE3,SITE4" && strings.Join(tr.Shared, ",") != "SITE4,SITE3" {
-		t.Errorf("shared %+v", tr)
+	if tr.Exit != "SITE3" || roles(tr) != "SITE3=in use,SITE4=backup,SITE5=backup" || len(tr.Delivery) != 1 {
+		t.Errorf("nearest %+v", tr)
 	}
-	if strings.Join(tr.Denied, ",") != "SITE5" || len(tr.Delivery) != 2 {
-		t.Errorf("denied %v, delivery %+v", tr.Denied, tr.Delivery)
-	}
-	// A routed host has a share of its own.
+	// A routed host: the same.
 	tr = trace(t, m, TraceQuery{Dst: "10.77.1.1", Host: "10.50.0.7"})
-	if tr.Exit != "SITE3" && tr.Exit != "SITE4" || len(tr.Shared) != 0 || !strings.Contains(strings.Join(tr.Steps, " "), "bucket 7") {
+	if tr.Exit != "SITE3" {
 		t.Errorf("routed host %+v", tr)
 	}
 	if _, err := m.Trace(context.Background(), m.PublicKey(), TraceQuery{Dst: "10.77.1.1", Host: "10.60.0.7"}); err == nil {
@@ -111,7 +97,7 @@ func TestTraceShared(t *testing.T) {
 func TestTraceLogin(t *testing.T) {
 	m := traceManager(t)
 	tr := trace(t, m, TraceQuery{Dst: "10.77.1.1", Login: "alice@dc"})
-	if tr.Exit != "SITE4" || tr.RuleFrom != "group dc" || tr.Mode != "pin" || tr.Access != "allowed" || tr.Network != "10.77.0.0/16" {
+	if tr.Exit != "SITE3" || tr.Gateway != "" || tr.Access != "allowed" || tr.Network != "10.77.0.0/16" {
 		t.Errorf("login %+v", tr)
 	}
 	tr = trace(t, m, TraceQuery{Dst: "10.201.0.10", Login: "alice@dc"})
@@ -120,24 +106,24 @@ func TestTraceLogin(t *testing.T) {
 	}
 	// The group's internet exit, unless the host has a route of its own.
 	tr = trace(t, m, TraceQuery{Dst: "8.8.8.8", Login: "alice@dc"})
-	if tr.Kind != "internet" || tr.Exit != "SITE1" || tr.Prefix != "0.0.0.0/0" {
+	if tr.Kind != "internet" || tr.Exit != "SITE1" || tr.Prefix != "0.0.0.0/0" || tr.Gateway != "SITE1" || tr.GatewayFrom != "group dc" {
 		t.Errorf("internet %+v", tr)
 	}
 	tr = trace(t, m, TraceQuery{Dst: "203.0.113.5", Login: "alice@dc"})
-	if tr.Kind != "host" || tr.Host == nil || tr.Host.Prefix != "203.0.113.0/24" || roles(tr) != "SITE1=bypassed" || len(tr.Delivery) != 0 {
+	if tr.Kind != "host" || tr.Host == nil || tr.Host.Prefix != "203.0.113.0/24" || roles(tr) != "SITE1=bypassed,vpn=backup" || len(tr.Delivery) != 0 {
 		t.Errorf("host route wins %+v", tr)
 	}
 	if _, err := m.Trace(context.Background(), "", TraceQuery{Dst: "8.8.8.8", Login: "bob"}); err == nil {
 		t.Error("an unknown login")
 	}
-	// A vpnGateway naming nothing there is.
+	// A vpnGateway naming nothing there is: the nearest internet exit,
+	// this node.
 	m.LoginSubject = func(string) (Subject, error) {
-		r, _ := policy.ParseRule("0.0.0.0/0 pin LATPROXY")
-		return Subject{Label: "carol", Key: "carol", Rules: []policy.Rule{r}}, nil
+		return Subject{Label: "carol", Gateway: "LATPROXY"}, nil
 	}
 	tr = trace(t, m, TraceQuery{Dst: "8.8.8.8", Login: "carol"})
-	if tr.Kind != "drop" || roles(tr) != "LATPROXY=down" || !strings.Contains(strings.Join(tr.Steps, " "), "LATPROXY is no node") {
-		t.Errorf("drop %+v", tr)
+	if tr.Kind != "host" || !tr.Fallback || roles(tr) != "LATPROXY=down,vpn=in use,SITE1=backup" || !strings.Contains(strings.Join(tr.Steps, " "), "LATPROXY is no node") {
+		t.Errorf("fallback %+v", tr)
 	}
 }
 
@@ -167,7 +153,7 @@ func TestTraceWays(t *testing.T) {
 		t.Fatalf("ways %+v", tr)
 	}
 	rs := routesByPrefix(*tr.Ways)
-	if r := rs["10.77.0.0/16"]; r.Exit != "SITE4" {
+	if r := rs["10.77.0.0/16"]; r.Exit != "SITE3" {
 		t.Errorf("ways %+v", tr.Ways.Routes)
 	}
 	s, err := m.Subjects(context.Background(), m.PublicKey())
@@ -201,18 +187,17 @@ func TestTraceWaiting(t *testing.T) {
 	m.nodes = func() []mesh.NodeStatus {
 		ns := all()
 		if down {
-			ns[4].Reachable = false // SITE4
+			ns[3].Reachable = false // SITE3
 		}
 		return ns
 	}
 	m.Planner()
 	down = true
 	m.Planner()
-	down = false // back: held off for TUNNEL_FAILBACK_HOLD
+	down = false // back: held off for the failback hold
 	tr := trace(t, m, TraceQuery{Dst: "10.77.1.1"})
 	steps := strings.Join(tr.Steps, " ")
-	if tr.Exit != "SITE3" || len(tr.Shared) != 0 || !strings.Contains(roles(tr), "SITE4=waiting") ||
-		!strings.Contains(steps, "SITE4 came back") || strings.Contains(steps, "This client's share") {
+	if tr.Exit != "SITE4" || roles(tr) != "SITE3=waiting,SITE4=in use,SITE5=backup" || !strings.Contains(steps, "SITE3 came back") {
 		t.Errorf("waiting %+v", tr)
 	}
 }

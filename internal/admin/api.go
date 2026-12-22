@@ -280,9 +280,6 @@ func (a *Admin) summary(ctx context.Context) Summary {
 		for _, f := range st.Info.ListenFailed {
 			add("nodes", "warning", "This node does not accept other nodes there", f+". Free the port, or set TUNNEL_LISTEN to another port (or off).")
 		}
-		for _, p := range t.Planner().RuleProblems(t.Rules()) {
-			add("networks", "warning", "Exit rules of this gateway", p)
-		}
 		if gw := a.Cfg.TransitGateway(); gw != "" {
 			if gi := a.gatewayInfo(gw); gi.Missing {
 				add("networks", "error", "Transit hosts have no internet exit (TUNNEL_EXPORTS ... transit via)", gi.Desc)

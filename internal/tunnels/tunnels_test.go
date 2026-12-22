@@ -11,7 +11,6 @@ import (
 	"vpngw/internal/config"
 	"vpngw/internal/mesh"
 	"vpngw/internal/mesh/keys"
-	"vpngw/internal/policy"
 	"vpngw/internal/secret"
 	"vpngw/internal/store"
 )
@@ -108,7 +107,7 @@ func TestRoutingFromNodes(t *testing.T) {
 	}
 	got := map[string]string{}
 	pl := m.Planner()
-	for _, h := range pl.Plan("alice", nil) {
+	for _, h := range pl.Plan("") {
 		if h.Overlay {
 			if h.Prefix != pfx("10.255.7.1/32") || h.Dev != "gp-site1" {
 				t.Errorf("overlay route %+v", h)
@@ -125,7 +124,7 @@ func TestRoutingFromNodes(t *testing.T) {
 		got[h.Prefix.String()] = v
 	}
 	want := map[string]string{
-		"0.0.0.0/0":     "vpn//vpn/host",       // the internet without a rule: this host
+		"0.0.0.0/0":     "vpn//vpn/host",       // the internet without vpnGateway: this host
 		"10.1.0.0/16":   "vpn//vpn,SITE2/host", // our own network stays here, also when SITE2 offers it
 		"10.201.0.0/24": "SITE1/gp-site1/SITE1",
 		"10.202.0.0/24": "SITE2/gp-site2/SITE2",
@@ -137,21 +136,10 @@ func TestRoutingFromNodes(t *testing.T) {
 			t.Errorf("route %s = %q, want %q", k, got[k], v)
 		}
 	}
-	// Two nodes with the same network: clients are balanced over them; the
-	// backup comes last.
-	seen := map[string]bool{}
-	for i := 0; i < 40; i++ {
-		for _, h := range pl.Plan(strings.Repeat("u", i+1), nil) {
-			if h.Prefix == pfx("10.200.0.0/24") {
-				seen[h.Node] = true
-				if len(h.Order) != 3 || h.Order[2] != "SITE4" {
-					t.Fatalf("10.200.0.0/24 order %v: the backup last", h.Order)
-				}
-			}
-		}
-	}
-	if !seen["SITE1"] || !seen["SITE2"] || len(seen) != 2 {
-		t.Fatalf("10.200.0.0/24 balanced over SITE1 and SITE2: %v", seen)
+	// Two nodes with the same network: the nearer one; the backup comes
+	// last.
+	if v := got["10.200.0.0/24"]; v != "SITE2/gp-site2/SITE2,SITE1,SITE4" {
+		t.Fatalf("10.200.0.0/24 = %q: the nearest, the backup last", v)
 	}
 	if e := m.Exits(); len(e) != 2 || e[0] != "SITE1" || e[1] != "SITE4" {
 		t.Fatalf("exits %v", e)
@@ -346,53 +334,96 @@ func TestCheckEnv(t *testing.T) {
 	}
 }
 
-func TestFailbackHold(t *testing.T) {
-	m := newManager(t, "TUNNEL_POLICY", "10.20.0.0/16 failover dc1 dc2", "TUNNEL_FAILBACK_HOLD", "1h")
-	dc1 := true
+func TestExitChoice(t *testing.T) {
+	m := newManager(t, "TUNNEL_EXPORTS", "10.1.0.0/16")
+	m.hold = time.Hour
+	up := map[string]bool{"dc1": true, "dc2": true, "dc3": true, "lat": true, "nl": true, "inet": true}
+	cost := map[string]int{"dc1": 30, "dc2": 20, "dc3": 5, "lat": 50, "nl": 20, "inet": 5}
 	m.nodes = func() []mesh.NodeStatus {
-		return []mesh.NodeStatus{
-			{Name: "vpn", Self: true},
-			{Name: "dc1", Iface: "gp-dc1", Reachable: dc1, Exports: []netip.Prefix{pfx("10.20.0.0/16")}},
-			{Name: "dc2", Iface: "gp-dc2", Reachable: true, Exports: []netip.Prefix{pfx("10.20.0.0/16")}},
+		n := func(name string, exports ...string) mesh.NodeStatus {
+			s := mesh.NodeStatus{Name: name, Iface: "gp-" + name, Reachable: up[name], Cost: cost[name]}
+			for _, e := range exports {
+				s.Exports = append(s.Exports, pfx(e))
+			}
+			return s
 		}
+		dc3 := n("dc3", "10.20.0.0/16")
+		dc3.Backup = []netip.Prefix{pfx("10.20.0.0/16")}
+		return []mesh.NodeStatus{{Name: "vpn", Self: true}, n("dc1", "10.20.0.0/16"), n("dc2", "10.20.0.0/16"), dc3,
+			n("lat", "0.0.0.0/0"), n("nl", "0.0.0.0/0"), n("inet", "0.0.0.0/0")}
 	}
-	exit := func() string {
-		for _, h := range m.Planner().Plan("u", nil) {
-			if h.Prefix == pfx("10.20.0.0/16") {
-				return h.Node
+	exit := func(gw string, dst netip.Prefix) Hop {
+		for _, h := range m.Planner().Plan(gw) {
+			if h.Prefix == dst {
+				return h
 			}
 		}
-		return ""
+		t.Fatalf("no hop for %s", dst)
+		return Hop{}
 	}
-	if e := exit(); e != "dc1" {
-		t.Fatalf("first in order, up from the start (no hold): %s", e)
+	age := func() { // the choices are past their grace
+		m.choices.mu.Lock()
+		for k, c := range m.choices.m {
+			c.at = c.at.Add(-time.Minute)
+			m.choices.m[k] = c
+		}
+		m.choices.mu.Unlock()
 	}
-	dc1 = false
-	if e := exit(); e != "dc2" {
-		t.Fatalf("failover: %s", e)
+	dc := pfx("10.20.0.0/16")
+	step := func(what, want string) {
+		t.Helper()
+		if h := exit("", dc); h.Node != want || h.Drop {
+			t.Fatalf("%s: %s (drop %v), want %s", what, h.Node, h.Drop, want)
+		}
 	}
-	dc1 = true
-	if e := exit(); e != "dc2" {
-		t.Fatalf("dc1 is back but holds for TUNNEL_FAILBACK_HOLD: %s", e)
-	}
+	step("the nearest without backup", "dc2")
+	cost["dc1"], cost["dc2"] = 10, 40
+	step("young: still the nearest", "dc1")
+	age()
+	cost["dc1"], cost["dc2"] = 40, 10
+	step("kept while it is up", "dc1")
+	up["dc1"] = false
+	step("its node is down: the next without backup", "dc2")
+	up["dc2"] = false
+	step("then the backup", "dc3")
+	up["dc2"] = true
+	age()
+	step("dc2 is back, but holds", "dc3")
+	m.amu.Lock()
+	m.avail["dc2"].upAt = time.Now().Add(-2 * time.Hour)
+	m.amu.Unlock()
+	step("back for the hold: preferred to the backup", "dc2")
+	up["dc1"] = true
+	age()
 	m.amu.Lock()
 	m.avail["dc1"].upAt = time.Now().Add(-2 * time.Hour)
 	m.amu.Unlock()
-	if e := exit(); e != "dc1" {
-		t.Fatalf("failback after the hold: %s", e)
-	}
-	ex := m.Planner().Exits()
-	for _, e := range ex {
-		if e.Prefix == pfx("10.20.0.0/16") && (e.Mode != "failover" || len(e.Candidates) != 2 || e.Candidates[0].Name != "dc1") {
+	cost["dc1"] = 1
+	step("as preferred as the one in use: no move", "dc2")
+	for _, e := range m.Planner().Exits() {
+		if e.Prefix == dc && (len(e.Candidates) != 3 || e.Candidates[0].Name != "dc1" || !e.Candidates[2].Backup || e.Hop.Node != "dc2") {
 			t.Fatalf("exits for the panel: %+v", e)
 		}
 	}
-	// A rule naming an unknown node is reported.
-	if p := m.Planner().RuleProblems(m.Rules()); len(p) != 0 {
-		t.Fatalf("no problems: %v", p)
+
+	// The internet: this host's own route; with a vpnGateway the nearest of
+	// its nodes, then the nearest internet exit, then dropped.
+	inet := pfx("0.0.0.0/0")
+	if h := exit("", inet); !h.Host {
+		t.Fatalf("no vpnGateway: %+v", h)
 	}
-	rs, _ := policy.ParseRules("0.0.0.0/0 pin nowhere-node; 10.99.0.0/16 pin dc1")
-	if p := m.Planner().RuleProblems(rs); len(p) != 2 {
+	if h := exit("lat,nl", inet); h.Node != "nl" || h.Fallback {
+		t.Fatalf("vpnGateway lat,nl: %+v", h)
+	}
+	up["lat"], up["nl"] = false, false
+	if h := exit("lat,nl", inet); h.Node != "inet" || !h.Fallback {
+		t.Fatalf("its nodes down: %+v", h)
+	}
+	up["inet"] = false
+	if h := exit("lat,nl", inet); !h.Drop {
+		t.Fatalf("no exit at all: %+v", h)
+	}
+	if p := m.Planner().GatewayProblems("lat, dc1, nowhere-node"); len(p) != 2 || !strings.Contains(p[0], "dc1 is no internet exit") || !strings.Contains(p[1], "nowhere-node") {
 		t.Fatalf("problems: %v", p)
 	}
 }

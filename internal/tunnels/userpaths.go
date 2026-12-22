@@ -18,8 +18,7 @@ import (
 // LocalUser is what this gateway knows about one of its VPN sessions.
 type LocalUser struct {
 	Session MeshSession
-	Key     string         // the planner's key: spreads balanced exits (the user name)
-	Rules   []policy.Rule  // the group's exit rules (vpnPolicy, vpnGateway)
+	Gateway string         // its group's vpnGateway (the internet exits)
 	Allow   []netip.Prefix // what the user may reach (vpnRoutes)
 	Usage   []IfaceTraffic // its traffic by interface
 	// UsageErr says why Usage is missing.
@@ -55,8 +54,9 @@ type UserRoute struct {
 	Via      string   `json:"via,omitempty"`  // a next hop or interface of the ingress host
 	Drop     bool     `json:"drop,omitempty"` // no exit is usable
 	Backups  []string `json:"backups,omitempty"`
-	Denied   []string `json:"denied,omitempty"`
-	Rule     string   `json:"rule,omitempty"`
+	// Fallback: none of the vpnGateway's nodes is up, the nearest
+	// internet exit carries it.
+	Fallback bool `json:"fallback,omitempty"`
 	// Seen is how the client is seen there (from the records).
 	Seen []SeenAs `json:"seen,omitempty"`
 }
@@ -101,11 +101,11 @@ func (p *Planner) Paths(u LocalUser) UserPaths {
 		whole = whole || a.Bits() == 0
 	}
 	var meshNets []netip.Prefix
-	for _, h := range p.Plan(u.Key, u.Rules) {
+	for _, h := range p.Plan(u.Gateway) {
 		if h.Overlay {
 			continue
 		}
-		r := UserRoute{Prefix: h.Prefix.String(), Rule: h.Rule, Denied: h.Denied, Host: h.Host, Via: h.NextHop, Drop: h.Drop}
+		r := UserRoute{Prefix: h.Prefix.String(), Host: h.Host, Via: h.NextHop, Drop: h.Drop, Fallback: h.Fallback}
 		if h.Prefix.Bits() == 0 {
 			public := policy.Subtract(u.Allow, privateNets)
 			if len(public) == 0 {

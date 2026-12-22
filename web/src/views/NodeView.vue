@@ -251,7 +251,6 @@ const panelLink = (x: MeshNode) => x.panel && !x.self ? `${x.panel.replace(/\/$/
             <tr>
               <th>Network</th>
               <th>For this node</th>
-              <th>Rule</th>
             </tr>
           </thead>
           <tbody>
@@ -260,10 +259,9 @@ const panelLink = (x: MeshNode) => x.panel && !x.self ? `${x.panel.replace(/\/$/
                 <RouterLink :to="{ name: 'networks', query: { q: e.prefix } }" class="hover:underline">{{ isDefault(e.prefix) ? 'internet (0.0.0.0/0)' : e.prefix }}</RouterLink>
               </td>
               <td><StateChip :state="roleInfo[e.role]?.state">{{ roleInfo[e.role]?.text ?? e.role }}</StateChip></td>
-              <td class="font-mono text-xs">{{ e.rule || '—' }}</td>
             </tr>
             <tr v-if="!n.exports.length">
-              <td colspan="3" class="py-8 text-center text-slate-500">It offers nothing to the mesh.</td>
+              <td colspan="2" class="py-8 text-center text-slate-500">It offers nothing to the mesh.</td>
             </tr>
           </tbody>
         </table>

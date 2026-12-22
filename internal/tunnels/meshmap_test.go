@@ -11,7 +11,7 @@ import (
 )
 
 func TestMeshMap(t *testing.T) {
-	m := newManager(t, "TUNNEL_EXPORTS", "10.1.0.0/16", "TUNNEL_POLICY", "10.90.0.0/24 failover SITE2 SITE1; 10.91.0.0/24 deny SITE2")
+	m := newManager(t, "TUNNEL_EXPORTS", "10.1.0.0/16")
 	m.LocalSessions = func() []MeshSession { return []MeshSession{{User: "alice"}, {User: "bob"}} }
 	self := m.PublicKey()
 	k1, k2, k3 := pub(t), pub(t), pub(t)
@@ -19,10 +19,10 @@ func TestMeshMap(t *testing.T) {
 	m.nodes = func() []mesh.NodeStatus {
 		return []mesh.NodeStatus{
 			{Name: "vpn", Key: self, Self: true, Reachable: true, Exports: []netip.Prefix{pfx("10.1.0.0/16")}},
-			{Name: "SITE1", Key: k1, Iface: "gp-site1", Reachable: true, Hops: 1, Path: []string{"SITE1"}, Exit: true, Sessions: 4, Updated: upd,
+			{Name: "SITE1", Key: k1, Iface: "gp-site1", Reachable: true, Hops: 1, Cost: 10, Path: []string{"SITE1"}, Exit: true, Sessions: 4, Updated: upd,
 				Exports: []netip.Prefix{pfx("10.201.0.0/24"), pfx("10.90.0.0/24"), pfx("10.91.0.0/24"), pfx("10.200.0.0/24"), pfx("0.0.0.0/0")},
 				Links:   []mesh.NodeLink{{Key: k2, State: "up", RTT: 20 * time.Millisecond, Rx: 1000, Tx: 1000}, {Key: self, State: "up"}}},
-			{Name: "SITE2", Key: k2, Iface: "gp-site2", Reachable: true, Hops: 2, Path: []string{"SITE1", "SITE2"}, Updated: upd,
+			{Name: "SITE2", Key: k2, Iface: "gp-site2", Reachable: true, Hops: 2, Cost: 30, Path: []string{"SITE1", "SITE2"}, Updated: upd,
 				Exports: []netip.Prefix{pfx("10.90.0.0/24"), pfx("10.91.0.0/24"), pfx("10.200.0.0/24")},
 				Links:   []mesh.NodeLink{{Key: k1, State: "degraded", RTT: 30 * time.Millisecond}}},
 			{Name: "SITE3", Key: k3, Iface: "gp-site3", Reachable: true, Hops: 2, Exports: []netip.Prefix{pfx("10.203.0.0/24"), pfx("10.200.0.0/24"), pfx("10.201.0.0/24")},
@@ -46,13 +46,11 @@ func TestMeshMap(t *testing.T) {
 		"vpn 10.1.0.0/16":     "here",
 		"SITE1 10.201.0.0/24": "active", // SITE3 offers it as a backup only
 		"SITE3 10.201.0.0/24": "backup",
-		"SITE1 10.90.0.0/24":  "backup", // failover SITE2 then SITE1
-		"SITE2 10.90.0.0/24":  "active",
-		"SITE2 10.91.0.0/24":  "rule", // denied
-		"SITE1 10.91.0.0/24":  "active",
-		"SITE1 10.200.0.0/24": "balance", // two offer it, no rule
-		"SITE2 10.200.0.0/24": "balance",
-		"SITE1 0.0.0.0/0":     "host", // the internet leaves through this host without a rule
+		"SITE1 10.90.0.0/24":  "active", // the nearer one
+		"SITE2 10.90.0.0/24":  "backup",
+		"SITE1 10.200.0.0/24": "active",
+		"SITE2 10.200.0.0/24": "backup",
+		"SITE1 0.0.0.0/0":     "host", // the internet leaves through this host without vpnGateway
 		"SITE3 10.203.0.0/24": "active",
 		"SITE3 10.200.0.0/24": "backup", // offered as a backup, after the two
 	}

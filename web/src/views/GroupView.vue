@@ -47,7 +47,6 @@ function exitText(t?: Trace): { state: 'ok' | 'warn' | 'bad' | ''; text: string 
   if (!t) return { state: 'bad', text: 'not traced' }
   if (t.access === 'blocked') return { state: 'bad', text: 'blocked' }
   if (t.kind === 'drop') return { state: 'bad', text: 'dropped' }
-  if (t.shared?.length) return { state: 'ok', text: `shared: ${t.shared.join(', ')}` }
   if (t.kind === 'host') return { state: 'ok', text: `${t.node}'s own routes` }
   return { state: 'ok', text: t.via ? `via ${t.via}` : `exit ${t.exit}` }
 }
@@ -119,14 +118,10 @@ function tryMember(user: string) {
             <dt class="text-slate-500">DNS</dt>
             <dd class="font-mono text-xs">{{ g.profile.dns.join(', ') || '—' }}<span v-if="g.profile.domain" class="font-sans text-slate-500"> · search {{ g.profile.domain }}</span></dd>
             <dt class="text-slate-500">Gateway</dt>
-            <dd class="font-mono text-xs">{{ g.profile.gateway || '—' }} <span class="font-sans text-slate-500">vpnGateway</span></dd>
-            <dt class="text-slate-500">Exit rules</dt>
             <dd>
-              <template v-for="r in g.rules" :key="r">
-                <p class="font-mono text-xs">{{ r }}</p>
-                <p v-for="p in g.rule_problems[r] ?? []" :key="p" class="text-xs text-amber-700 dark:text-amber-300">{{ p }}</p>
-              </template>
-              <span v-if="!g.rules.length" class="text-slate-500">none: the gateway's rules</span>
+              <span class="font-mono text-xs">{{ g.profile.gateway || '—' }}</span>
+              <span class="text-xs text-slate-500"> vpnGateway · {{ g.profile.gateway ? 'the internet leaves through the nearest of these that is up' : "the internet leaves through this gateway's own route" }}</span>
+              <p v-for="p in g.gateway_problems" :key="p" class="text-xs text-amber-700 dark:text-amber-300">{{ p }}</p>
             </dd>
             <template v-if="g.profile.domains?.length">
               <dt class="text-slate-500">Domains</dt>
@@ -180,10 +175,9 @@ function tryMember(user: string) {
               <td class="align-top">
                 <StateChip :state="exitText(r.trace).state">{{ exitText(r.trace).text }}</StateChip>
                 <p v-if="r.error" class="text-xs text-red-700 dark:text-red-300">{{ r.error }}</p>
-                <p v-if="r.trace?.rule" class="mt-1 font-mono text-xs text-slate-500">{{ r.trace.rule }}</p>
               </td>
               <td class="min-w-72 align-top">
-                <SeenList v-if="r.trace?.seen_as?.length" :seen="r.trace.seen_as" :exits="(r.trace.shared?.length ?? 0) > 1" compact />
+                <SeenList v-if="r.trace?.seen_as?.length" :seen="r.trace.seen_as" compact />
                 <span v-else class="text-xs text-slate-500">—</span>
               </td>
               <td class="text-right align-top">
@@ -259,7 +253,7 @@ function tryMember(user: string) {
             <p v-if="result.about" class="mb-2 text-xs text-slate-500">{{ result.about }}</p>
             <template v-if="result.seen_as?.length">
               <h3 class="mb-1 font-medium">Seen as</h3>
-              <SeenList :seen="result.seen_as" :exits="(result.shared?.length ?? 0) > 1" />
+              <SeenList :seen="result.seen_as" />
             </template>
             <h3 class="mt-3 mb-1 font-medium">How {{ result.node }} decides</h3>
             <ol class="list-decimal space-y-1 pl-5 text-xs">

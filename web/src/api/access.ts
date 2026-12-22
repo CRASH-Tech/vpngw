@@ -220,14 +220,13 @@ export interface GroupBrief {
 // In the detail, members and problems are lists.
 export interface GroupDetail extends Omit<GroupBrief, 'problems' | 'members'> {
   profile?: Profile
-  rules: string[]
   pool_sources: Source[]
   pool_error?: string
   members: GroupMember[]
   live: LiveSession[]
   problems: string[]
   routes: { network: string; trace?: Trace; error?: string }[]
-  rule_problems: Record<string, string[]>
+  gateway_problems: string[]
 }
 
 export interface GroupMember {

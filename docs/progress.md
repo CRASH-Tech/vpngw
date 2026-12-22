@@ -17,7 +17,7 @@ git history).
 | — | Tunnels to remote sites | done | mesh node (`internal/mesh`); peers in the panel or env; peer subnets for all clients; `vpnGateway` = peer for internet; tested with a local site and a real remote site |
 | — | Mesh, stage 5 ([mesh.md](mesh.md)) | done | *Mesh* page: live map (nodes, links, sessions, traffic, RTT, loss), node and link panels, path highlighting, one hour of link history, networks offered by the nodes, users of every node, their paths and traffic per exit, trace (a client and a destination → access, network, rule, exit, backups, path, and what the exit does with it); mesh RPC (routed control messages) to ask other nodes |
 | — | Mesh, stage 4 ([mesh.md](mesh.md)) | done | join strings: one-time invitations (*Tunnels → Join*, `vpngw invite`), joining in the Noise handshake (name, key, overlay address checked; the PSK derived from the two keys), `TUNNEL_JOIN`, `vpngw join`; invitations listed and revocable, joins in the journal |
-| — | Mesh, stage 3 ([mesh.md](mesh.md)) | done | exit rules (`TUNNEL_POLICY`: pin, failover, balance, deny) and group overrides (`vpnPolicy`, `vpnGateway` lists); per-client exits by rendezvous hashing, routed hosts in 64 buckets; failover and failback after `TUNNEL_FAILBACK_HOLD`; route sets per class of clients; *Tunnels → Exits*, user page, metrics |
+| — | Mesh, stage 3 ([mesh.md](mesh.md)) | done | exits: the nearest node offering a network, `backup` after the others, a group's `vpnGateway` list (the nearest that is up, else the nearest internet exit); sticky while up, failback after 5 minutes; route sets per class of clients; *Mesh → Networks*, user page, metrics (rules, `vpnPolicy` and hashing clients over nodes removed: [simplify.md](simplify.md) S5) |
 | — | Mesh, stage 2 ([mesh.md](mesh.md)) | done | node records flooded over the links, cheapest paths, transit by destination node, an interface per node, exports and ACL instead of per-site SUBNETS/EXIT/ALLOW, overlay addresses; protocol 3 |
 | — | Mesh, stages 0–1 ([mesh.md](mesh.md)) | done | goproxy code owned as `internal/mesh`; probes (RTT, loss, dead links), several addresses per site with failback, down reasons and refused connections, MTU negotiation and path MTU search, link metrics |
 
@@ -39,10 +39,9 @@ git history).
   (`E2E_REMOTE_TARGET`).
 - `make e2e-sites`: three tunnels-only nodes in containers — links with
   several addresses, transit through a third node, path MTU, refused
-  unknown nodes, domain proxy for routed hosts, and exit policy: two nodes
-  offering the same networks (balance over routed hosts, pin, deny,
-  failover in order, failover when a node stops and failback after
-  `TUNNEL_FAILBACK_HOLD`); joining: a bare node joins with `TUNNEL_JOIN`
+  unknown nodes, domain proxy for routed hosts, and exits: two nodes
+  offering the same networks (the nearest for all routed hosts, a backup,
+  failover when a node stops and the failback hold); joining: a bare node joins with `TUNNEL_JOIN`
   and is seen across the mesh, a used string is refused with its reason,
   `vpngw join` with a string of another node, a restart keeps the link.
 

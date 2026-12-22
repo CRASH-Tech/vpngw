@@ -326,13 +326,13 @@ func (c *Core) updateSessionProfile(ip netip.Addr, p *policy.Profile) error {
 	s.Profile = p
 	s.RoutesWidened = true
 	c.mu.Unlock()
-	return c.FW.AddSession(fwSession(ip, s.Username, p))
+	return c.FW.AddSession(fwSession(ip, p))
 }
 
 // fwSession describes a session for the firewall: its networks, and its
-// exits (the user spreads balanced exits: each user keeps one).
-func fwSession(ip netip.Addr, user string, p *policy.Profile) firewall.Session {
-	return firewall.Session{IP: ip, Profile: p.ID, Allow: p.Allow, Key: strings.ToLower(user), Policy: policy.FormatRules(p.Exits)}
+// internet exits.
+func fwSession(ip netip.Addr, p *policy.Profile) firewall.Session {
+	return firewall.Session{IP: ip, Profile: p.ID, Allow: p.Allow, Gateway: p.Gateway}
 }
 
 // ClaimJSON pretty-prints a raw claim for display.

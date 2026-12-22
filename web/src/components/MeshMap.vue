@@ -452,7 +452,7 @@ onBeforeUnmount(() => {
                 :x2="shared[prefix]!.x + shared[prefix]!.w / 2"
                 :y2="shared[prefix]!.y + shared[prefix]!.h / 2"
                 class="tie"
-                :class="[rowRole(x.exp.role), x.exp.role === 'backup' || x.exp.role === 'down' ? 'dash' : '', ['rule', 'host'].includes(x.exp.role) ? 'dot' : '', reach(prefix)]"
+                :class="[rowRole(x.exp.role), x.exp.role === 'backup' || x.exp.role === 'down' ? 'dash' : '', x.exp.role === 'host' ? 'dot' : '', reach(prefix)]"
               >
                 <title>{{ x.node.name }} offers {{ prefix }}: {{ roleInfo[x.exp.role]?.text ?? x.exp.role }}</title>
               </line>

@@ -86,7 +86,6 @@ const verdict = computed(() => {
   const r = t.value
   if (!r) return null
   if (r.kind === 'drop') return { state: 'bad' as const, text: 'dropped' }
-  if (r.shared?.length) return { state: 'ok' as const, text: `shared: ${r.shared.join(', ')}` }
   if (r.kind === 'host') return { state: 'ok' as const, text: `${r.node}'s own routes` }
   if (r.kind === 'node') return { state: 'ok' as const, text: `node ${r.exit}` }
   return { state: 'ok' as const, text: r.via ? `via ${r.via}` : `exit ${r.exit}` }
@@ -94,7 +93,6 @@ const verdict = computed(() => {
 const inUse = computed(() => t.value?.exits.find((e) => e.role === 'in use'))
 const roles: Record<string, { state: 'ok' | 'warn' | 'bad' | ''; text: string }> = {
   'in use': { state: 'ok', text: 'in use' },
-  shares: { state: 'ok', text: 'shares the clients' },
   backup: { state: '', text: 'backup' },
   waiting: { state: 'warn', text: 'back, waiting out the failback hold' },
   down: { state: 'bad', text: 'down' },
@@ -177,23 +175,17 @@ function deliveryNote(dl: NonNullable<Trace['delivery']>[number]): string {
                 <RouterLink v-else :to="{ name: 'networks', query: { q: t.prefix } }" class="hover:underline">{{ t.prefix }}</RouterLink>
               </dd>
             </template>
-            <template v-if="t.rule || ['mesh', 'internet', 'drop'].includes(t.kind ?? '')">
-              <dt class="text-slate-500">Rule</dt>
+            <template v-if="t.gateway">
+              <dt class="text-slate-500">vpnGateway</dt>
               <dd>
-                <template v-if="t.rule">
-                  <span class="font-mono text-xs">{{ t.rule }}</span>
-                  <span class="text-xs text-slate-500"> {{ t.rule_from === 'gateway' ? 'TUNNEL_POLICY' : t.rule_from }}</span>
-                </template>
-                <template v-else>none (default)</template>
+                <span class="font-mono text-xs">{{ t.gateway }}</span>
+                <span v-if="t.gateway_from" class="text-xs text-slate-500"> {{ t.gateway_from }}</span>
+                <StateChip v-if="t.fallback" state="warn" class="ml-1">down: the nearest internet exit</StateChip>
               </dd>
             </template>
             <template v-if="inUse && !inUse.self && !inUse.hop">
               <dt class="text-slate-500">Path</dt>
               <dd>{{ inUse.reachable ? [t.node, ...(inUse.path ?? [])].join(' → ') : 'none now' }}</dd>
-            </template>
-            <template v-if="t.denied?.length">
-              <dt class="text-slate-500">Never</dt>
-              <dd>{{ t.denied.join(', ') }}</dd>
             </template>
           </dl>
           <template v-if="t.exits.length">
@@ -208,7 +200,7 @@ function deliveryNote(dl: NonNullable<Trace['delivery']>[number]): string {
           <template v-if="t.seen_as?.length">
             <h3 class="mt-4 mb-1 font-medium">Seen as</h3>
             <p class="mb-1 text-xs text-slate-500">the source address {{ t.dst }} sees, hop by hop (hover a hop for why)</p>
-            <SeenList :seen="t.seen_as" :exits="(t.shared?.length ?? 0) > 1" />
+            <SeenList :seen="t.seen_as" />
           </template>
           <h3 class="mt-4 mb-1 font-medium">How {{ t.node }} decides</h3>
           <ol class="list-decimal space-y-1 pl-5 text-xs">
