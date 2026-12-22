@@ -62,7 +62,9 @@ kubectl -n "$NS" create secret tls vpngw-tls --cert="$TMP/tls.crt" --key="$TMP/t
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 
 echo "== helm upgrade --install vpngw ($MODE)"
-helm upgrade --install vpngw deploy/k8s/vpngw -n "$NS" \
+# --force-conflicts: the release is this script's, over a kubectl set image
+# or edit made by hand in between.
+helm upgrade --install vpngw deploy/k8s/vpngw -n "$NS" --force-conflicts \
   -f deploy/k8s/lab/values.yaml -f "$TMP/lab.yaml" \
   --set image.repository="$IMAGE" --set image.tag="$TAG" --set hostNetwork=$HOSTNET \
   --set-file secrets.values.EMERGENCY_PASS="$TMP/EMERGENCY_PASS" \
