@@ -18,8 +18,6 @@ helm install vpngw deploy/k8s/vpngw -n vpngw -f my-values.yaml
 with at least:
 
 ```yaml
-image:
-  tag: v0.1.0
 config:
   PORTAL_HOSTNAME: portal.example.com   # the Ingress
   VPN_HOSTNAME: vpn.example.com         # the load balancer: another name
@@ -52,7 +50,7 @@ settings go into `config`, its secrets into `secrets`.
 
 | Value | Default | |
 |---|---|---|
-| `image.repository`, `image.tag` | `crashntech/vpngw`, none | the tag is required |
+| `image.repository`, `image.tag` | `crashntech/vpngw`, the chart's `appVersion` | |
 | `config` | `EMERGENCY_USER: admin`, `TRUSTED_PROXIES: 10.244.0.0/16` | settings, the names of the `.env`, into a ConfigMap. The chart adds `PORTAL_HTTP_LISTEN=:8080` and, with a certificate, `TLS_CERT_FILE` / `TLS_KEY_FILE`; a value here wins |
 | `secrets.values` | `{}` | secret settings into a Secret the gateway reads as `<KEY>_FILE`. `EMERGENCY_PASS` not given: made by the chart and kept across upgrades |
 | `secrets.existingSecret`, `secrets.keys` | none, `[EMERGENCY_PASS]` | your own Secret instead; `keys` names its keys that are settings |

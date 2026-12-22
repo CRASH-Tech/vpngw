@@ -4,7 +4,7 @@
 
 image:
   repository: crashntech/vpngw
-  # Required: no tag is the default yet (e.g. dev-<commit>, v<version>).
+  # Empty: the chart's appVersion.
   tag: ""
   pullPolicy: IfNotPresent
 imagePullSecrets: []

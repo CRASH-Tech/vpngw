@@ -1,5 +1,4 @@
 # The pod network, a claim, a Secret made by the chart.
-image: {tag: ci}
 config:
   PORTAL_HOSTNAME: portal.example.com
   VPN_HOSTNAME: vpn.example.com

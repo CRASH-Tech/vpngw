@@ -29,7 +29,7 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 
 {{- define "vpngw.image" -}}
 {{- $tag := include "vpngw.tag" . }}
-{{- if not $tag }}{{ fail "image.tag: the image tag of crashntech/vpngw (dev-<commit>, v<version>)" }}{{ end }}
+{{- if not $tag }}{{ fail "image.tag: the image tag (the chart has no appVersion)" }}{{ end }}
 {{- printf "%s:%s" .Values.image.repository $tag }}
 {{- end }}
 

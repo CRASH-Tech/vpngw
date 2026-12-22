@@ -662,7 +662,8 @@ the load balancer's address (endpoints) and pinned names in the clients.
 The manifests of K as a Helm chart, the only way to deploy into Kubernetes
 (the kustomize base and its components go away, decided 2026-12-22). Used
 from the repository (`helm install vpngw deploy/k8s/vpngw`); not published
-to a chart registry yet.
+to a chart registry yet. The chart's `appVersion` is the release of the
+image it is made for (v0.1.0, 2026-12-22, the first with the chart).
 
 - [x] H1 Chart `deploy/k8s/vpngw`: the same objects as K1 (Deployment with
       one replica, `Recreate`, privileged, `enableServiceLinks: false`,

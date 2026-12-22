@@ -5,8 +5,8 @@ description: >-
   portal and its admin panel. One gateway per release.
 type: application
 version: 0.1.0
-# No image is tagged for the chart yet: set image.tag (crashntech/vpngw).
-appVersion: ""
+# The image crashntech/vpngw:<appVersion>, unless image.tag says otherwise.
+appVersion: v0.1.0
 keywords: [vpn, openvpn, ikev2, anyconnect, mesh]
 sources:
   - https://hub.docker.com/r/crashntech/vpngw
