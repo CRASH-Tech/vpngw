@@ -150,6 +150,9 @@ Defaults:
 | Variable | Default | Meaning |
 |---|---|---|
 | `NODE_NAME` | `VPN_HOSTNAME` | name of this gateway in the panel header, page titles and for other sites |
+| `NODE_COUNTRY` | from its address | its country on the mesh map, two letters |
+| `GEOIP_DB` | DB-IP's free database, downloaded monthly into `DATA_DIR/geoip` | countries of addresses on the map: an mmdb file of one's own, or `off` |
+| `TUNNEL_BANDWIDTH` | | its uplink in bit/s (`1G`, or `500M/100M` down/up): the load of its links on the map |
 | `VPN_ENDPOINTS` | | more addresses clients may use, e.g. `Riga=vpn-riga.example.com, vpn2.example.com`; the portal lists them all, `.ovpn` profiles fail over between them; the certificate must cover them for AnyConnect/IKEv2 |
 | `OIDC_SCOPES_EXTRA` | | extra scopes |
 | `OIDC_USERNAME_CLAIM` / `OIDC_GROUPS_CLAIM` / `OIDC_ROUTES_CLAIM` | `preferred_username` / `groups` / `vpn` | claim names |

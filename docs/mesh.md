@@ -246,23 +246,56 @@ rest from the link-state records.
 
 Done:
 
-- **Nodes:** this node, reachable, unreachable; exit badge; number of
-  networks; VPN sessions (each node puts its count in its record, refreshed
-  with the records). Positions are dragged and saved on this node (kv
-  `mesh/positions`); unplaced nodes go on an ellipse.
-- **Links:** width = throughput (log scale), colour = state (degraded or loss
-  over 1% is amber), label = RTT and loss; dashed when down, grey when
-  disabled. A link both ends report is drawn once; its rate comes from the
-  byte counters in the records, tracked per reporting end so that two ends
-  never mix.
-- **Node panel:** the path to it (every hop, from the shortest-path tree),
+- **Nodes** are cards: the country's flag, the name, an exit badge, the VPN
+  sessions (each node puts its count in its record, refreshed with the
+  records); the address it is seen from and its endpoint's name; then a row
+  per range behind it: the networks only it offers (selectable), its VPN
+  clients' pools, its routed hosts (`TUNNEL_TRANSIT_SOURCES`), the internet
+  exit, each with a dot for what it is for this node. Positions are dragged
+  and saved on this node (kv `mesh/positions`); unplaced nodes go on an
+  ellipse. Ctrl + wheel (or a pinch) and the buttons zoom, dragging the
+  background pans, *Fit* shows everything.
+- **Where a node is:** its endpoints come from its record; the address it
+  is seen from is what its neighbours see: every record names, per link,
+  the host the neighbour is seen from (`ra`: the source of the neighbour's
+  own link, its address after any NAT, else the host dialled); this node's
+  live links count first, public addresses win over private ones, names are
+  resolved by the node serving the panel (cached for 10 minutes). Without
+  any, its first endpoint's host, resolved.
+- **Countries** (`internal/geoip`): the node serving the panel looks up the
+  addresses nodes are seen from and the addresses users connect from in
+  DB-IP's free *IP to Country Lite* database (CC BY 4.0), which every node
+  downloads into `DATA_DIR/geoip/` on start when it is missing or older
+  than 35 days (this month's file, last month's while this one is not out;
+  a day between tries; a failure is journalled). `GEOIP_DB` names a file of
+  one's own instead (a DB-IP or MaxMind country or city mmdb; *Problems*
+  says when it does not open), `off` turns countries off. Private, shared
+  and special addresses have none. `NODE_COUNTRY` sets a node's country by
+  hand (in its record), for nodes whose addresses say nothing (private
+  ones, a provider registered elsewhere). Flags are emoji drawn with the
+  Twemoji Country Flags font where the system has none (Windows); the map
+  credits DB-IP when it shows a country from its database.
+- **Links:** a lane each way, its width by that direction's traffic (log
+  scale) and a flow moving its way, faster with more traffic; colour =
+  state (degraded or loss over 1% is amber), or the load of a direction
+  against its capacity: amber from 70 %, red from 90 %; dashed when down,
+  grey when disabled. The label: RTT and loss, then the traffic each way in
+  bit/s with an arrow, and the load when the capacity is known.
+  `TUNNEL_BANDWIDTH` (in the record) is a node's uplink, `1G` or `500M/100M`
+  for down/up; a direction carries what the sender's up and the receiver's
+  down allow, one known is enough. A link both ends report is drawn once;
+  its rates come from the byte counters in the records (received and sent
+  per neighbour), tracked per reporting end so that two ends never mix.
+- **Node panel:** country (and whether set by hand), the address it is seen
+  from, its endpoints, its uplink, the path to it (every hop, from the shortest-path tree),
   exports and what each means for this node (offered here, in use, shares the
   clients, backup, left out by a rule, not offered to us, not used because it
   is a default route of the host), its links, traffic, record age, key.
   Selecting a node highlights the path on the map.
 - **Link panel:** RTT, loss and throughput over the last hour, as one end
   measures it (this node when it is an end, otherwise asked from the other
-  node). Each node samples its links every 15 s and keeps one hour.
+  node); each way its traffic, capacity and load. Each node samples its
+  links every 15 s and keeps one hour.
 - **Show networks:** every network a node offers (not `0.0.0.0/0`: the exit
   badge) as a box tied to its node, the tie styled by the export's role here
   (in use, backup, down, not used); a network offered by several nodes is
@@ -270,10 +303,15 @@ Done:
   nodes and boxes. Network panel: the path from here to the exits in use
   (highlighted), who offers it with their roles, the rule. Data from the map
   stream; no queries.
-- **Show users:** VPN users around their ingress node, fetched from every
-  reachable node in parallel (4 s each); a node that does not answer is
-  named, the others still show. User panel: login, group, protocol,
-  addresses, traffic and rate.
+- **Show users:** VPN users beside their ingress node's card, a chip each
+  (flag of the address they connect from, name, VPN address); more than
+  six are one bubble with the count that opens on a click. Fetched from
+  every reachable node in parallel (4 s each); a node that does not answer
+  is named, the others still show. Each session carries what the user may
+  reach (vpnRoutes); a selected user lights the networks they may reach and
+  dims the rest. User panel: login, group, protocol, VPN address, the
+  address they connect from with its country, what they may reach, traffic
+  and rate.
 - **User paths:** clicking a user asks their ingress node (query `user`,
   body: the pool address) how its planner routes them, with the same inputs
   as the firewall (the user name, the group's exit rules): per network they

@@ -344,6 +344,9 @@ can be changed in *Mesh → Nodes → this node → Settings → Offered to the 
 
 ```sh
 NODE_NAME=dc1                     # this node's name in the mesh (default: first label of VPN_HOSTNAME)
+NODE_COUNTRY=LV                   # optional: its country on the map (default: from the address it is seen from)
+TUNNEL_BANDWIDTH=1G               # optional: its uplink, bit/s, or down/up (500M/100M): the load of its links on the map
+GEOIP_DB=                         # optional: an mmdb file for countries, or off (default: DB-IP's free database, downloaded)
 TUNNEL_EXPORTS="10.20.0.0/16 0.0.0.0/0"   # what this node offers; 0.0.0.0/0 = internet exit
 TUNNEL_EXPORT_ACL=                # nodes that may use it; empty = all
 TUNNEL_PRIVATE_KEY=...            # optional; generated and kept encrypted when empty
