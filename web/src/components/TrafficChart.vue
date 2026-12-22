@@ -3,9 +3,9 @@ import { computed } from 'vue'
 import type { TrafficBucket } from '@/api/access'
 import { bytes, when } from '@/lib/format'
 
-// Traffic of hours or days as pairs of bars: received from the clients and
+// Traffic of minutes, hours or days as pairs of bars: received from the clients and
 // sent to them.
-const props = defineProps<{ title: string; buckets: TrafficBucket[]; days?: boolean }>()
+const props = defineProps<{ title: string; buckets: TrafficBucket[]; days?: boolean; minutes?: boolean }>()
 
 const W = 600
 const H = 150
@@ -40,6 +40,6 @@ const bars = computed(() => {
         <rect :x="b.x + b.w" :y="H - 5 - b.hout" :width="b.w" :height="b.hout" rx="1.5" class="fill-violet-500" />
       </g>
     </svg>
-    <p class="mt-1 text-xs text-slate-500">Peak of {{ days ? 'a day' : 'an hour' }}: {{ bytes(peak === 1 ? 0 : peak) }}</p>
+    <p class="mt-1 text-xs text-slate-500">Peak of {{ days ? 'a day' : minutes ? 'a minute' : 'an hour' }}: {{ bytes(peak === 1 ? 0 : peak) }}</p>
   </section>
 </template>

@@ -5,8 +5,10 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+	"time"
 
 	"vpngw/internal/mesh"
+	"vpngw/internal/store"
 )
 
 // natLab is three nodes: vpn (the ingress: pool 10.240.0.0/20, its LAN
@@ -337,5 +339,31 @@ func TestReturnProblems(t *testing.T) {
 	}
 	if p := vpn.ReturnProblems(); len(p) != 1 || !strings.Contains(p[0], "dc keeps 10.240.0.0/20") || !strings.Contains(p[0], "br announces") {
 		t.Errorf("problems %v", p)
+	}
+}
+
+// A user's traffic is kept by the node their sessions ran on; any node
+// finds it, summed per node.
+func TestUserTrafficAcrossNodes(t *testing.T) {
+	vpn, dc, br := natLab(t, nil, nil)
+	for _, m := range []*Manager{dc, br} {
+		u := &store.User{Sub: "sub-alice", Username: "alice", Status: store.StatusActive, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+		if err := m.Store.SaveUser(u); err != nil {
+			t.Fatal(err)
+		}
+		u, _ = m.Store.UserByUsername("alice")
+		if err := m.Store.AddTraffic(u.ID, time.Now().Add(-time.Minute), 10, 20); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, errs := vpn.UserTraffic(context.Background(), "alice")
+	if len(errs) != 0 || len(got) != 2 || got[0].Node != "br" || got[1].Node != "dc" {
+		t.Fatalf("nodes %+v, errors %v", got, errs)
+	}
+	if last := got[1].Minutes[len(got[1].Minutes)-1]; last.In != 10 || last.Out != 20 {
+		t.Fatalf("dc's last minute: %+v", last)
+	}
+	if none, _ := vpn.UserTraffic(context.Background(), "bob"); len(none) != 0 {
+		t.Fatalf("nobody: %+v", none)
 	}
 }

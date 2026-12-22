@@ -254,7 +254,10 @@ Done:
   exit, each with a dot for what it is for this node. Positions are dragged
   and saved on this node (kv `mesh/positions`); unplaced nodes go on an
   ellipse. Ctrl + wheel (or a pinch) and the buttons zoom, dragging the
-  background pans, *Fit* shows everything.
+  background pans, *Fit* shows everything. By default (and with *Fit*) the
+  map is drawn at its natural size, one unit a pixel, smaller when it does
+  not fit: never magnified on a large screen; its height is that of what is
+  drawn, at most what is left of the window below it.
 - **Where a node is:** its endpoints come from its record; the address it
   is seen from is what its neighbours see: every record names, per link,
   the host the neighbour is seen from (`ra`: the source of the neighbour's
@@ -310,14 +313,22 @@ Done:
   (highlighted), who offers it with their roles, the rule. Data from the map
   stream; no queries.
 - **Show users:** VPN users beside their ingress node's card, a chip each
-  (flag of the address they connect from, name, VPN address); more than
+  (flag of the address they connect from, name, VPN address, the traffic
+  now: ↓ to the user, ↑ from them, "idle" under 1 kbit/s); more than
   six are one bubble with the count that opens on a click. Fetched from
   every reachable node in parallel (4 s each); a node that does not answer
   is named, the others still show. Each session carries what the user may
   reach (vpnRoutes); a selected user lights the networks they may reach and
   dims the rest. User panel: login, group, protocol, VPN address, the
-  address they connect from with its country, what they may reach, traffic
-  and rate.
+  address they connect from with its country, what they may reach, the
+  traffic now and of this session, and the traffic history: the last hour
+  by minute, 24 hours and 30 days, per node when several counted some.
+- **Traffic history:** every node writes its sessions' traffic once a
+  minute into its database, per user, by minute (kept two days), hour (40
+  days) and day (400 days). Any node asks every reachable node (query
+  `traffic`, body: the user name) for a user's series and sums them
+  (`GET /api/users/{name}/traffic`: the sum, `nodes` each node's, `errors`);
+  the user page's *Traffic* tab shows the same, with a row per node.
 - **User paths:** clicking a user asks their ingress node (query `user`,
   body: the pool address) how its planner routes them, with the same inputs
   as the firewall (the user name, the group's exit rules): per network they

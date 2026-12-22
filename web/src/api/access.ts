@@ -148,9 +148,19 @@ export interface TrafficBucket {
   out: number
 }
 
+// By minute for the last hour (up to the last whole minute), by hour for
+// 48 hours, by day (UTC) for 30 days; in: from the clients, out: to them.
 export interface TrafficSeries {
+  minutes: TrafficBucket[]
   hours: TrafficBucket[]
   days: TrafficBucket[]
+}
+
+// A user's traffic over the nodes of the mesh (each counts its own
+// sessions): the sum, each node's, and the nodes that could not tell.
+export interface UserTraffic extends TrafficSeries {
+  nodes: (TrafficSeries & { node: string })[]
+  errors: Record<string, string>
 }
 
 export interface PastSession {
@@ -232,7 +242,7 @@ export const access = {
   disconnect: (ip: string) => api.post<Message>(`/api/sessions/${encodeURIComponent(ip)}/disconnect`),
   users: () => api.get<{ users: User[] }>('/api/users'),
   user: (name: string) => api.get<UserDetail>(u(name)),
-  userTraffic: (name: string) => api.get<TrafficSeries>(`${u(name)}/traffic`),
+  userTraffic: (name: string) => api.get<UserTraffic>(`${u(name)}/traffic`),
   userSessions: (name: string) => api.get<{ sessions: PastSession[] }>(`${u(name)}/sessions`),
   revoke: (name: string) => api.post<Message>(`${u(name)}/revoke`),
   revalidate: () => api.post<Message>('/api/users/revalidate'),

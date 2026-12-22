@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { MeshMap, Trace, UserPaths } from '@/api/mesh'
 import {
+  shortRate,
+  userRate,
   H,
   MAX_CHIPS,
   W,
@@ -266,5 +268,20 @@ describe('labels of the way', () => {
     const row = rowBoxes(placed, cs)['10.1.0.0/24']!
     expect(l.at.y).toBeGreaterThan(row.y)
     expect(l.at.y).toBeLessThan(row.y + row.h + 6)
+  })
+})
+
+describe('user traffic on chips', () => {
+  it('is short', () => {
+    expect(shortRate(0)).toBe('0')
+    expect(shortRate(100)).toBe('800')
+    expect(shortRate(1500)).toBe('12k')
+    expect(shortRate(150_000)).toBe('1.2M')
+    expect(shortRate(25e6)).toBe('200M')
+    expect(shortRate(2e9)).toBe('16G')
+  })
+  it('is empty when idle', () => {
+    expect(userRate(10, 20)).toBe('')
+    expect(userRate(150_000, 40)).toBe('↓1.2M ↑320')
   })
 })

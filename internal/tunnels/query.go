@@ -11,6 +11,7 @@ import (
 
 	"vpngw/internal/mesh"
 	"vpngw/internal/mesh/keys"
+	"vpngw/internal/store"
 )
 
 // Queries between nodes: the panel of one node shows what the others have
@@ -45,6 +46,12 @@ func (m *Manager) handleQuery(from mesh.NodeRef, method string, body []byte) ([]
 		return json.Marshal(m.localSessions())
 	case "links":
 		return json.Marshal(m.LinkHistory())
+	case "traffic":
+		t, err := m.localTraffic(string(body))
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(t)
 	case "user":
 		addr, err := netip.ParseAddr(string(body))
 		if err != nil {
@@ -131,16 +138,16 @@ func (m *Manager) query(ctx context.Context, key, method string, body []byte, ou
 	return json.Unmarshal(raw, out)
 }
 
-// MeshSessions returns the VPN sessions of every reachable node (this one
-// included), and why a node could not tell its own.
-func (m *Manager) MeshSessions(ctx context.Context) ([]MeshSession, map[string]string) {
+// askAll asks every reachable node (this one included) at once; got is
+// called with each answer, one at a time. Nodes that could not answer are
+// in the errors by name.
+func (m *Manager) askAll(ctx context.Context, method string, body []byte, got func(s mesh.NodeStatus, raw json.RawMessage)) map[string]string {
 	nodes := m.Nodes()
-	if len(nodes) == 0 {
-		return m.withCountries(m.localSessions()), nil
+	if len(nodes) == 0 { // the node does not run: this gateway alone
+		nodes = []mesh.NodeStatus{{Name: m.SiteName(), Self: true}}
 	}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
-	var all []MeshSession
 	errs := map[string]string{}
 	for _, s := range nodes {
 		if !s.Self && !s.Reachable {
@@ -150,21 +157,39 @@ func (m *Manager) MeshSessions(ctx context.Context) ([]MeshSession, map[string]s
 		wg.Add(1)
 		go func(s mesh.NodeStatus) {
 			defer wg.Done()
-			var got []MeshSession
-			err := m.query(ctx, s.Key, "sessions", nil, &got)
+			var raw json.RawMessage
+			key := s.Key
+			if s.Self {
+				key = ""
+			}
+			err := m.query(ctx, key, method, body, &raw)
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
 				errs[s.Name] = err.Error()
 				return
 			}
-			for i := range got {
-				got[i].Node = s.Name // as this node knows it
-			}
-			all = append(all, got...)
+			got(s, raw)
 		}(s)
 	}
 	wg.Wait()
+	return errs
+}
+
+// MeshSessions returns the VPN sessions of every reachable node (this one
+// included), and why a node could not tell its own.
+func (m *Manager) MeshSessions(ctx context.Context) ([]MeshSession, map[string]string) {
+	var all []MeshSession
+	errs := m.askAll(ctx, "sessions", nil, func(s mesh.NodeStatus, raw json.RawMessage) {
+		var got []MeshSession
+		if err := json.Unmarshal(raw, &got); err != nil {
+			return
+		}
+		for i := range got {
+			got[i].Node = s.Name // as this node knows it
+		}
+		all = append(all, got...)
+	})
 	sort.Slice(all, func(i, j int) bool {
 		if all[i].Node != all[j].Node {
 			return all[i].Node < all[j].Node
@@ -172,6 +197,48 @@ func (m *Manager) MeshSessions(ctx context.Context) ([]MeshSession, map[string]s
 		return all[i].User < all[j].User
 	})
 	return m.withCountries(all), errs
+}
+
+// NodeTraffic is a user's traffic counted at one node: the node their
+// sessions there ran on.
+type NodeTraffic struct {
+	Node string `json:"node"`
+	store.TrafficSeries
+}
+
+// userTraffic answers the query "traffic": Known is false when nobody of
+// that name has signed in to the node.
+type userTraffic struct {
+	Known bool `json:"known"`
+	store.TrafficSeries
+}
+
+func (m *Manager) localTraffic(name string) (userTraffic, error) {
+	if m.Store == nil || name == "" {
+		return userTraffic{}, nil
+	}
+	u, err := m.Store.UserByUsername(name)
+	if store.IsNotFound(err) {
+		return userTraffic{}, nil
+	} else if err != nil {
+		return userTraffic{}, err
+	}
+	s, err := m.Store.TrafficSeriesOf(u.ID, time.Now())
+	return userTraffic{Known: true, TrafficSeries: s}, err
+}
+
+// UserTraffic returns a user's traffic history at every reachable node
+// that knows them, by node name, and why a node could not tell.
+func (m *Manager) UserTraffic(ctx context.Context, name string) ([]NodeTraffic, map[string]string) {
+	var out []NodeTraffic
+	errs := m.askAll(ctx, "traffic", []byte(name), func(s mesh.NodeStatus, raw json.RawMessage) {
+		var t userTraffic
+		if json.Unmarshal(raw, &t) == nil && t.Known {
+			out = append(out, NodeTraffic{Node: s.Name, TrafficSeries: t.TrafficSeries})
+		}
+	})
+	sort.Slice(out, func(i, j int) bool { return out[i].Node < out[j].Node })
+	return out, errs
 }
 
 // withCountries looks up where the clients connect from.

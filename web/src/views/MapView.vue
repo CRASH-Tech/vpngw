@@ -6,7 +6,7 @@ import StateChip from '@/components/StateChip.vue'
 import MeshMap, { type Selection } from '@/components/MeshMap.vue'
 import Spark from '@/components/Spark.vue'
 import WayList from '@/components/WayList.vue'
-import { access, type MeshSession } from '@/api/access'
+import { access, type MeshSession, type TrafficBucket, type UserTraffic } from '@/api/access'
 import { isDefault, linkState, mesh, roleInfo, usedRole, type LinkHistory, type MapNode, type MeshMap as Map, type UserPaths } from '@/api/mesh'
 import { session } from '@/api/session'
 import { ago, brate, bytes, ms, pct, plural, proto } from '@/lib/format'
@@ -151,6 +151,49 @@ watch(
 )
 watch(sessions, () => selected.value?.kind === 'user' && void loadPaths())
 const userPaths = computed(() => (paths.value && paths.value.id === selected.value?.id ? (paths.value.data ?? null) : null))
+
+// A user's traffic history from every node that counted some, renewed
+// every minute while they are selected (the nodes write it once a minute).
+const traffic = ref<{ id: string; data?: UserTraffic; error?: string } | null>(null)
+const trafficKey = computed(() => (selected.value?.kind === 'user' && selUser.value ? `${selected.value.id}|${selUser.value.user}` : ''))
+async function loadTraffic() {
+  const key = trafficKey.value
+  const s = selUser.value
+  if (!key || !s) return
+  try {
+    const data = await access.userTraffic(s.user)
+    if (trafficKey.value === key) traffic.value = { id: key, data }
+  } catch (err) {
+    if (trafficKey.value === key) traffic.value = { id: key, error: err instanceof Error ? err.message : String(err) }
+  }
+}
+let trafficTimer: ReturnType<typeof setInterval> | undefined
+watch(
+  trafficKey,
+  (key) => {
+    traffic.value = null
+    clearInterval(trafficTimer)
+    if (!key) return
+    void loadTraffic()
+    trafficTimer = setInterval(loadTraffic, 60_000)
+  },
+  { immediate: true },
+)
+onBeforeUnmount(() => clearInterval(trafficTimer))
+const total = (bs: TrafficBucket[]) => bs.reduce((a, b) => ({ in: a.in + b.in, out: a.out + b.out }), { in: 0, out: 0 })
+const userTraffic = computed(() => {
+  const t = traffic.value?.data
+  if (!t) return null
+  const at = (b: TrafficBucket) => Date.parse(b.ts) / 1000
+  return {
+    down: t.minutes.map((b) => ({ t: at(b), v: b.out / 60 })),
+    up: t.minutes.map((b) => ({ t: at(b), v: b.in / 60 })),
+    day: total(t.hours.slice(-24)),
+    month: total(t.days),
+    nodes: t.nodes.map((n) => ({ node: n.node, month: total(n.days) })),
+    errors: Object.entries(t.errors),
+  }
+})
 
 const netHead = computed(() => {
   const by = selNet.value ?? []
@@ -434,9 +477,31 @@ const upCount = computed(() => m.value?.nodes.filter((n) => n.self || n.reachabl
           </dd>
           <dt class="text-slate-500">Since</dt>
           <dd>{{ ago(selUser.since) }}</dd>
-          <dt class="text-slate-500">Traffic</dt>
+          <dt class="text-slate-500">Traffic now</dt>
+          <dd>↓ {{ brate(selUser.rate_out) }} · ↑ {{ brate(selUser.rate_in) }}</dd>
+          <dt class="text-slate-500">This session</dt>
           <dd>↓ {{ bytes(selUser.out) }} · ↑ {{ bytes(selUser.in) }}</dd>
         </dl>
+        <h3 class="mt-4 mb-1 font-medium">Traffic history</h3>
+        <p v-if="!traffic" class="text-slate-500">Loading…</p>
+        <p v-else-if="traffic.error" class="text-slate-500">not available: {{ traffic.error }}</p>
+        <template v-else-if="userTraffic">
+          <Spark title="Last hour, by minute" :points="userTraffic.down" :also="userTraffic.up" :names="['↓', '↑']" :format="brate" />
+          <dl class="mt-2 grid grid-cols-[8rem_1fr] gap-x-3 gap-y-1.5">
+            <dt class="text-slate-500">24 hours</dt>
+            <dd>↓ {{ bytes(userTraffic.day.out) }} · ↑ {{ bytes(userTraffic.day.in) }}</dd>
+            <dt class="text-slate-500">30 days</dt>
+            <dd>↓ {{ bytes(userTraffic.month.out) }} · ↑ {{ bytes(userTraffic.month.in) }}</dd>
+            <template v-if="userTraffic.nodes.length > 1">
+              <template v-for="n in userTraffic.nodes" :key="n.node">
+                <dt class="text-slate-500">{{ n.node }}, 30 days</dt>
+                <dd>↓ {{ bytes(n.month.out) }} · ↑ {{ bytes(n.month.in) }}</dd>
+              </template>
+            </template>
+          </dl>
+          <p v-for="[n, e] in userTraffic.errors" :key="n" class="mt-1 text-xs text-slate-500">{{ n }}: {{ e }}</p>
+          <p class="mt-1 text-xs text-slate-500">from every node of the mesh, kept by the node the sessions ran on</p>
+        </template>
         <h3 class="mt-4 mb-1 font-medium">May reach</h3>
         <p v-if="!selUser.allow?.length" class="text-slate-500">nothing (no vpnRoutes)</p>
         <div v-else class="flex flex-wrap gap-1.5">
@@ -459,7 +524,7 @@ const upCount = computed(() => m.value?.nodes.filter((n) => n.self || n.reachabl
         <div class="mt-4 flex flex-wrap gap-2">
           <RouterLink :to="{ name: 'trace', query: { node: selUser.node, client: selUser.login || selUser.user } }" class="btn-secondary">Trace</RouterLink>
           <RouterLink v-if="selUser.node === session.info?.node" :to="{ name: 'session', params: { ip: selUser.addr } }" class="btn-secondary">Session</RouterLink>
-          <RouterLink :to="{ name: 'user', params: { name: selUser.user } }" class="btn-secondary">User</RouterLink>
+          <RouterLink :to="{ name: 'user', params: { name: selUser.user }, query: { tab: 'traffic' } }" class="btn-secondary">User</RouterLink>
         </div>
       </template>
 

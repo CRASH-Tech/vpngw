@@ -159,6 +159,28 @@ export const boxWidth = (prefix: string) => 18 + prefix.length * 7.7
 
 export const CHIP_H = 19
 export const MAX_CHIPS = 6
+// The width kept at a chip's end for the user's traffic, so a chip keeps its
+// size as the traffic changes.
+export const RATE_W = 82
+
+// shortRate: bytes/s as bit/s in a few characters: "0", "850", "12k", "1.2M".
+export function shortRate(bytesPerSec: number): string {
+  let v = bytesPerSec * 8
+  if (v < 1000) return String(Math.round(v))
+  let i = 0
+  while (v >= 1000 && i < 4) {
+    v /= 1000
+    i++
+  }
+  return `${v < 10 ? v.toFixed(1) : Math.round(v)}${'kMGT'[i - 1]}`
+}
+
+// userRate: what a chip tells of a user's traffic now (to them ↓, from
+// them ↑), "" when idle (under 1 kbit/s each way).
+export function userRate(toUser: number, fromUser: number): string {
+  if (toUser * 8 < 1000 && fromUser * 8 < 1000) return ''
+  return `↓${shortRate(toUser)} ↑${shortRate(fromUser)}`
+}
 
 // Users go on the side of their node away from the middle of the map.
 export const usersDir = (p: Pt) => Math.atan2(p.y - H / 2, p.x - W / 2) || -Math.PI / 2

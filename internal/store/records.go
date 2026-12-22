@@ -185,18 +185,18 @@ func (s *Store) RecentSessions(userID int64, limit int) ([]SessionRecord, error)
 
 // --- traffic ---
 
-// AddTraffic adds byte deltas to the hourly and daily buckets of a user.
+// AddTraffic adds byte deltas to the minute, hour and day buckets of a
+// user (minutes are kept two days, hours 40, days 400).
 func (s *Store) AddTraffic(userID int64, at time.Time, rx, tx int64) error {
 	if rx == 0 && tx == 0 {
 		return nil
 	}
-	hour := at.Truncate(time.Hour).Unix()
 	y, m, d := at.UTC().Date()
 	day := time.Date(y, m, d, 0, 0, 0, 0, time.UTC).Unix()
 	for _, b := range []struct {
 		name string
 		ts   int64
-	}{{"hour", hour}, {"day", day}} {
+	}{{"min", at.Truncate(time.Minute).Unix()}, {"hour", at.Truncate(time.Hour).Unix()}, {"day", day}} {
 		if _, err := s.db.Exec(`INSERT INTO traffic(user_id, bucket, ts, rx, tx) VALUES (?,?,?,?,?)
 			ON CONFLICT(user_id, bucket, ts) DO UPDATE SET rx=rx+excluded.rx, tx=tx+excluded.tx`, userID, b.name, b.ts, rx, tx); err != nil {
 			return err
@@ -212,7 +212,7 @@ type TrafficPoint struct {
 	TX int64
 }
 
-// Traffic returns buckets ("hour" or "day") since a time.
+// Traffic returns buckets ("min", "hour" or "day") since a time.
 func (s *Store) Traffic(userID int64, bucket string, since time.Time) ([]TrafficPoint, error) {
 	rows, err := s.db.Query(`SELECT ts, rx, tx FROM traffic WHERE user_id=? AND bucket=? AND ts >= ? ORDER BY ts`, userID, bucket, since.Unix())
 	if err != nil {
@@ -232,7 +232,7 @@ func (s *Store) Traffic(userID int64, bucket string, since time.Time) ([]Traffic
 	return out, rows.Err()
 }
 
-// TrafficAll returns buckets ("hour" or "day") since a time, summed over
+// TrafficAll returns buckets ("min", "hour" or "day") since a time, summed over
 // every user: the traffic of this node's VPN clients.
 func (s *Store) TrafficAll(bucket string, since time.Time) ([]TrafficPoint, error) {
 	rows, err := s.db.Query(`SELECT ts, SUM(rx), SUM(tx) FROM traffic WHERE bucket=? AND ts >= ? GROUP BY ts ORDER BY ts`, bucket, since.Unix())

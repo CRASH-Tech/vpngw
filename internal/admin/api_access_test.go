@@ -125,13 +125,17 @@ func TestAPISessionsAndUsers(t *testing.T) {
 		t.Fatalf("no such user: %d %+v", code, e)
 	}
 
-	var tr TrafficSeries
-	if code := s.do("GET", "/api/users/alice/traffic", "", &tr); code != http.StatusOK || len(tr.Hours) != 48 || len(tr.Days) != 30 {
-		t.Fatalf("traffic: %d %d hours %d days", code, len(tr.Hours), len(tr.Days))
+	var ut UserTraffic
+	if code := s.do("GET", "/api/users/alice/traffic", "", &ut); code != http.StatusOK || len(ut.Hours) != 48 || len(ut.Days) != 30 || len(ut.Minutes) != 60 || len(ut.Nodes) != 1 {
+		t.Fatalf("traffic: %d %d hours %d days %d minutes %d nodes", code, len(ut.Hours), len(ut.Days), len(ut.Minutes), len(ut.Nodes))
 	}
-	if last := tr.Hours[47]; last.In != 1000 || last.Out != 2000 {
+	if last := ut.Hours[47]; last.In != 1000 || last.Out != 2000 {
 		t.Fatalf("this hour's bucket: %+v", last)
 	}
+	if code := s.do("GET", "/api/users/bob/traffic", "", &e); code != http.StatusNotFound {
+		t.Fatalf("traffic of nobody: %d", code)
+	}
+	var tr TrafficSeries
 	if code := s.do("GET", "/api/traffic", "", &tr); code != http.StatusOK || tr.Days[29].In != 1000 {
 		t.Fatalf("node traffic: %d %+v", code, tr.Days[29])
 	}
@@ -170,19 +174,6 @@ func TestAPIJournal(t *testing.T) {
 }
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
-
-func TestSeriesFillsBuckets(t *testing.T) {
-	now := time.Date(2026, 12, 21, 15, 30, 0, 0, time.UTC)
-	pts := []store.TrafficPoint{{TS: time.Date(2026, 12, 21, 13, 0, 0, 0, time.UTC), RX: 5, TX: 7}}
-	got := series(pts, 48, time.Hour, now)
-	if len(got) != 48 || !got[47].TS.Equal(time.Date(2026, 12, 21, 15, 0, 0, 0, time.UTC)) || got[45].RX != 5 || got[46].RX != 0 {
-		t.Fatalf("hours: last %v, [45] %+v", got[47].TS, got[45])
-	}
-	days := series([]store.TrafficPoint{{TS: time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC), TX: 9}}, 30, 24*time.Hour, now)
-	if len(days) != 30 || days[28].TX != 9 || !days[29].TS.Equal(time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)) {
-		t.Fatalf("days: %+v %+v", days[28], days[29])
-	}
-}
 
 func TestAPIGroups(t *testing.T) {
 	s := testSignedIn(t, 0)

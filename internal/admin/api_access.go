@@ -392,56 +392,56 @@ func (a *Admin) apiUser(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, out)
 }
 
-// TrafficSeries is traffic by hour for 48 hours and by day for 30 days.
-type TrafficSeries struct {
-	Hours []TrafficBucket `json:"hours"`
-	Days  []TrafficBucket `json:"days"`
+// TrafficSeries is traffic by minute, hour and day (store.TrafficSeries).
+type TrafficSeries = store.TrafficSeries
+
+// UserTraffic is a user's traffic over every node that counted some: the
+// sum, and each node's own (where their sessions ran).
+type UserTraffic struct {
+	TrafficSeries
+	Nodes  []tunnels.NodeTraffic `json:"nodes"`
+	Errors map[string]string     `json:"errors"` // nodes that could not tell
 }
 
-// TrafficBucket is the traffic of an hour or a day (UTC).
-type TrafficBucket struct {
-	TS  time.Time `json:"ts"`
-	In  int64     `json:"in"` // from the clients
-	Out int64     `json:"out"`
-}
-
-func trafficSeries(fetch func(bucket string, since time.Time) ([]store.TrafficPoint, error), now time.Time) (TrafficSeries, error) {
-	hours, err := fetch("hour", now.Add(-48*time.Hour))
-	if err != nil {
-		return TrafficSeries{}, err
-	}
-	days, err := fetch("day", now.AddDate(0, 0, -30))
-	if err != nil {
-		return TrafficSeries{}, err
-	}
-	conv := func(ps []store.TrafficPoint) []TrafficBucket {
-		out := make([]TrafficBucket, len(ps))
-		for i, p := range ps {
-			out[i] = TrafficBucket{p.TS.UTC(), p.RX, p.TX}
-		}
-		return out
-	}
-	return TrafficSeries{Hours: conv(series(hours, 48, time.Hour, now)), Days: conv(series(days, 30, 24*time.Hour, now))}, nil
-}
-
+// apiUserTraffic is a user's traffic history. Every node keeps the traffic
+// of its own sessions; with the mesh running, the nodes are asked, so a
+// user who only used other nodes is found too.
 func (a *Admin) apiUserTraffic(w http.ResponseWriter, r *http.Request) {
-	u := a.userByName(w, r)
-	if u == nil {
+	name := r.PathValue("name")
+	out := UserTraffic{Nodes: []tunnels.NodeTraffic{}, Errors: map[string]string{}}
+	if a.Hooks.Tunnels != nil {
+		out.Nodes, out.Errors = a.Hooks.Tunnels.UserTraffic(r.Context(), name)
+		if out.Nodes == nil {
+			out.Nodes = []tunnels.NodeTraffic{}
+		}
+	} else {
+		u := a.userByName(w, r)
+		if u == nil {
+			return
+		}
+		ts, err := a.Store.TrafficSeriesOf(u.ID, time.Now())
+		if err != nil {
+			apiError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		out.Nodes = append(out.Nodes, tunnels.NodeTraffic{Node: a.Cfg.NodeName(), TrafficSeries: ts})
+	}
+	if len(out.Nodes) == 0 && len(out.Errors) == 0 {
+		apiError(w, http.StatusNotFound, "nobody named "+name+" has signed in to any node of the mesh")
 		return
 	}
-	ts, err := trafficSeries(func(bucket string, since time.Time) ([]store.TrafficPoint, error) {
-		return a.Store.Traffic(u.ID, bucket, since)
-	}, time.Now())
-	if err != nil {
-		apiError(w, http.StatusInternalServerError, err.Error())
-		return
+	for _, n := range out.Nodes {
+		out.TrafficSeries = store.AddSeries(out.TrafficSeries, n.TrafficSeries)
 	}
-	writeJSON(w, ts)
+	if len(out.Nodes) == 0 { // every node failed: empty series all the same
+		out.TrafficSeries, _ = a.Store.TrafficSeriesOf(-1, time.Now())
+	}
+	writeJSON(w, out)
 }
 
 // apiTraffic is the traffic of every VPN client of this node.
 func (a *Admin) apiTraffic(w http.ResponseWriter, r *http.Request) {
-	ts, err := trafficSeries(a.Store.TrafficAll, time.Now())
+	ts, err := a.Store.TrafficSeriesOf(0, time.Now())
 	if err != nil {
 		apiError(w, http.StatusInternalServerError, err.Error())
 		return

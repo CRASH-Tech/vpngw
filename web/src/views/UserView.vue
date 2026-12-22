@@ -5,7 +5,7 @@ import PageHeader from '@/components/PageHeader.vue'
 import StateChip from '@/components/StateChip.vue'
 import TabBar from '@/components/TabBar.vue'
 import TrafficChart from '@/components/TrafficChart.vue'
-import { access, type JournalEntry, type PastSession, type TrafficSeries, type UserDetail } from '@/api/access'
+import { access, type JournalEntry, type PastSession, type TrafficBucket, type UserDetail, type UserTraffic } from '@/api/access'
 import { act } from '@/lib/actions'
 import { ago, bytes, proto, rate, utc, when } from '@/lib/format'
 import { useTab } from '@/lib/tabs'
@@ -16,7 +16,7 @@ const route = useRoute()
 const name = computed(() => String(route.params.name))
 const user = ref<UserDetail | null>(null)
 const error = ref('')
-const traffic = ref<TrafficSeries | null>(null)
+const traffic = ref<UserTraffic | null>(null)
 const history = ref<PastSession[] | null>(null)
 const journal = ref<JournalEntry[] | null>(null)
 
@@ -54,6 +54,12 @@ watch(name, () => {
   void loadTab(active.value)
 }, { immediate: true })
 watch(active, (t) => void loadTab(t))
+
+// Each node's share: the user's traffic counted where their sessions ran.
+const sum = (bs: TrafficBucket[]) => bs.reduce((a, b) => ({ in: a.in + b.in, out: a.out + b.out }), { in: 0, out: 0 })
+const byNode = computed(() =>
+  (traffic.value?.nodes ?? []).map((n) => ({ node: n.node, hour: sum(n.minutes), day: sum(n.hours.slice(-24)), month: sum(n.days) })),
+)
 
 const u = computed(() => user.value)
 const problems = computed(() => (u.value?.logins ?? []).filter((l) => l.error || l.profile?.warnings?.length).length)
@@ -227,10 +233,36 @@ const levelClass = (l: string) => (l === 'error' ? '!bg-red-100 dark:!bg-red-900
 
     <template v-else-if="active === 'traffic'">
       <p v-if="!traffic" class="text-sm text-slate-500">Loading…</p>
-      <div v-else class="grid gap-4 xl:grid-cols-2">
-        <TrafficChart title="48 hours" :buckets="traffic.hours" />
-        <TrafficChart title="30 days" :buckets="traffic.days" days />
-      </div>
+      <template v-else>
+        <div class="grid gap-4 xl:grid-cols-2">
+          <TrafficChart title="Last hour" :buckets="traffic.minutes" minutes />
+          <TrafficChart title="48 hours" :buckets="traffic.hours" />
+          <TrafficChart title="30 days" :buckets="traffic.days" days class="xl:col-span-2" />
+        </div>
+        <section class="card mt-4 overflow-x-auto">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Node</th>
+                <th>Last hour</th>
+                <th>24 hours</th>
+                <th>30 days</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="n in byNode" :key="n.node">
+                <td>{{ n.node }}</td>
+                <td v-for="(x, i) in [n.hour, n.day, n.month]" :key="i" class="whitespace-nowrap">↑ {{ bytes(x.in) }} · ↓ {{ bytes(x.out) }}</td>
+              </tr>
+              <tr v-for="(e, node) in traffic.errors" :key="node">
+                <td>{{ node }}</td>
+                <td colspan="3" class="text-slate-500">not available: {{ e }}</td>
+              </tr>
+            </tbody>
+          </table>
+          <p class="px-4 py-2 text-xs text-slate-500">Each node keeps the traffic of the sessions on it (by minute for two days, by hour for 40 days, by day for 400). ↑ from the user, ↓ to the user.</p>
+        </section>
+      </template>
     </template>
 
     <template v-else-if="active === 'sessions'">

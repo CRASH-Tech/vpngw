@@ -267,6 +267,7 @@ func (s *Store) Cleanup(auditRetention time.Duration) error {
 		{`DELETE FROM downloads WHERE expires_at <= ?`, []any{ts}},
 		{`DELETE FROM audit WHERE ts < ?`, []any{ts - int64(auditRetention.Seconds())}},
 		{`DELETE FROM vpn_sessions WHERE ended_at != 0 AND ended_at < ?`, []any{ts - int64(auditRetention.Seconds())}},
+		{`DELETE FROM traffic WHERE bucket='min' AND ts < ?`, []any{ts - 2*86400}},
 		{`DELETE FROM traffic WHERE bucket='hour' AND ts < ?`, []any{ts - 40*86400}},
 		{`DELETE FROM traffic WHERE bucket='day' AND ts < ?`, []any{ts - 400*86400}},
 	}

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import type { MeshMap, MapLink, MapNode, Trace, UserPaths } from '@/api/mesh'
 import type { MeshSession } from '@/api/access'
 import { linkState, roleInfo, usedRole } from '@/api/mesh'
@@ -9,6 +9,7 @@ import {
   H,
   HEAD_H,
   MAX_CHIPS,
+  RATE_W,
   ROW_H,
   W,
   arrow,
@@ -34,6 +35,7 @@ import {
   traceLabels,
   traceWays,
   userChips,
+  userRate,
   visible,
   type Box,
   type ChipIn,
@@ -90,7 +92,7 @@ const cs = computed(() => cards(props.map, !!props.nets))
 const cardsAt = computed(() => Object.fromEntries(Object.keys(cs.value).flatMap((k) => (placed.value[k] ? [[k, cardBox(placed.value[k]!, cs.value[k]!)]] : []))) as Record<string, Box>)
 const cardAt = (key: string): Box | undefined => (placed.value[key] && cs.value[key] ? cardBox(placed.value[key]!, cs.value[key]!) : undefined)
 
-const chipW = (s: MeshSession) => 16 + (s.cc ? 21 : 0) + s.user.length * 6.6 + (s.addr.length + 3) * 6.7
+const chipW = (s: MeshSession) => 16 + (s.cc ? 21 : 0) + s.user.length * 6.6 + (s.addr.length + 3) * 6.7 + RATE_W
 const usersByNode = computed(() => {
   const out: Record<string, ChipIn[]> = {}
   for (const s of props.sessions ?? []) {
@@ -245,7 +247,7 @@ const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…`
 // --- users ---
 const shownUsers = computed(() => (props.sessions ?? []).filter((s) => people.value.chips[userId(s)]))
 const userTitle = (s: MeshSession) =>
-  [`${s.user} · ${s.proto}`, `VPN address ${s.addr}`, s.from ? `from ${s.from}${s.cc ? ` (${countryName(s.cc)})` : ''}` : '', s.allow?.length ? `may reach ${s.allow.join(', ')}` : ''].filter(Boolean).join('\n')
+  [`${s.user} · ${s.proto}`, `VPN address ${s.addr}`, `now ↓ ${brate(s.rate_out)} · ↑ ${brate(s.rate_in)}`, s.from ? `from ${s.from}${s.cc ? ` (${countryName(s.cc)})` : ''}` : '', s.allow?.length ? `may reach ${s.allow.join(', ')}` : ''].filter(Boolean).join('\n')
 const bubbleList = computed(() => Object.entries(people.value.bubbles))
 const foldAt = computed(() => {
   // A fold button above each opened column of many users.
@@ -260,7 +262,8 @@ const foldAt = computed(() => {
 })
 
 // --- view: zoom and pan ---
-const fitBox = computed(() => {
+const MIN_H = 320
+const drawn = computed(() => {
   const all: Box[] = []
   for (const k of Object.keys(placed.value)) {
     const b = cardAt(k)
@@ -273,15 +276,44 @@ const fitBox = computed(() => {
     const x = l.anchor === 'start' ? l.at.x : l.anchor === 'end' ? l.at.x - w : l.at.x - w / 2
     all.push({ x, y: l.at.y - 13, w, h: 17 })
   }
-  const b = bounds(all, 30)
-  // Keep the map's shape, centred on what is drawn.
-  const ratio = W / H
-  if (b.w / b.h > ratio) {
-    const h = b.w / ratio
-    return { x: b.x, y: b.y - (h - b.h) / 2, w: b.w, h }
-  }
-  const w = b.h * ratio
-  return { x: b.x - (w - b.w) / 2, y: b.y, w, h: b.h }
+  return bounds(all, 30)
+})
+// The map's size on the page: the width it is given, the height of what is
+// drawn at its natural size (one unit a pixel), at most what is left of the
+// window below it. Fit never magnifies: a small mesh stays small.
+const wrap = ref<HTMLDivElement | null>(null)
+const room = ref({ w: 0, h: 0 })
+function measure() {
+  const el = wrap.value
+  if (!el) return
+  const top = el.getBoundingClientRect().top + window.scrollY
+  room.value = { w: el.clientWidth, h: Math.max(MIN_H, window.innerHeight - top - 64) }
+}
+let ro: ResizeObserver | undefined
+onMounted(() => {
+  measure()
+  ro = new ResizeObserver(measure)
+  if (wrap.value) ro.observe(wrap.value)
+  window.addEventListener('resize', measure)
+})
+onBeforeUnmount(() => {
+  ro?.disconnect()
+  window.removeEventListener('resize', measure)
+})
+const size = computed(() => {
+  const b = drawn.value
+  const { w, h } = room.value
+  if (!w) return { w: W, h: H, k: 1 } // not measured yet
+  const k = Math.min(1, w / b.w, h / b.h)
+  return { w, h: Math.min(h, Math.max(MIN_H, b.h * k)), k }
+})
+const fitBox = computed(() => {
+  // What is drawn in the middle, at the fitting scale, the rest of the room around it.
+  const b = drawn.value
+  const { w, h, k } = size.value
+  const vw = w / k
+  const vh = h / k
+  return { x: b.x - (vw - b.w) / 2, y: b.y - (vh - b.h) / 2, w: vw, h: vh }
 })
 const userView = ref<Box | null>(null) // set once zoomed or panned
 const view = computed(() => userView.value ?? fitBox.value)
@@ -374,13 +406,13 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="relative">
+  <div ref="wrap" class="relative">
     <svg
       ref="svg"
       :viewBox="viewBox"
-      class="mesh-map block h-auto w-full touch-none select-none"
+      class="mesh-map block w-full touch-none select-none"
       :class="{ panning: pan?.moved }"
-      :style="{ aspectRatio: `${W} / ${H}` }"
+      :style="room.w ? { height: `${size.h}px` } : { aspectRatio: `${W} / ${H}` }"
       role="img"
       aria-label="Map of the mesh"
       @pointerdown="bgDown"
@@ -554,6 +586,7 @@ onBeforeUnmount(() => {
           <rect :width="people.chips[userId(s)]!.w" :height="CHIP_H" :rx="CHIP_H / 2" />
           <text v-if="s.cc" x="8" y="14" class="flag">{{ flag(s.cc) }}</text>
           <text :x="s.cc ? 29 : 8" y="13.5"><tspan class="un">{{ s.user }}</tspan><tspan class="ua"> · {{ s.addr }}</tspan></text>
+          <text :x="people.chips[userId(s)]!.w - 9" y="13.5" class="ur" :class="{ idle: !userRate(s.rate_out, s.rate_in) }">{{ userRate(s.rate_out, s.rate_in) || 'idle' }}</text>
         </g>
         <g
           v-for="[key, b] in bubbleList"
@@ -898,6 +931,16 @@ onBeforeUnmount(() => {
   fill: var(--fg2);
   font-family: var(--font-mono);
   font-size: 11px;
+}
+.users .mu text.ur {
+  text-anchor: end;
+  fill: var(--way);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+.users .mu text.ur.idle {
+  fill: var(--fg2);
+  opacity: 0.7;
 }
 .users .bubble rect {
   fill: color-mix(in oklab, var(--way) 10%, var(--bg));

@@ -751,3 +751,18 @@ one bubble when a node has many.
       shown red at ~200 %, the other way 2 Mbit/s, the link panel with
       both directions; the user's chip, what they may reach lit, their
       ways and NAT labels.
+
+### M+ — Map follow-ups
+
+Asked by the user (2026-12-22): the map opened too large (it took the
+whole screen), and a user's traffic should show and be kept in history.
+
+- [x] Scale: *Fit* and the first view never magnify (one unit a pixel at
+      most); the map's height follows what is drawn, at most the window
+      below it.
+- [x] Traffic now on the user chips (↓/↑, "idle"), and in the user panel.
+- [x] History: per-minute buckets next to the hourly and daily ones
+      (minutes kept two days); query `traffic` between nodes;
+      `/api/users/{name}/traffic` sums every node's (`nodes`, `errors`); the
+      map's user panel (last hour by minute, 24 h, 30 days) and the user
+      page's *Traffic* tab (last hour, 48 h, 30 days, a row per node).
