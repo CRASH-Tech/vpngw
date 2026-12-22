@@ -58,7 +58,9 @@ watch(active, (t) => void loadTab(t))
 // Each node's share: the user's traffic counted where their sessions ran.
 const sum = (bs: TrafficBucket[]) => bs.reduce((a, b) => ({ in: a.in + b.in, out: a.out + b.out }), { in: 0, out: 0 })
 const byNode = computed(() =>
-  (traffic.value?.nodes ?? []).map((n) => ({ node: n.node, hour: sum(n.minutes), day: sum(n.hours.slice(-24)), month: sum(n.days) })),
+  (traffic.value?.nodes ?? [])
+    .map((n) => ({ node: n.node, hour: sum(n.minutes), day: sum(n.hours.slice(-24)), month: sum(n.days) }))
+    .filter((n) => n.month.in + n.month.out > 0), // nodes the user signed in to but sent nothing through
 )
 
 const u = computed(() => user.value)

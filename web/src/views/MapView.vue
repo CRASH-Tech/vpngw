@@ -190,7 +190,7 @@ const userTraffic = computed(() => {
     up: t.minutes.map((b) => ({ t: at(b), v: b.in / 60 })),
     day: total(t.hours.slice(-24)),
     month: total(t.days),
-    nodes: t.nodes.map((n) => ({ node: n.node, month: total(n.days) })),
+    nodes: t.nodes.map((n) => ({ node: n.node, month: total(n.days) })).filter((n) => n.month.in + n.month.out > 0),
     errors: Object.entries(t.errors),
   }
 })
