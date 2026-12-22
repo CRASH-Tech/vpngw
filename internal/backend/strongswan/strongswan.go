@@ -77,7 +77,7 @@ func (b *Backend) Setup() error {
 			_, acctPort, _ := splitHostPort(b.Radius.AcctAddr)
 			return backend.Render("strongswan.conf.tmpl", map[string]any{
 				"ViciSocket": b.viciSocket(), "NASIdentifier": radius.NASIKEv2, "AuthPort": authPort, "AcctPort": acctPort,
-				"Secret": string(b.Radius.Secret), "KernelLibipsec": b.Cfg.Bool("IKEV2_KERNEL_LIBIPSEC"),
+				"Secret": string(b.Radius.Secret),
 			})
 		}})
 	return nil
@@ -295,7 +295,7 @@ func (b *Backend) loadConn(name string, p *policy.Profile) error {
 		// Clients reject IKE messages with too many traffic selectors
 		// (strongSwan: about 10 kB, roughly 600); the firewall enforces the
 		// exact networks.
-		allow, widened := policy.Widen(p.Allow, b.Cfg.Int("IKEV2_ROUTE_LIMIT"))
+		allow, widened := policy.Widen(p.Allow, config.IKEv2RouteLimit)
 		if widened {
 			slog.Warn("IKEv2 traffic selector limit exceeded, networks widened", "profile", p.ID, "networks", len(p.Allow), "limit", len(allow))
 		}

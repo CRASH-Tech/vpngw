@@ -15,8 +15,6 @@ deploy/dev/.env
 deploy/dev/_data/
 test/e2e/e2e.env
 
-# Old goproxy checkout: no longer used (its code now lives in internal/mesh)
-/go-proxy/
 /test/e2e/.state/
 doc/fixes.md
 /vpngw

@@ -6,7 +6,6 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestResolveOrder(t *testing.T) {
@@ -14,7 +13,7 @@ func TestResolveOrder(t *testing.T) {
 	if v, src := c.Resolve("SESSION_LIMIT"); v != "5" || src != SourceEnv {
 		t.Fatalf("env: %s %s", v, src)
 	}
-	if v, src := c.Resolve("OIDC_GRACE_PERIOD"); v != "15m" || src != SourceDefault {
+	if v, src := c.Resolve("LOG_LEVEL"); v != "info" || src != SourceDefault {
 		t.Fatalf("default: %s %s", v, src)
 	}
 	var changed []string
@@ -27,22 +26,19 @@ func TestResolveOrder(t *testing.T) {
 	if c.Int("SESSION_LIMIT") != 5 {
 		t.Fatal("environment must win over a stored value")
 	}
-	if err := c.Apply(map[string]*string{"OIDC_GRACE_PERIOD": &v}); err == nil {
-		t.Fatal("invalid duration must be rejected")
+	if err := c.Apply(map[string]*string{"LOG_LEVEL": &v}); err == nil {
+		t.Fatal("invalid value must be rejected")
 	}
-	g := "30m"
-	if err := c.Apply(map[string]*string{"OIDC_GRACE_PERIOD": &g}); err != nil || c.Dur("OIDC_GRACE_PERIOD") != 30*time.Minute || len(changed) != 1 {
+	g := "debug"
+	if err := c.Apply(map[string]*string{"LOG_LEVEL": &g}); err != nil || c.Str("LOG_LEVEL") != "debug" || len(changed) != 1 {
 		t.Fatal("admin value must apply")
 	}
-	if err := c.Apply(map[string]*string{"OIDC_GRACE_PERIOD": nil}); err != nil || c.Dur("OIDC_GRACE_PERIOD") != 15*time.Minute {
+	if err := c.Apply(map[string]*string{"LOG_LEVEL": nil}); err != nil || c.Str("LOG_LEVEL") != "info" {
 		t.Fatal("reset must return to the default")
 	}
 	bad := "abc"
-	if err := c.Apply(map[string]*string{"OIDC_MAX_CONCURRENCY": &bad}); err == nil {
+	if err := c.Apply(map[string]*string{"OPENVPN_PORT": &bad}); err == nil {
 		t.Fatal("invalid int must be rejected")
-	}
-	if c.Dur("OIDC_REVALIDATE_INTERVAL") != 5*time.Minute {
-		t.Fatal("duration default")
 	}
 }
 
@@ -114,14 +110,15 @@ func TestCheckEnv(t *testing.T) {
 	problems := CheckEnv([]string{
 		"PATH=/usr/bin", "HOSTNAME=x", // not ours
 		"OPENVPN_PROTO=tcp", "OPENVPN_PORT=444", "LOG_LEVEL=debug", // fine
-		"OPENVPN_PORT=70000", "OPENVPN_PROTO=sctp", "LOG_LEVEL=loud", "ENABLE_IKEV2=yes", "OIDC_REVALIDATE_INTERVAL=5",
-		"TUNNEL_TRANSPORT=quic", "TUNNEL_LISTEN=444", "EMERGENCY_ROUTES=10.0.0.0/33", "EMERGENCY_GATEWAY=bad name",
+		"OPENVPN_PORT=70000", "OPENVPN_PROTO=sctp", "LOG_LEVEL=loud", "ENABLE_IKEV2=yes",
+		"TUNNEL_TRANSPORT=quic", "TUNNEL_LISTEN=444", "TUNNEL_TRANSIT_GATEWAY=bad name", "ROUTED_SOURCES=10.0.0.0/33",
+		"OIDC_LOGOUT=app",                  // removed
 		"OPENVPN_PROTOCOL=tcp",             // typo
 		"TUNNEL_PEER_X_SUBNETS=10.0.0.0/8", // checked by the tunnels package
 	})
 	want := []string{"OPENVPN_PORT: a port number", "OPENVPN_PROTO: udp or tcp", "LOG_LEVEL: debug, info", "ENABLE_IKEV2: true or false",
-		"OIDC_REVALIDATE_INTERVAL: a duration", "TUNNEL_TRANSPORT: udp, aead or tls", "TUNNEL_LISTEN: host:port",
-		"EMERGENCY_ROUTES:", "EMERGENCY_GATEWAY:", "unknown setting OPENVPN_PROTOCOL (did you mean OPENVPN_PROTO?)"}
+		"TUNNEL_TRANSPORT: udp, aead or tls", "TUNNEL_LISTEN: host:port", "TUNNEL_TRANSIT_GATEWAY:", "ROUTED_SOURCES:",
+		"unknown setting OIDC_LOGOUT", "unknown setting OPENVPN_PROTOCOL (did you mean OPENVPN_PROTO?)"}
 	all := strings.Join(problems, "\n")
 	for _, w := range want {
 		if !strings.Contains(all, w) {
@@ -219,27 +216,5 @@ func TestSecretFiles(t *testing.T) {
 	environ := []string{"LOG_LEVEL_FILE=/x", "EMERGENCY_PASS_FILE=/run/secrets/pass"}
 	if got := strings.Join(CheckEnv(environ), "\n"); !strings.Contains(got, "LOG_LEVEL_FILE: only secret settings") || strings.Contains(got, "EMERGENCY_PASS_FILE") {
 		t.Fatalf("CheckEnv %q", got)
-	}
-}
-
-func TestParseBandwidth(t *testing.T) {
-	for in, want := range map[string][2]uint64{"": {0, 0}, "1G": {1e9, 1e9}, "500M/100M": {5e8, 1e8}, "100 Mbit/s": {1e8, 1e8}, "1.5g/20m": {15e8, 2e7}, "250000": {250000, 250000}, "10Mbps": {1e7, 1e7}} {
-		d, u, err := ParseBandwidth(in)
-		if err != nil || d != want[0] || u != want[1] {
-			t.Errorf("ParseBandwidth(%q) = %d, %d, %v; want %v", in, d, u, err, want)
-		}
-	}
-	for _, in := range []string{"fast", "0", "-1G", "1G/", "1G/x", "10"} {
-		if _, _, err := ParseBandwidth(in); err == nil {
-			t.Errorf("ParseBandwidth(%q) took it", in)
-		}
-		if ValidateSetting("TUNNEL_BANDWIDTH", in) == nil {
-			t.Errorf("TUNNEL_BANDWIDTH=%q valid", in)
-		}
-	}
-	for v, ok := range map[string]bool{"LV": true, "de": true, "": true, "LVA": false, "1A": false, "Ä": false} {
-		if (ValidateSetting("NODE_COUNTRY", v) == nil) != ok {
-			t.Errorf("NODE_COUNTRY=%q: valid %v", v, !ok)
-		}
 	}
 }

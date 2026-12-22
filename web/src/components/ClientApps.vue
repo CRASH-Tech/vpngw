@@ -4,7 +4,7 @@ import type { MeClient } from '@/api/me'
 import { bytes } from '@/lib/format'
 
 // The VPN client apps the administrator offers for a protocol and platform
-// (CLIENTS_DIR/info.txt): files to download or links to a store.
+// (/usr/share/vpngw/clients/info.txt): files to download or links to a store.
 defineProps<{ items: MeClient[] }>()
 </script>
 

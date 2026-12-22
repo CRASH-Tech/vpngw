@@ -667,7 +667,6 @@ func (m *Manager) nodeConfig() (mesh.Config, error) {
 		ACL:          m.ACL(),
 		Public:       public,
 		Sources:      m.Sources(),
-		About:        m.About(),
 		AutoLinks:    m.autoLinks(),
 		MTU:          m.Cfg.Int("TUNNEL_MTU"),
 		FwMark:       fwMark,
@@ -752,8 +751,6 @@ func (m *Manager) Run(ctx context.Context) {
 				m.applyExports()
 			case "TUNNEL_TRANSIT_SOURCES", "ROUTED_SOURCES":
 				m.ApplySources()
-			case "NODE_COUNTRY", "TUNNEL_BANDWIDTH":
-				m.applyAbout()
 			}
 		}
 	})
@@ -788,28 +785,6 @@ func (m *Manager) Run(ctx context.Context) {
 		if backoff < 30*time.Second {
 			backoff *= 2
 		}
-	}
-}
-
-// About is what this node's record tells about it: NODE_COUNTRY and
-// TUNNEL_BANDWIDTH.
-func (m *Manager) About() mesh.About {
-	a := mesh.About{}
-	if cc := strings.TrimSpace(m.Cfg.Str("NODE_COUNTRY")); config.CountryCode(cc) {
-		a.Country = strings.ToUpper(cc)
-	}
-	if d, u, err := config.ParseBandwidth(m.Cfg.Str("TUNNEL_BANDWIDTH")); err == nil {
-		a.Bandwidth = mesh.Bandwidth{Down: d, Up: u}
-	}
-	return a
-}
-
-func (m *Manager) applyAbout() {
-	m.mu.Lock()
-	n := m.node
-	m.mu.Unlock()
-	if n != nil {
-		n.SetAbout(m.About())
 	}
 }
 

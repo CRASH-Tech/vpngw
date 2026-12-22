@@ -248,7 +248,7 @@ func (b *Backend) setupDevice() error {
 		{"addr", "flush", "dev", Device},
 		{"route", "flush", "dev", Device}, // sessions of the previous run
 		{"addr", "add", gw.String() + "/32", "dev", Device},
-		{"link", "set", "dev", Device, "mtu", strconv.Itoa(b.Cfg.Int("OPENVPN_MTU")), "up"},
+		{"link", "set", "dev", Device, "mtu", strconv.Itoa(config.OpenVPNMTU), "up"},
 	} {
 		if out, err := exec.Command("ip", args...).CombinedOutput(); err != nil && args[0] != "route" {
 			return fmt.Errorf("ip %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
@@ -292,7 +292,7 @@ func (b *Backend) generate() (string, error) {
 	if _, err := os.Stat(b.dhFile()); err == nil {
 		dh = b.dhFile()
 	}
-	mtu := b.Cfg.Int("OPENVPN_MTU")
+	mtu := config.OpenVPNMTU
 	return backend.Render("openvpn.conf.tmpl", map[string]any{
 		"Port":             b.Cfg.Int("OPENVPN_PORT"),
 		"Proto":            b.Cfg.Str("OPENVPN_PROTO"),
@@ -545,7 +545,7 @@ func (b *Backend) onConnect(ev *event) {
 	} else {
 		// Clients install routes one by one (20000 take a Linux client
 		// 40 s); the firewall enforces the exact networks.
-		routes, widened := policy.Widen(prof.Routes(), b.Cfg.Int("OPENVPN_ROUTE_LIMIT"))
+		routes, widened := policy.Widen(prof.Routes(), config.OpenVPNRouteLimit)
 		if widened {
 			slog.Warn("OpenVPN route limit exceeded, routes widened", "profile", prof.ID, "routes", len(prof.Routes()), "limit", len(routes))
 		}

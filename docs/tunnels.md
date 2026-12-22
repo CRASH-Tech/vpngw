@@ -145,7 +145,7 @@ through this node (`TUNNEL_TRANSIT_SOURCES`) are spread by their address
 over 64 buckets.
 
 `vpnGateway` (and a rule for `0.0.0.0/0`) may also name an interface of
-this host or an IPv4 next hop. A `vpnGateway` (or `EMERGENCY_GATEWAY`,
+this host or an IPv4 next hop. A `vpnGateway` (or
 `TUNNEL_TRANSIT_GATEWAY`) equal to this node's own name means the host's
 default route. Several gateways can therefore share one IdP: a group with
 `vpnGateway: LV-EXIT` leaves through node LV-EXIT from every other gateway,
@@ -380,8 +380,6 @@ can be changed in *Mesh → Nodes → this node → Settings → Offered to the 
 
 ```sh
 NODE_NAME=dc1                     # this node's name in the mesh (default: first label of VPN_HOSTNAME)
-NODE_COUNTRY=LV                   # optional: its country on the map (default: from the address it is seen from)
-TUNNEL_BANDWIDTH=1G               # optional: its uplink, bit/s, or down/up (500M/100M): the load of its links on the map
 GEOIP_DB=                         # optional: an mmdb file or https URL for countries, or off (default: DB-IP's free database, downloaded)
 TUNNEL_EXPORTS="10.20.0.0/16 0.0.0.0/0"   # what this node offers; 0.0.0.0/0 = internet exit
 TUNNEL_EXPORT_ACL=                # nodes that may use it; empty = all
@@ -419,7 +417,7 @@ What a user may reach comes from the IdP (`vpnRoutes` of the group); where it
 goes comes from the mesh and the exit rules. The user's page in the admin
 panel shows, for each login, the allowed networks, the node each of them
 leaves through (with its backups and the rule) and where the internet goes.
-The emergency admin uses `EMERGENCY_ROUTES` and `EMERGENCY_GATEWAY`. A
+The emergency admin reaches every network, the internet through this host. A
 group whose internet should leave through node dc1 gets `vpnGateway: dc1`.
 
 *Mesh → Nodes* lists every node this one knows: path (direct, or hops and

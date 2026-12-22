@@ -251,7 +251,7 @@ func run() error {
 	slog.Info("starting vpngw", "version", version)
 
 	// 1. Database and keys.
-	dataDir := cfg.Str("DATA_DIR")
+	dataDir := config.DataDir
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return err
 	}
@@ -264,7 +264,7 @@ func run() error {
 	}
 	defer lock.Close()
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		return fmt.Errorf("another vpngw is running with DATA_DIR %s", dataDir)
+		return fmt.Errorf("another vpngw is running with %s", dataDir)
 	}
 	if err := os.MkdirAll(runDir, 0o755); err != nil {
 		return err
@@ -284,6 +284,14 @@ func run() error {
 	defer st.Close()
 	_ = os.Chmod(filepath.Join(dataDir, "vpngw.db"), 0o600)
 	if ov, err := st.Settings(); err == nil {
+		// Values saved in the panel for settings that are gone.
+		for k := range ov {
+			if _, ok := config.Lookup(k); !ok {
+				if err := st.SetSetting(k, nil, ""); err == nil {
+					slog.Info("dropped the saved value of a removed setting", "key", k)
+				}
+			}
+		}
 		cfg.SetOverrides(ov)
 		logx.SetLevel(cfg.Str("LOG_LEVEL"))
 	}
@@ -324,7 +332,7 @@ func run() error {
 	}
 	fw := firewall.New(firewall.Options{Pools: prefixes(cfg),
 		DomainPool: domainPool, DNSServer: domainDNS, DNSPort: dnsPort,
-		ClientToClient: cfg.Bool("CLIENT_TO_CLIENT"), DockerCompat: cfg.Bool("DOCKER_COMPAT"),
+		ClientToClient: cfg.Bool("CLIENT_TO_CLIENT"),
 		Planner:        func() firewall.Planner { return newExitPlanner(tun.Planner()) },
 		TransitSources: cfg.TransitSources,
 		// This site's own networks: TUNNEL_LOCAL_NETWORKS, the hosts routed
@@ -369,9 +377,7 @@ func run() error {
 
 	oc := oidc.New(oidc.Config{
 		Issuer: cfg.Str("OIDC_ISSUER"), ClientID: cfg.Str("OIDC_CLIENT_ID"), ClientSecret: cfg.Str("OIDC_CLIENT_SECRET"),
-		RedirectURL: cfg.PortalURL() + "/oidc/callback", ExtraScopes: cfg.List("OIDC_SCOPES_EXTRA"),
-		UsernameClaim: cfg.Str("OIDC_USERNAME_CLAIM"), GroupsClaim: cfg.Str("OIDC_GROUPS_CLAIM"), RoutesClaim: cfg.Str("OIDC_ROUTES_CLAIM"),
-		DecryptionKey: cfg.Str("OIDC_ID_TOKEN_DECRYPTION_KEY"),
+		RedirectURL: cfg.PortalURL() + "/oidc/callback",
 	})
 	vpn := cfg.VPNEnabled()
 	if vpn {
@@ -502,7 +508,7 @@ func run() error {
 		if p.Group != "" {
 			s.RulesFrom = "group " + p.Group
 		} else if c.IsEmergency(user) {
-			s.RulesFrom = "EMERGENCY_GATEWAY"
+			s.RulesFrom = "the emergency administrator (everything)"
 		} else {
 			s.RulesFrom = "the user's groups"
 		}
@@ -671,18 +677,10 @@ func run() error {
 				if err := fw.Reconfigure(cfg.Bool("CLIENT_TO_CLIENT")); err != nil {
 					slog.Error("firewall reconfigure", "err", err)
 				}
-			case "OPENVPN_PORT", "OPENVPN_PROTO", "OPENVPN_MTU":
+			case "OPENVPN_PORT", "OPENVPN_PROTO":
 				restart[config.OpenVPN] = true
 			case "VPN_DNS", "VPN_DNS_DOMAIN":
 				restart[config.AnyConnect] = true
-			case "IKEV2_KERNEL_LIBIPSEC":
-				restart[config.IKEv2] = true
-			case "IKEV2_LOCAL_ID":
-				if sw != nil {
-					sw.ReloadCertificate()
-				}
-			case "EMERGENCY_ROUTES", "EMERGENCY_GATEWAY":
-				c.EmergencyPolicyChanged()
 			case "TLS_CERT_FILE", "TLS_KEY_FILE":
 				_ = tlsm.Init()
 			default:
@@ -718,7 +716,6 @@ func run() error {
 		HostSource:       fw.HostSource,
 		StrongswanConns:  strongswanConns(sw),
 		Tunnels:          tun,
-		IKEIdentity:      tlsm.IKEIdentity,
 		DomainMappings: func() []dnsproxy.Mapping {
 			if dp == nil {
 				return nil

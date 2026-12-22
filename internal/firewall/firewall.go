@@ -30,7 +30,6 @@ const (
 type Options struct {
 	Pools          []netip.Prefix
 	ClientToClient bool
-	DockerCompat   bool
 	DryRun         bool // print scripts instead of running nft/ip (tests)
 	// Planner returns a planner for the current state of the mesh: where
 	// each client's traffic to each network leaves. nil: the host's routes.
@@ -173,7 +172,7 @@ func (m *Manager) Init() error {
 		slog.Error("routing rule", "err", err)
 	}
 	m.sync()
-	if m.opt.DockerCompat {
+	if !m.opt.DryRun {
 		m.dockerCompat()
 	}
 	return nil
@@ -569,7 +568,7 @@ func (m *Manager) SetPools(pools []netip.Prefix) error {
 		return err
 	}
 	m.opt.Pools = append([]netip.Prefix(nil), pools...)
-	if m.opt.DockerCompat && !m.opt.DryRun {
+	if !m.opt.DryRun {
 		m.dockerCompat()
 	}
 	return nil
@@ -661,7 +660,7 @@ func (m *Manager) Shutdown() {
 	defer m.mu.Unlock()
 	_ = m.nft(fmt.Sprintf("add table inet %[1]s\ndelete table inet %[1]s\n", table))
 	m.cleanupRules()
-	if m.opt.DockerCompat && !m.opt.DryRun {
+	if !m.opt.DryRun {
 		m.dockerTransit(nil, nil)
 	}
 }

@@ -30,10 +30,10 @@ Run before a release with real clients. Use a test user with two groups
 
 ## Identity provider
 
-- [ ] Deactivate the user in the IdP: sessions end within `OIDC_REVALIDATE_INTERVAL` + 1 minute.
+- [ ] Deactivate the user in the IdP: sessions end within 6 minutes (checked every 5).
 - [ ] Remove the user from the split-tunnel group: that session ends, the full-tunnel one stays.
 - [ ] Add a network to the group: firewall allows it at once, portal asks to reconnect.
-- [ ] Stop the IdP (or block its address): sessions survive `OIDC_GRACE_PERIOD`, then end; emergency admin still connects.
+- [ ] Stop the IdP (or block its address): sessions survive 15 minutes, then end; emergency admin still connects.
 - [ ] Back-channel logout (if the IdP can reach the portal): logout in the IdP ends sessions immediately.
 
 ## Admin panel
@@ -41,5 +41,5 @@ Run before a release with real clients. Use a test user with two groups
 - [ ] Sessions table updates every 5 s; filters and sorting; totals.
 - [ ] Settings change (e.g. `SESSION_LIMIT`) applies without restart.
 - [ ] Config override for openvpn.conf: diff shown, OpenVPN restarts, reset restores the generated file.
-- [ ] Change a setting that openvpn.conf uses (e.g. `OPENVPN_MTU`) after the override: *older than generated* on the config, a problem, *Generated since the edit* shows the change; *Keep the edit as it is* clears it.
+- [ ] Change a setting that openvpn.conf uses (e.g. `OPENVPN_PROTO`) after the override: *older than generated* on the config, a problem, *Generated since the edit* shows the change; *Keep the edit as it is* clears it.
 - [ ] Certificate upload / file replacement: new certificate served without dropping sessions.

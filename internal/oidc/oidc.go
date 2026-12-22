@@ -1,19 +1,16 @@
 // Package oidc wraps the OpenID Connect relying-party logic: login,
-// token refresh, introspection and back-channel logout verification.
+// token refresh and back-channel logout verification.
 package oidc
 
 import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
-	"crypto/x509"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -46,18 +43,20 @@ func IsTransient(err error) bool {
 
 // Config configures the client.
 type Config struct {
-	Issuer        string
-	ClientID      string
-	ClientSecret  string
-	RedirectURL   string
-	ExtraScopes   []string
-	UsernameClaim string
-	GroupsClaim   string
-	RoutesClaim   string
-	// DecryptionKey (PEM) decrypts ID tokens the IdP encrypts as JWE.
-	DecryptionKey string
-	HTTPClient    *http.Client
+	Issuer       string
+	ClientID     string
+	ClientSecret string
+	RedirectURL  string
+	HTTPClient   *http.Client
 }
+
+// Claims read from the ID token: the user name, the groups, and the
+// per-group VPN attributes (vpnRoutes, vpnGateway, …; docs/authentik.md).
+const (
+	usernameClaim = "preferred_username"
+	groupsClaim   = "groups"
+	routesClaim   = "vpn"
+)
 
 // Identity is what the gateway needs to know about a user.
 type Identity struct {
@@ -81,7 +80,6 @@ type Tokens struct {
 	// (refresh_expires_in); see also RefreshTokenExpiry.
 	RefreshExpiry time.Time
 	Identity      Identity
-	IDToken       string // signed ID token of the login (id_token_hint)
 }
 
 func refreshExpiry(tok *oauth2.Token) time.Time {
@@ -141,7 +139,6 @@ type Client struct {
 	verifier     *gooidc.IDTokenVerifier
 	oauth        *oauth2.Config
 	introspect   string
-	endSession   string
 	lastOK       time.Time
 	lastErr      error
 	discoveredAt time.Time
@@ -152,32 +149,12 @@ func New(cfg Config) *Client {
 	if cfg.HTTPClient == nil {
 		cfg.HTTPClient = &http.Client{Timeout: 15 * time.Second}
 	}
-	if cfg.UsernameClaim == "" {
-		cfg.UsernameClaim = "preferred_username"
-	}
-	if cfg.GroupsClaim == "" {
-		cfg.GroupsClaim = "groups"
-	}
-	if cfg.RoutesClaim == "" {
-		cfg.RoutesClaim = "vpn"
-	}
 	return &Client{cfg: cfg}
 }
 
 // Scopes returns the requested scopes.
 func (c *Client) Scopes() []string {
-	s := []string{gooidc.ScopeOpenID, "profile", "email", gooidc.ScopeOfflineAccess, "vpn"}
-	seen := map[string]bool{}
-	for _, x := range s {
-		seen[x] = true
-	}
-	for _, x := range c.cfg.ExtraScopes {
-		if !seen[x] {
-			s = append(s, x)
-			seen[x] = true
-		}
-	}
-	return s
+	return []string{gooidc.ScopeOpenID, "profile", "email", gooidc.ScopeOfflineAccess, "vpn"}
 }
 
 func (c *Client) ctx(ctx context.Context) context.Context {
@@ -224,7 +201,6 @@ func (c *Client) init(ctx context.Context) error {
 	var meta struct {
 		JWKS          string `json:"jwks_uri"`
 		Introspection string `json:"introspection_endpoint"`
-		EndSession    string `json:"end_session_endpoint"`
 	}
 	_ = p.Claims(&meta)
 	ks := &hmacKeySet{secret: []byte(c.cfg.ClientSecret), remote: gooidc.NewRemoteKeySet(c.ctx(context.Background()), meta.JWKS)}
@@ -235,7 +211,6 @@ func (c *Client) init(ctx context.Context) error {
 	})
 	c.provider = p
 	c.introspect = meta.Introspection
-	c.endSession = meta.EndSession
 	c.oauth = &oauth2.Config{
 		ClientID:     c.cfg.ClientID,
 		ClientSecret: c.cfg.ClientSecret,
@@ -315,7 +290,7 @@ func (c *Client) Exchange(ctx context.Context, code string, req AuthRequest) (*T
 	if !ok || raw == "" {
 		return nil, errors.New("token response has no id_token")
 	}
-	if raw, err = c.decrypt(raw); err != nil {
+	if err := plainJWT(raw); err != nil {
 		return nil, err
 	}
 	idt, err := c.verifier.Verify(c.ctx(ctx), raw)
@@ -333,7 +308,7 @@ func (c *Client) Exchange(ctx context.Context, code string, req AuthRequest) (*T
 		return nil, err
 	}
 	return &Tokens{AccessToken: tok.AccessToken, RefreshToken: tok.RefreshToken, Expiry: tok.Expiry, RefreshExpiry: refreshExpiry(tok),
-		Identity: *ident, IDToken: raw}, nil
+		Identity: *ident}, nil
 }
 
 // identity merges ID token claims with userinfo.
@@ -376,11 +351,11 @@ func (c *Client) identity(ctx context.Context, idt *gooidc.IDToken, tok *oauth2.
 			id.AuthTime = time.Unix(at.AuthTime, 0)
 		}
 	}
-	id.Username = str(c.cfg.UsernameClaim)
+	id.Username = str(usernameClaim)
 	id.Email = str("email")
 	id.Name = str("name")
 	id.SID = str("sid")
-	if g, ok := claims[c.cfg.GroupsClaim]; ok {
+	if g, ok := claims[groupsClaim]; ok {
 		var groups []string
 		if json.Unmarshal(g, &groups) != nil {
 			var one string
@@ -390,14 +365,14 @@ func (c *Client) identity(ctx context.Context, idt *gooidc.IDToken, tok *oauth2.
 		}
 		id.Groups = groups
 	}
-	if r, ok := claims[c.cfg.RoutesClaim]; ok {
+	if r, ok := claims[routesClaim]; ok {
 		id.RoutesClaim = r
 	}
 	if id.Sub == "" {
 		return nil, errors.New("identity has no sub claim")
 	}
 	if id.Username == "" {
-		return nil, fmt.Errorf("identity has no %q claim", c.cfg.UsernameClaim)
+		return nil, fmt.Errorf("identity has no %q claim", usernameClaim)
 	}
 	return id, nil
 }
@@ -421,7 +396,7 @@ func (c *Client) Refresh(ctx context.Context, refreshToken string) (*Tokens, err
 	c.markOK()
 	var idt *gooidc.IDToken
 	if raw, ok := tok.Extra("id_token").(string); ok && raw != "" {
-		if raw, err = c.decrypt(raw); err != nil {
+		if err := plainJWT(raw); err != nil {
 			return nil, err
 		}
 		// Nonce is not repeated on refresh; signature, iss, aud and exp are.
@@ -458,61 +433,6 @@ func classify(err error) error {
 		return &TransientError{err}
 	}
 	return &TransientError{err}
-}
-
-// Introspect checks whether an access token is active (RFC 7662).
-func (c *Client) Introspect(ctx context.Context, accessToken string) (bool, error) {
-	if err := c.init(ctx); err != nil {
-		return false, err
-	}
-	if c.introspect == "" {
-		return true, nil
-	}
-	form := url.Values{"token": {accessToken}, "token_type_hint": {"access_token"}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.introspect, strings.NewReader(form.Encode()))
-	if err != nil {
-		return false, err
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.SetBasicAuth(url.QueryEscape(c.cfg.ClientID), url.QueryEscape(c.cfg.ClientSecret))
-	resp, err := c.cfg.HTTPClient.Do(req)
-	if err != nil {
-		return false, &TransientError{err}
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 500 {
-		return false, &TransientError{fmt.Errorf("introspection: HTTP %d", resp.StatusCode)}
-	}
-	var r struct {
-		Active bool `json:"active"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
-		return false, &TransientError{err}
-	}
-	return r.Active, nil
-}
-
-// EndSessionURL returns the RP-initiated logout URL, if supported. The IdP
-// redirects to postLogout only with a valid id_token_hint and when the URL
-// is registered with it (Authentik: "Post logout redirect URIs", 2026.5+).
-func (c *Client) EndSessionURL(ctx context.Context, postLogout, idTokenHint string) string {
-	if c.init(ctx) != nil || c.endSession == "" {
-		return ""
-	}
-	u, err := url.Parse(c.endSession)
-	if err != nil {
-		return ""
-	}
-	q := u.Query()
-	q.Set("client_id", c.cfg.ClientID)
-	if idTokenHint != "" {
-		q.Set("id_token_hint", idTokenHint)
-		if postLogout != "" {
-			q.Set("post_logout_redirect_uri", postLogout)
-		}
-	}
-	u.RawQuery = q.Encode()
-	return u.String()
 }
 
 // LogoutClaims are the relevant parts of a back-channel logout token.
@@ -557,58 +477,13 @@ func (c *Client) VerifyLogoutToken(ctx context.Context, raw string) (*LogoutClai
 	return &LogoutClaims{Sub: cl.Sub, SID: cl.SID}, nil
 }
 
-// decrypt unwraps an encrypted (JWE, five-part) ID token into the signed
-// JWT it contains. Plain JWTs are returned unchanged.
-func (c *Client) decrypt(raw string) (string, error) {
-	if strings.Count(raw, ".") != 4 {
-		return raw, nil
+// plainJWT refuses encrypted (JWE, five-part) ID tokens: the IdP must sign
+// them only.
+func plainJWT(raw string) error {
+	if strings.Count(raw, ".") == 4 {
+		return errors.New("the identity provider encrypts ID tokens (JWE): turn off the encryption key of the OIDC provider")
 	}
-	if c.cfg.DecryptionKey == "" {
-		return "", errors.New("the identity provider encrypts ID tokens (JWE); remove the encryption key from the " +
-			"OIDC provider or set OIDC_ID_TOKEN_DECRYPTION_KEY")
-	}
-	key, err := parsePrivateKey(c.cfg.DecryptionKey)
-	if err != nil {
-		return "", fmt.Errorf("OIDC_ID_TOKEN_DECRYPTION_KEY: %w", err)
-	}
-	jwe, err := jose.ParseEncrypted(raw,
-		[]jose.KeyAlgorithm{jose.RSA_OAEP, jose.RSA_OAEP_256, jose.ECDH_ES, jose.ECDH_ES_A128KW, jose.ECDH_ES_A192KW, jose.ECDH_ES_A256KW},
-		[]jose.ContentEncryption{jose.A128CBC_HS256, jose.A192CBC_HS384, jose.A256CBC_HS512, jose.A128GCM, jose.A192GCM, jose.A256GCM})
-	if err != nil {
-		return "", fmt.Errorf("encrypted id_token: %w", err)
-	}
-	inner, err := jwe.Decrypt(key)
-	if err != nil {
-		return "", fmt.Errorf("decrypt id_token: %w", err)
-	}
-	return strings.TrimSpace(string(inner)), nil
-}
-
-func parsePrivateKey(s string) (any, error) {
-	data := []byte(s)
-	if !strings.Contains(s, "-----BEGIN") {
-		b, err := os.ReadFile(s)
-		if err != nil {
-			return nil, err
-		}
-		data = b
-	}
-	for {
-		var blk *pem.Block
-		blk, data = pem.Decode(data)
-		if blk == nil {
-			return nil, errors.New("no private key in PEM data")
-		}
-		if k, err := x509.ParsePKCS8PrivateKey(blk.Bytes); err == nil {
-			return k, nil
-		}
-		if k, err := x509.ParsePKCS1PrivateKey(blk.Bytes); err == nil {
-			return k, nil
-		}
-		if k, err := x509.ParseECPrivateKey(blk.Bytes); err == nil {
-			return k, nil
-		}
-	}
+	return nil
 }
 
 // PKCEVerifier returns a new PKCE code verifier.

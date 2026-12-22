@@ -149,23 +149,12 @@ func TestSetExports(t *testing.T) {
 	waitFor(t, "B allowed", 3*time.Second, func() bool { return nodeStatus(b.Node, "A").AllowsUs })
 }
 
-// What a node tells about itself (country, uplink) reaches the others.
-func TestSetAbout(t *testing.T) {
+// A node's record tells where it sees its neighbours from.
+func TestSeenFrom(t *testing.T) {
 	a, b := newMeshNode(t, "A", "10.255.0.1"), newMeshNode(t, "B", "10.255.0.2")
 	b.start(t, []PeerConfig{a.neighbour(false)})
 	a.start(t, []PeerConfig{b.neighbour(true)})
 	waitFor(t, "B knows A", 5*time.Second, func() bool { return nodeStatus(b.Node, "A").Addr.IsValid() })
-	if ab := nodeStatus(b.Node, "A").About; ab != (About{}) {
-		t.Fatalf("A tells %+v", ab)
-	}
-	want := About{Country: "LV", Bandwidth: Bandwidth{Down: 1e9, Up: 2e8}}
-	a.SetAbout(want)
-	waitFor(t, "B sees A's country and uplink", 3*time.Second, func() bool { return nodeStatus(b.Node, "A").About == want })
-	if own := nodeStatus(a.Node, "A").About; own != want {
-		t.Fatalf("A's own: %+v", own)
-	}
-	a.SetAbout(About{})
-	waitFor(t, "B sees nothing", 3*time.Second, func() bool { return nodeStatus(b.Node, "A").About == About{} })
 	// B's record tells where B sees A from.
 	waitFor(t, "where B sees A from", 3*time.Second, func() bool {
 		for _, l := range nodeStatus(a.Node, "B").Links {

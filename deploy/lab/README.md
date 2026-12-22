@@ -75,7 +75,7 @@ labapi PUT /api/configs/openvpn.conf "$(jq -Rs '{content: .}' my.conf)"
 labapi DELETE /api/configs/openvpn.conf            # back to the generated one
 ```
 
-Changes need a recent sign-in (`ADMIN_MAX_AUTH_AGE`): source it again when
+Changes need a sign-in of the last 12 hours: source it again when
 an answer says `reauth`. Screenshots of pages for a check:
 `EMERGENCY_USER=… EMERGENCY_PASS=… test/e2e/uishot.py https://vpn-test3.rhost.io:8443 OUT "" admin/ admin/settings`
 (`UISHOT_THEME=light` for the light theme).

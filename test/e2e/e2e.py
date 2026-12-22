@@ -11,6 +11,10 @@ Environment:
   E2E_EXCLUDED    address inside an excluded network (10.4.5.1)
   E2E_FORBIDDEN   address outside the profile (192.0.2.1)
   E2E_INET_GROUP  full-tunnel group without vpnGateway (vpn-internet)
+  E2E_GW_GROUP    optional group whose vpnGateway is the fake site (fakedc)
+  E2E_DOMAINS_GROUP  optional group with vpnDomains speed.cloudflare.com
+                  through fakedc
+  E2E_SELF_GROUP  optional group whose vpnGateway is this gateway itself
   E2E_REMOTE_TARGET  optional address behind a real remote site
   E2E_ADMIN_USER / E2E_ADMIN_PASS   emergency admin
   E2E_SECRETS     extra comma separated values that must not appear in logs
@@ -37,6 +41,7 @@ GROUP = E("E2E_GROUP", "vpn-dc1")
 ALLOWED, EXCLUDED, FORBIDDEN = E("E2E_ALLOWED", "10.4.0.1"), E("E2E_EXCLUDED", "10.4.5.1"), E("E2E_FORBIDDEN", "192.0.2.1")
 ADMIN, APASS = E("E2E_ADMIN_USER", "superadmin"), E("E2E_ADMIN_PASS", "")
 INET_GROUP = E("E2E_INET_GROUP", "vpn-internet")
+GW_GROUP, DOMAINS_GROUP, SELF_GROUP = E("E2E_GW_GROUP", ""), E("E2E_DOMAINS_GROUP", ""), E("E2E_SELF_GROUP", "")
 REMOTE = E("E2E_REMOTE_TARGET", "")
 # VPN_POOLS unset: one range for all protocols, 10.250.0.0/18; the
 # gateway's own end of the tunnels is its first host.
@@ -61,8 +66,9 @@ def fakedc_nat():
 
 
 def step(name, ok, detail=""):
+    """Records a result; ok None: skipped (what it needs is not configured)."""
     results.append((name, ok, detail))
-    print(("PASS " if ok else "FAIL ") + name + (" — " + detail if detail else ""), flush=True)
+    print(("SKIP " if ok is None else "PASS " if ok else "FAIL ") + name + (" — " + detail if detail else ""), flush=True)
 
 
 class Client:
@@ -277,89 +283,95 @@ def main():
         c.ex("ip", "route", "replace", REMOTE + "/32", "dev", "tun0")
         step("tunnels: a peer subnet outside the profile is blocked", ip is not None and not c.ping(REMOTE))
         disconnect(c)
-    a.settings(set={"EMERGENCY_GATEWAY": "fakedc"})
     c.stop()
-    for proto in ("openvpn", "anyconnect", "ikev2"):
-        c = Client("gw-" + proto)
+    # The scenarios below need IdP groups made for them (E2E_GW_GROUP,
+    # E2E_DOMAINS_GROUP, E2E_SELF_GROUP); without one its steps are skipped.
+    if GW_GROUP:
+        gw_login = "%s@%s" % (USER, GW_GROUP)
+        for proto in ("openvpn", "anyconnect", "ikev2"):
+            c = Client("gw-" + proto)
+            before = fakedc_nat()
+            ip = connect(c, proto, gw_login, password)
+            out = c.ex("curl", "-s", "-m", "20", "-o", "/dev/null", "-w", "%{http_code}", "https://speed.cloudflare.com/__down?bytes=100000").stdout
+            after = fakedc_nat()
+            step("tunnels (%s): vpnGateway=<peer> sends the internet through that site" % proto, ip is not None and out == "200" and before != after, "%s %s" % (ip, out))
+            # No loops: the gateway's own traffic and the tunnel's outer packets
+            # (socket mark 0x676f) keep the host's routes while a client
+            # sends everything to the exit; the client still reaches the gateway.
+            fake = sh("docker inspect -f '{{.NetworkSettings.Networks.bridge.IPAddress}}' vpngw-fakedc", check=False).stdout.strip()
+            own = sh("docker exec vpngw ip route get 1.1.1.1", check=False).stdout + sh("docker exec vpngw ip route get %s" % fake, check=False).stdout + \
+                sh("docker exec vpngw ip route get %s mark 0x676f" % fake, check=False).stdout
+            rules = sh("docker exec vpngw ip rule", check=False).stdout
+            tables = [l.split("lookup")[1].strip() for l in rules.splitlines() if l.startswith("1501") and "lookup" in l]
+            exit_route = any("default dev gp-fakedc" in sh("docker exec vpngw ip route show table %s" % t, check=False).stdout for t in tables)
+            step("tunnels (%s): the exit route exists only for clients; the gateway and its tunnels keep the host's routes" % proto,
+                 exit_route and own.count(" dev ") == 3 and "gp-" not in own, own.replace("\n", " ")[:160])
+            code = c.ex("curl", "-sk", "-m", "10", "-o", "/dev/null", "-w", "%{http_code}", "https://%s:%s/healthz" % (HOST, PORTAL.rsplit(":", 1)[-1])).stdout
+            step("tunnels (%s): the client still reaches the gateway itself" % proto, code == "200", code)
+            disconnect(c)
+            c.stop()
+        # This site's own networks keep the host's routes while the internet
+        # goes through the exit site (here 1.1.1.1 stands for such a network).
+        a.settings(set={"TUNNEL_LOCAL_NETWORKS": "1.1.1.1/32"})
+        c = Client("local-net")
+        ip = connect(c, "openvpn", gw_login, password)
         before = fakedc_nat()
-        ip = connect(c, proto, ADMIN, APASS)
-        out = c.ex("curl", "-s", "-m", "20", "-o", "/dev/null", "-w", "%{http_code}", "https://speed.cloudflare.com/__down?bytes=100000").stdout
+        local = c.ex("curl", "-s", "-m", "20", "-o", "/dev/null", "-w", "%{http_code}", "https://1.1.1.1/cdn-cgi/trace").stdout
+        mid = fakedc_nat()
+        other = c.ex("curl", "-s", "-m", "20", "-o", "/dev/null", "-w", "%{http_code}", "https://speed.cloudflare.com/__down?bytes=1000").stdout
         after = fakedc_nat()
-        step("tunnels (%s): vpnGateway=<peer> sends the internet through that site" % proto, ip is not None and out == "200" and before != after, "%s %s" % (ip, out))
-        # No loops: the gateway's own traffic and the tunnel's outer packets
-        # (socket mark 0x676f) keep the host's routes while a client
-        # sends everything to the exit; the client still reaches the gateway.
-        fake = sh("docker inspect -f '{{.NetworkSettings.Networks.bridge.IPAddress}}' vpngw-fakedc", check=False).stdout.strip()
-        own = sh("docker exec vpngw ip route get 1.1.1.1", check=False).stdout + sh("docker exec vpngw ip route get %s" % fake, check=False).stdout + \
-            sh("docker exec vpngw ip route get %s mark 0x676f" % fake, check=False).stdout
-        rules = sh("docker exec vpngw ip rule", check=False).stdout
-        tables = [l.split("lookup")[1].strip() for l in rules.splitlines() if l.startswith("1501") and "lookup" in l]
-        exit_route = any("default dev gp-fakedc" in sh("docker exec vpngw ip route show table %s" % t, check=False).stdout for t in tables)
-        step("tunnels (%s): the exit route exists only for clients; the gateway and its tunnels keep the host's routes" % proto,
-             exit_route and own.count(" dev ") == 3 and "gp-" not in own, own.replace("\n", " ")[:160])
-        code = c.ex("curl", "-sk", "-m", "10", "-o", "/dev/null", "-w", "%{http_code}", "https://%s:%s/healthz" % (HOST, PORTAL.rsplit(":", 1)[-1])).stdout
-        step("tunnels (%s): the client still reaches the gateway itself" % proto, code == "200", code)
+        step("tunnels: a local network bypasses vpnGateway, the rest uses it", ip is not None and local == "200" and before == mid and other == "200" and mid != after,
+             "local %s via %s, other %s via %s" % (local, "host" if before == mid else "exit", other, "exit" if mid != after else "host"))
         disconnect(c)
         c.stop()
-    # This site's own networks keep the host's routes while the internet
-    # goes through the exit site (here 1.1.1.1 stands for such a network).
-    a.settings(set={"EMERGENCY_GATEWAY": "fakedc", "TUNNEL_LOCAL_NETWORKS": "1.1.1.1/32"})
-    c = Client("local-net")
-    ip = connect(c, "openvpn", ADMIN, APASS)
-    nat = fakedc_nat
-    before = nat()
-    local = c.ex("curl", "-s", "-m", "20", "-o", "/dev/null", "-w", "%{http_code}", "https://1.1.1.1/cdn-cgi/trace").stdout
-    mid = nat()
-    other = c.ex("curl", "-s", "-m", "20", "-o", "/dev/null", "-w", "%{http_code}", "https://speed.cloudflare.com/__down?bytes=1000").stdout
-    after = nat()
-    step("tunnels: a local network bypasses vpnGateway, the rest uses it", ip is not None and local == "200" and before == mid and other == "200" and mid != after,
-         "local %s via %s, other %s via %s" % (local, "host" if before == mid else "exit", other, "exit" if mid != after else "host"))
-    disconnect(c)
-    c.stop()
+        a.settings(reset=["TUNNEL_LOCAL_NETWORKS"])
+    else:
+        step("tunnels: vpnGateway=<peer> (no E2E_GW_GROUP)", None)
     # Domain proxy (vpnDomains): the gateway's DNS gives listed names pool
     # addresses; their connections leave through the exit site, other names
     # resolve normally and stay outside the tunnel.
-    a.settings(set={"EMERGENCY_ROUTES": "10.4.0.0/16", "EMERGENCY_DOMAINS": "speed.cloudflare.com"}, reset=["TUNNEL_LOCAL_NETWORKS"])
-    a.download("ovpn", "", os.path.join(TMP, "profile.ovpn"))
     pool = "198.18."
-    for proto in ("openvpn", "anyconnect", "ikev2"):
-        c = Client("domains-" + proto)
-        ip = connect(c, proto, ADMIN, APASS)
-        dig = lambda name: (c.ex("dig", "+short", "+time=3", "@198.18.0.1", name, "A").stdout.split() or [""])[-1]
-        fake, other = dig("speed.cloudflare.com"), dig("www.google.com")
-        before = nat()
-        code = c.ex("curl", "-s", "-m", "20", "-o", "/dev/null", "-w", "%{http_code}", "--resolve", "speed.cloudflare.com:443:" + fake,
-                    "https://speed.cloudflare.com/__down?bytes=1000").stdout
-        after = nat()
-        routed = c.ex("ip", "route", "get", "8.8.8.8").stdout
-        step("domains (%s): listed name gets a pool address and goes through the exit site" % proto,
-             ip is not None and fake.startswith(pool) and code == "200" and before != after, "%s %s %s" % (ip, fake, code))
-        step("domains (%s): other names resolve normally, other traffic stays outside the tunnel" % proto,
-             bool(other) and not other.startswith(pool) and "tun0" not in routed and "10.250." not in routed, "%s / %s" % (other, routed.strip()))
-        if proto == "anyconnect":
-            sys_fake = c.ex("sh", "-c", "getent ahostsv4 speed.cloudflare.com | head -1").stdout.split()
-            step("domains (anyconnect): the client uses the gateway's DNS", bool(sys_fake) and sys_fake[0].startswith(pool), " ".join(sys_fake[:1]))
-        disconnect(c)
-        c.stop()
+    if DOMAINS_GROUP:
+        dom_login = "%s@%s" % (USER, DOMAINS_GROUP)
+        for proto in ("openvpn", "anyconnect", "ikev2"):
+            c = Client("domains-" + proto)
+            ip = connect(c, proto, dom_login, password)
+            dig = lambda name: (c.ex("dig", "+short", "+time=3", "@198.18.0.1", name, "A").stdout.split() or [""])[-1]
+            fake, other = dig("speed.cloudflare.com"), dig("www.google.com")
+            before = fakedc_nat()
+            code = c.ex("curl", "-s", "-m", "20", "-o", "/dev/null", "-w", "%{http_code}", "--resolve", "speed.cloudflare.com:443:" + fake,
+                        "https://speed.cloudflare.com/__down?bytes=1000").stdout
+            after = fakedc_nat()
+            routed = c.ex("ip", "route", "get", "8.8.8.8").stdout
+            step("domains (%s): listed name gets a pool address and goes through the exit site" % proto,
+                 ip is not None and fake.startswith(pool) and code == "200" and before != after, "%s %s %s" % (ip, fake, code))
+            step("domains (%s): other names resolve normally, other traffic stays outside the tunnel" % proto,
+                 bool(other) and not other.startswith(pool) and "tun0" not in routed and "10.250." not in routed, "%s / %s" % (other, routed.strip()))
+            if proto == "anyconnect":
+                sys_fake = c.ex("sh", "-c", "getent ahostsv4 speed.cloudflare.com | head -1").stdout.split()
+                step("domains (anyconnect): the client uses the gateway's DNS", bool(sys_fake) and sys_fake[0].startswith(pool), " ".join(sys_fake[:1]))
+            disconnect(c)
+            c.stop()
+    else:
+        step("domains: vpnDomains (no E2E_DOMAINS_GROUP)", None)
     # Isolation: what the profile does not allow is blocked, not just left
     # out of the routes. The client routes everything into the tunnel by
     # hand: an excluded and a foreign network, another client, a service of
     # the gateway host itself and a domain pool address given to another
     # client (pool addresses are per client).
-    a.settings(set={"EMERGENCY_ROUTES": "10.4.0.0/16 !10.4.5.0/24"})
     peer = Client("iso-peer")
-    peer_ip = connect(peer, "anyconnect", ADMIN, APASS)
-    peer_fake = (peer.ex("dig", "+short", "+time=3", "@198.18.0.1", "speed.cloudflare.com", "A").stdout.split() or [""])[-1]
+    peer_ip = connect(peer, "anyconnect", "%s@%s" % (USER, DOMAINS_GROUP) if DOMAINS_GROUP else ADMIN, password if DOMAINS_GROUP else APASS)
+    peer_fake = (peer.ex("dig", "+short", "+time=3", "@198.18.0.1", "speed.cloudflare.com", "A").stdout.split() or [""])[-1] if DOMAINS_GROUP else ""
     for proto in ("openvpn", "anyconnect", "ikev2"):
         c = Client("iso-" + proto)
-        ip = connect(c, proto, ADMIN, APASS)
+        ip = connect(c, proto, login, password)
         dev = "tun0" if proto != "ikev2" else "eth0"
         gw = POOL_GW
-        for t in (ALLOWED, "10.4.5.1", "192.0.2.1", peer_ip or "", gw, peer_fake):
+        for t in (ALLOWED, EXCLUDED, FORBIDDEN, peer_ip or "", gw, peer_fake):
             if t:
                 c.ex("ip", "route", "replace", t + "/32", "dev", dev, "src", ip or "")
         tcp = lambda host, port: c.ex("sh", "-c", "timeout 4 bash -c '</dev/tcp/%s/%s' && echo open" % (host, port)).stdout.strip() == "open"
-        leaks = [n for n, open_ in (("excluded 10.4.5.1", c.ping("10.4.5.1")), ("192.0.2.1", c.ping("192.0.2.1")),
+        leaks = [n for n, open_ in (("excluded " + EXCLUDED, c.ping(EXCLUDED)), (FORBIDDEN, c.ping(FORBIDDEN)),
                                     ("other client", bool(peer_ip) and c.ping(peer_ip)), ("gateway host port 8443", tcp(gw, 8443)),
                                     ("other client's pool address", bool(peer_fake) and tcp(peer_fake, 443))) if open_]
         step("isolation (%s): only the profile's networks, even with routes added by hand" % proto,
@@ -368,22 +380,21 @@ def main():
         c.stop()
     disconnect(peer)
     peer.stop()
-    a.settings(reset=["EMERGENCY_ROUTES", "EMERGENCY_DOMAINS", "EMERGENCY_GATEWAY"])
     # vpnGateway naming this node itself: the host's default route.
-    own = a.node_name()
-    a.settings(set={"EMERGENCY_GATEWAY": own})
-    c = Client("gw-self")
-    ip = connect(c, "openvpn", ADMIN, APASS)
-    out = c.ex("curl", "-s", "-m", "20", "-o", "/dev/null", "-w", "%{http_code}", "https://speed.cloudflare.com/__down?bytes=100000").stdout
-    marks = sh("docker exec vpngw nft list map inet vpngw sessmark", check=False).stdout
-    m = re.search(r"%s : (0x[0-9a-f]+)" % re.escape(ip or "-"), marks)
-    mark = m.group(1) if m else "none"
-    step("tunnels: vpnGateway=<this node> leaves through the host", ip is not None and out == "200" and mark == "0x76670000", "%s %s mark %s" % (own, out, mark))
-    disconnect(c)
-    c.stop()
-    a.settings(reset=["EMERGENCY_GATEWAY"])
-    # Full tunnel without vpnGateway (EMERGENCY_ROUTES 0.0.0.0/0): internet
-    # through the host, DNS given to the client.
+    if SELF_GROUP:
+        c = Client("gw-self")
+        ip = connect(c, "openvpn", "%s@%s" % (USER, SELF_GROUP), password)
+        out = c.ex("curl", "-s", "-m", "20", "-o", "/dev/null", "-w", "%{http_code}", "https://speed.cloudflare.com/__down?bytes=100000").stdout
+        marks = sh("docker exec vpngw nft list map inet vpngw sessmark", check=False).stdout
+        m = re.search(r"%s : (0x[0-9a-f]+)" % re.escape(ip or "-"), marks)
+        mark = m.group(1) if m else "none"
+        step("tunnels: vpnGateway=<this node> leaves through the host", ip is not None and out == "200" and mark == "0x76670000", "%s mark %s" % (out, mark))
+        disconnect(c)
+        c.stop()
+    else:
+        step("tunnels: vpnGateway=<this node> (no E2E_SELF_GROUP)", None)
+    # Full tunnel without vpnGateway (the emergency administrator reaches
+    # everything): internet through the host, DNS given to the client.
     for proto in ("openvpn", "anyconnect", "ikev2"):
         c = Client("full-" + proto)
         resolv = c.ex("cat", "/etc/resolv.conf").stdout
@@ -459,7 +470,7 @@ def main():
         disconnect(c)
         c.stop()
 
-    # Brute-force protection: AUTH_FAIL_LIMIT (10) failures block the login.
+    # Brute-force protection: 10 failures block the login.
     c = Client("brute")
     for _ in range(10):
         c.ex("sh", "-c", "echo WRONGPASSWORD | openconnect --protocol=anyconnect --user='%s' --passwd-on-stdin --non-inter %s >/dev/null 2>&1" % (login, HOST), timeout=40)
@@ -478,8 +489,9 @@ def main():
     step("logs contain no passwords or client secret", not leaked, ", ".join(leaked))
     step("logs contain no tokens", not re.search(r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.", logs))
 
-    failed = [r for r in results if not r[1]]
-    print("\n%d passed, %d failed" % (len(results) - len(failed), len(failed)))
+    failed = [r for r in results if r[1] is False]
+    skipped = [r for r in results if r[1] is None]
+    print("\n%d passed, %d failed, %d skipped" % (len(results) - len(failed) - len(skipped), len(failed), len(skipped)))
     return 1 if failed else 0
 
 

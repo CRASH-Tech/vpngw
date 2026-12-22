@@ -1,4 +1,4 @@
-// The sidebar: sections and their pages (docs/rework.md, Web UI).
+// The sidebar: sections and their pages.
 
 export interface NavItem {
   route: string // route name; also the page a problem names (Problem.page)

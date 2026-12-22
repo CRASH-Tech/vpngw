@@ -25,7 +25,7 @@ func TestGolden(t *testing.T) {
 		},
 		"strongswan.conf.tmpl": {
 			"ViciSocket": "/run/vpngw/charon.vici", "NASIdentifier": "vpngw-ikev2", "AuthPort": 1812, "AcctPort": 1813,
-			"Secret": "RADIUS-SECRET", "KernelLibipsec": false,
+			"Secret": "RADIUS-SECRET",
 		},
 	}
 	for name, data := range cases {

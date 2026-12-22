@@ -49,11 +49,6 @@ func (a *Admin) groupRules() []groupRule {
 		}
 		g.Groups = append(g.Groups, group)
 	}
-	if gw := a.Cfg.Str("EMERGENCY_GATEWAY"); gw != "" {
-		if r, err := policy.GatewayRule(gw); err == nil {
-			add(r, "emergency admin")
-		}
-	}
 	if users, err := a.Store.UsersWithPassword(); err == nil {
 		for _, u := range users {
 			for _, o := range a.Core.AvailableLogins(u) {

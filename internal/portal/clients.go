@@ -7,6 +7,7 @@ import (
 	"path"
 
 	"vpngw/internal/clients"
+	"vpngw/internal/config"
 )
 
 // clientGroups returns the downloadable clients of the enabled protocols
@@ -14,7 +15,7 @@ import (
 func (s *Server) clientGroups(enabled map[string]bool) []clients.Group {
 	groups, err := s.Clients.Groups()
 	if err != nil {
-		slog.Warn("clients catalog", "dir", s.Cfg.Str("CLIENTS_DIR"), "err", err)
+		slog.Warn("clients catalog", "dir", config.ClientsDir, "err", err)
 	}
 	out := groups[:0:0]
 	for _, g := range groups {

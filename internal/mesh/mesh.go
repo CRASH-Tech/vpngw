@@ -147,7 +147,6 @@ type Config struct {
 	ACL     []string       // nodes (names or keys) that may use them; empty = every node
 	Public  []string       // how other nodes reach this one (in the record)
 	Sources Sources        // client and host ranges here, and what reaches this node untranslated
-	About   About          // what the operator tells about the node (in the record)
 	// AutoLinks: this node links with every other node of the mesh that
 	// does too, by itself (the record says so; see AutoPSK). The owner
 	// stores and configures those links.
@@ -371,16 +370,4 @@ func IfaceName(name string) string {
 		n = n[:12]
 	}
 	return "gp-" + n
-}
-
-// About is what a node's record tells the operators besides routing.
-type About struct {
-	Country   string    // ISO 3166 code set by hand ("" from its address)
-	Bandwidth Bandwidth // its uplink's capacity; zero: not known
-}
-
-// Bandwidth is an uplink's capacity in bit/s; 0: not known.
-type Bandwidth struct {
-	Down uint64
-	Up   uint64
 }

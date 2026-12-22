@@ -20,7 +20,7 @@ import (
 
 func (a *Admin) apiExportEnv(w http.ResponseWriter, r *http.Request) {
 	secrets := r.URL.Query().Get("secrets") == "1"
-	if sess := a.CurrentSession(r); secrets && (sess == nil || !sess.FreshAdmin(a.Cfg.Dur("ADMIN_MAX_AUTH_AGE"))) {
+	if sess := a.CurrentSession(r); secrets && (sess == nil || !sess.FreshAdmin(config.AdminMaxAuthAge)) {
 		writeJSONStatus(w, http.StatusUnauthorized, apiErr{Error: "an export with secrets needs a recent sign-in", Login: "/login?prompt=login", Reauth: true})
 		return
 	}

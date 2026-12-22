@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"vpngw/internal/config"
 	"vpngw/internal/oidc"
 	"vpngw/internal/store"
 )
@@ -32,7 +33,7 @@ func jitter(userID int64, interval time.Duration) time.Duration {
 
 // due reports whether a user should be refreshed now.
 func (c *Core) due(u *store.User, now time.Time) bool {
-	interval := c.Cfg.Dur("OIDC_REVALIDATE_INTERVAL")
+	interval := config.RevalidateInterval
 	if u.LastCheckAt.IsZero() {
 		return true
 	}
@@ -93,7 +94,7 @@ func (c *Core) revalidateRound(ctx context.Context, all bool) {
 	}
 	// Users with live VPN sessions first.
 	sort.SliceStable(due, func(i, j int) bool { return active[due[i].ID] && !active[due[j].ID] })
-	sem := make(chan struct{}, max(1, c.Cfg.Int("OIDC_MAX_CONCURRENCY")))
+	sem := make(chan struct{}, config.RevalidateConcurrency)
 	var wg sync.WaitGroup
 	for _, u := range due {
 		select {
@@ -126,13 +127,6 @@ func (c *Core) revalidateUser(ctx context.Context, userID int64) {
 	defer cancel()
 	tok, err := c.OIDC.Refresh(rctx, rt)
 	now := time.Now()
-	if err == nil && c.Cfg.Bool("OIDC_INTROSPECTION") {
-		var activeTok bool
-		activeTok, err = c.OIDC.Introspect(rctx, tok.AccessToken)
-		if err == nil && !activeTok {
-			err = fmt.Errorf("%w (introspection: token inactive)", oidc.ErrRevoked)
-		}
-	}
 	switch {
 	case err == nil:
 		c.revalidateOK(u, tok, now, rt)
@@ -189,8 +183,8 @@ func (c *Core) revalidateTransient(u *store.User, err error, now time.Time) {
 	if err := c.Store.SaveUser(u); err != nil {
 		slog.Error("save user", "err", err)
 	}
-	grace := c.Cfg.Dur("OIDC_GRACE_PERIOD")
-	if now.Sub(u.LastCheckOKAt) > c.Cfg.Dur("OIDC_REVALIDATE_INTERVAL")+grace {
+	grace := config.GracePeriod
+	if now.Sub(u.LastCheckOKAt) > config.RevalidateInterval+grace {
 		// Fail closed: drop tunnels. The password stays suspended (new
 		// connections need a fresh successful check) until the IdP answers.
 		if n := c.DisconnectUser(u.ID, false, "IdP unreachable beyond grace period", ""); n > 0 {

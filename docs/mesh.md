@@ -273,8 +273,7 @@ hold; until then everyone stays where they are.
 
 One SVG page, no external scripts, updated over SSE every 3 s: Mesh → Map in
 the web UI (`web/src/components/MeshMap.vue`, the geometry in
-`web/src/lib/meshmap.ts`; the classic `static/mesh.js` until U3 of
-[rework.md](rework.md)). Any node shows the whole mesh: its own links live, the
+`web/src/lib/meshmap.ts`). Any node shows the whole mesh: its own links live, the
 rest from the link-state records.
 
 Done:
@@ -301,7 +300,7 @@ Done:
 - **Countries** (`internal/geoip`): the node serving the panel looks up the
   addresses nodes are seen from and the addresses users connect from in
   DB-IP's free *IP to Country Lite* database (CC BY 4.0), which every node
-  downloads into `DATA_DIR/geoip/` on start when it is missing or older
+  downloads into `/data/geoip/` on start when it is missing or older
   than 35 days: this month's file, last month's while this one is not out,
   and when DB-IP's server is out of reach (from some networks it is: the
   download stops after 16 KiB) the same database from jsDelivr
@@ -312,31 +311,25 @@ Done:
   or city mmdb; *Problems* says when it does not open) or an https URL to
   download one from on the same schedule (one's own mirror), `off` turns
   countries off. Private, shared
-  and special addresses have none. `NODE_COUNTRY` sets a node's country by
-  hand (in its record), for nodes whose addresses say nothing (private
-  ones, a provider registered elsewhere). Flags are emoji drawn with the
+  and special addresses have none. Flags are emoji drawn with the
   Twemoji Country Flags font where the system has none (Windows); the map
   credits DB-IP when it shows a country from its database.
 - **Links:** a lane each way, its width by that direction's traffic (log
   scale) and a flow moving its way, faster with more traffic; colour =
-  state (degraded or loss over 1% is amber), or the load of a direction
-  against its capacity: amber from 70 %, red from 90 %; dashed when down,
-  grey when disabled. The label: RTT and loss, then the traffic each way in
-  bit/s with an arrow, and the load when the capacity is known.
-  `TUNNEL_BANDWIDTH` (in the record) is a node's uplink, `1G` or `500M/100M`
-  for down/up; a direction carries what the sender's up and the receiver's
-  down allow, one known is enough. A link both ends report is drawn once;
+  state (degraded or loss over 1% is amber); dashed when down, grey when
+  disabled. The label: RTT and loss, then the traffic each way in bit/s
+  with an arrow. A link both ends report is drawn once;
   its rates come from the byte counters in the records (received and sent
   per neighbour), tracked per reporting end so that two ends never mix.
-- **Node panel:** country (and whether set by hand), the address it is seen
-  from, its endpoints, its uplink, the path to it (every hop, from the shortest-path tree),
+- **Node panel:** country, the address it is seen
+  from, its endpoints, the path to it (every hop, from the shortest-path tree),
   exports and what each means for this node (offered here, in use, shares the
   clients, backup, left out by a rule, not offered to us, not used because it
   is a default route of the host), its links, traffic, record age, key.
   Selecting a node highlights the path on the map.
 - **Link panel:** RTT, loss and throughput over the last hour, as one end
   measures it (this node when it is an end, otherwise asked from the other
-  node); each way its traffic, capacity and load. Each node samples its
+  node); each way its traffic. Each node samples its
   links every 15 s and keeps one hour.
 - **Show networks:** every network a node offers (not `0.0.0.0/0`: the exit
   badge) as a box tied to its node, the tie styled by the export's role here
@@ -438,26 +431,3 @@ Done: `vpngw_mesh_link_up`, `_degraded`, `_rtt_seconds`, `_loss_ratio`,
 `vpngw_mesh_node_reachable`, `_hops`, `_bytes_total` per node;
 `vpngw_mesh_transit_bytes_total`; `vpngw_mesh_refused_total`;
 `vpngw_mesh_exit_clients` per network and exit, `vpngw_mesh_failovers_total`.
-
-## Stages
-
-| # | Stage | Result |
-|---|---|---|
-| 0 | Own the code (done) | goproxy moved to `internal/mesh`, standalone-only parts removed |
-| 1 | Links (done) | control channel, probes, down reasons, several endpoints and transports, MTU negotiation and path MTU search, metrics |
-| 2 | Mesh routing (done) | link-state records, forwarding by destination node, TUN per remote node, exports and ACL replace SUBNETS/EXIT/ALLOW |
-| 3 | Policy (done) | gateway rules, group overrides, per-client stickiness, failover/failback; panel pages and user page updated |
-| 4 | Join (done) | invitations, join strings in the handshake, `TUNNEL_JOIN`, `vpngw invite` / `vpngw join` |
-| 5 | Map (done) | mesh RPC, topology, load, node/link panels, link history, networks, users of every node, users' paths and traffic per exit, trace |
-| 6 | Every node with every other (done) | records say `al`; links made by the nodes themselves, PSK from the two keys, kept in the database and in step with the records; no single point of failure after one join |
-
-Each stage ships with e2e scenarios in containers (`make e2e-sites`, three
-nodes since stage 2, to grow): transit A→B→C, two sites with the same network (pin, deny,
-balance), exit failover and failback, link failover between endpoints, join.
-
-## Open questions
-
-- Does a joined node need approval on the inviting node, or is the one-time
-  string enough? (Stage 4: the string is enough.)
-- Should gateway rules be shared mesh-wide (flooded like records), or stay per
-  node with the IdP as the shared part? (Proposed: per node first.)

@@ -1,6 +1,7 @@
 # Progress
 
-Status of the stages from the specification (doc/plan.md).
+Status of the stages from the original specification (doc/plan.md, in the
+git history).
 
 | # | Stage | State | Notes |
 |---|---|---|---|
@@ -57,8 +58,8 @@ Status of the stages from the specification (doc/plan.md).
   per profile is not used; full-tunnel profiles route DNS through the tunnel
   anyway.
 - No admin "group → routes" fallback mappings: access comes only from the
-  IdP routes claim, routing from tunnel peers. The emergency admin uses
-  `EMERGENCY_ROUTES` and `EMERGENCY_GATEWAY`.
+  IdP routes claim, routing from tunnel peers. The emergency admin reaches
+  every network, the internet through this host.
 - When the IdP is unreachable beyond the grace period, sessions are
   terminated and new connections refused, but the password is kept: it works
   again after the next successful check. `invalid_grant` revokes the password.

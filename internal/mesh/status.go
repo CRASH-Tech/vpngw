@@ -82,7 +82,6 @@ type NodeStatus struct {
 	Links     []NodeLink
 	Public    []string
 	Panel     string    // its admin panel, as its record tells
-	About     About     // its country and uplink, as its record tells
 	Updated   time.Time // when its current record arrived
 	RxBytes   uint64    // end to end, this node with it
 	TxBytes   uint64
@@ -180,7 +179,6 @@ func (n *Node) Nodes() []NodeStatus {
 	n.expMu.Lock()
 	self.Public = slices.Clone(n.public)
 	self.Sources = cloneSources(n.sources)
-	self.About = n.about
 	n.expMu.Unlock()
 	self.Exit = hasDefault(self.Exports)
 	out := []NodeStatus{self}
@@ -206,7 +204,6 @@ func (n *Node) Nodes() []NodeStatus {
 			ns.Name, ns.Version, ns.Exports, ns.ACL, ns.Public = e.rec.Name, e.rec.Version, e.rec.exports(), e.rec.ACL, e.rec.Public
 			ns.Panel, ns.AddrFixed = e.rec.Panel, e.rec.Fixed
 			ns.Sources = e.rec.sources()
-			ns.About = e.rec.about()
 			ns.Links, ns.Updated = linksOf(e.rec.Links), e.received
 			ns.AllowsUs = e.rec.allows(n.cfg.Name, n.PublicKey())
 			ns.AutoLinks = e.rec.Auto

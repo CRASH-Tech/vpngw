@@ -66,7 +66,7 @@ func (c *Core) RecordFailure(cr Credentials, err error) {
 			}
 			if c.limiter.Fail(key) {
 				c.Audit("warn", "auth.blocked", "", user, cr.Protocol, cr.ClientIP,
-					fmt.Sprintf("blocked %s for %s after repeated failures", key, c.Cfg.Dur("AUTH_BLOCK_DURATION")))
+					fmt.Sprintf("blocked %s for %s after repeated failures", key, config.AuthBlockDuration))
 			}
 		}
 	}
@@ -165,7 +165,7 @@ func (c *Core) Authorize(cr Credentials, p *Principal) (*Session, error) {
 		if !u.HasPassword() {
 			return nil, errBadCredentials
 		}
-		maxAge := c.Cfg.Dur("OIDC_REVALIDATE_INTERVAL") + c.Cfg.Dur("OIDC_GRACE_PERIOD")
+		maxAge := config.RevalidateInterval + config.GracePeriod
 		if u.LastCheckOKAt.IsZero() || time.Since(u.LastCheckOKAt) > maxAge {
 			return nil, deny("identity provider session not verified since %s", fmtTime(u.LastCheckOKAt))
 		}

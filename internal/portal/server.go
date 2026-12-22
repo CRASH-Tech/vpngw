@@ -56,7 +56,7 @@ const (
 // UI (internal/ui), registered last as the catch-all.
 func New(d Deps) (*Server, error) {
 	s := &Server{Deps: d, Mux: http.NewServeMux()}
-	s.Clients = &clients.Catalog{Dir: func() string { return d.Cfg.Str("CLIENTS_DIR") }}
+	s.Clients = &clients.Catalog{Dir: func() string { return config.ClientsDir }}
 	s.Mux.HandleFunc("GET /oidc/login", s.handleLogin)
 	s.Mux.HandleFunc("GET /oidc/callback", s.handleCallback)
 	s.Mux.HandleFunc("POST /oidc/backchannel-logout", s.handleBackchannel)
@@ -121,13 +121,10 @@ func (s *Server) CurrentSession(r *http.Request) *Session {
 
 type ctxSession struct{}
 
-func (s *Server) startSession(w http.ResponseWriter, userID int64, emergency bool, authTime time.Time, idToken string) error {
+func (s *Server) startSession(w http.ResponseWriter, userID int64, emergency bool, authTime time.Time) error {
 	token := secret.RandomToken(32)
 	ws := &store.WebSession{ID: hashToken(token), UserID: userID, Emergency: emergency, CSRF: secret.RandomToken(24),
 		AuthTime: authTime, CreatedAt: time.Now(), ExpiresAt: time.Now().Add(sessionTTL)}
-	if idToken != "" {
-		ws.IDToken = s.Core.Box.Seal([]byte(idToken), "idtoken:"+ws.ID)
-	}
 	if err := s.Store.CreateWebSession(ws); err != nil {
 		return err
 	}

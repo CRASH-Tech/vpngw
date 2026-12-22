@@ -18,8 +18,6 @@ import {
   flowSeconds,
   lanes,
   layout,
-  linkLoad,
-  load,
   netState,
   networks,
   nodeWays,
@@ -146,11 +144,6 @@ describe('the map', () => {
     expect(arrow({ x: 100, y: 0 }, { x: 0, y: 100 })).toBe('↙')
     expect(flowSeconds(0)).toBe(0)
     expect(flowSeconds(1e6)).toBeLessThan(flowSeconds(1e3))
-    // Load: bytes/s against bit/s.
-    expect(load(12_500_000, 1e9)).toBeCloseTo(0.1)
-    expect(load(100, undefined)).toBeNull()
-    expect(linkLoad({ a: 'x', b: 'y', state: 'up', rate: 0, ab: 1e6, ba: 1e7, cap_ab: 1e8, cap_ba: 1e8 })).toBeCloseTo(0.8)
-    expect(linkLoad({ a: 'x', b: 'y', state: 'up', rate: 0, ab: 1e6 })).toBeNull()
   })
 
   it('draws the way to a node over its path', () => {

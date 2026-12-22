@@ -98,9 +98,9 @@ func TestLocalLogin(t *testing.T) {
 }
 
 func TestLocalLoginBlocks(t *testing.T) {
-	s, env := testServer(t)
+	s, _ := testServer(t)
 	c := &client{s: s, cookies: map[string]*http.Cookie{}}
-	limit := env.Cfg.Int("AUTH_FAIL_LIMIT")
+	limit := config.AuthFailLimit
 	for range limit {
 		c.do("POST", "/api/login", `{"username":"root","password":"wrong"}`, nil)
 	}
@@ -141,7 +141,7 @@ func TestLoginWithoutSSO(t *testing.T) {
 func signIn(t *testing.T, s *Server, u *store.User) *client {
 	t.Helper()
 	rec := httptest.NewRecorder()
-	if err := s.startSession(rec, u.ID, false, time.Now(), ""); err != nil {
+	if err := s.startSession(rec, u.ID, false, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	c := &client{s: s, cookies: map[string]*http.Cookie{}}

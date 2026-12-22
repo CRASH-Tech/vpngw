@@ -35,8 +35,6 @@ type Record struct {
 	Transit []string     `json:"ts,omitempty"`  // hosts routed through it
 	Routed  []string     `json:"rs,omitempty"`  // sources it takes untranslated (ROUTED_SOURCES)
 	Panel   string       `json:"w,omitempty"`   // its admin panel (https://host:port), for the operator
-	Country string       `json:"cc,omitempty"`  // its country, set by hand (NODE_COUNTRY)
-	BW      []uint64     `json:"bw,omitempty"`  // its uplink: down, up in bit/s (TUNNEL_BANDWIDTH)
 	// Auto: the node links with every node of the mesh by itself (see
 	// AutoPSK); nodes without it (older ones, TUNNEL_AUTO_LINKS off) are
 	// linked only as configured.
@@ -62,15 +60,6 @@ type RecordSummary struct {
 }
 
 func (r *Record) pub() (keys.PublicKey, error) { return keys.ParsePublicKey(r.Key) }
-
-// about is what the record tells about the node.
-func (r *Record) about() About {
-	a := About{Country: r.Country}
-	if len(r.BW) == 2 {
-		a.Bandwidth = Bandwidth{Down: r.BW[0], Up: r.BW[1]}
-	}
-	return a
-}
 
 // exports parses the exports (invalid ones are skipped).
 func (r *Record) exports() []netip.Prefix { return parsePrefixes(r.Exports) }

@@ -23,8 +23,6 @@ import {
   laneWidth,
   lanes,
   layout,
-  load,
-  loadState,
   netState,
   netWays,
   networks,
@@ -165,7 +163,6 @@ interface Lane {
   a: Pt
   b: Pt
   rate: number
-  load: number | null
   arrow: string
   secs: number
 }
@@ -176,7 +173,7 @@ interface LinkDraw {
   down: boolean
   cls: string[]
   lanes: Lane[]
-  label: { at: Pt; lines: { text: string; cls?: string }[]; w: number } | null
+  label: { at: Pt; lines: { text: string }[]; w: number } | null
 }
 const draws = computed<LinkDraw[]>(() => {
   const out: LinkDraw[] = []
@@ -192,15 +189,15 @@ const draws = computed<LinkDraw[]>(() => {
     const st = l.state === 'disabled' ? 'off' : linkState(l) || 'off'
     const cls = [st, down ? 'dash' : '', isSel('link', id) ? 'sel' : '']
     const ln = lanes(vis.a, vis.b)
-    const mk = (seg: { a: Pt; b: Pt }, rate: number, cap?: number): Lane => ({ ...seg, rate, load: load(rate, cap), arrow: arrow(seg.a, seg.b), secs: flowSeconds(rate) })
-    const ls = down ? [] : [mk(ln.ab, l.ab ?? 0, l.cap_ab), mk(ln.ba, l.ba ?? 0, l.cap_ba)]
+    const mk = (seg: { a: Pt; b: Pt }, rate: number): Lane => ({ ...seg, rate, arrow: arrow(seg.a, seg.b), secs: flowSeconds(rate) })
+    const ls = down ? [] : [mk(ln.ab, l.ab ?? 0), mk(ln.ba, l.ba ?? 0)]
     let label: LinkDraw['label'] = null
     if (!down) {
-      const lines: { text: string; cls?: string }[] = []
+      const lines: { text: string }[] = []
       if (l.rtt) lines.push({ text: `${ms(l.rtt)}${(l.loss ?? 0) > 0.001 ? ` · ${pct(l.loss)} loss` : ''}` })
       for (const x of ls) {
-        if (x.rate < 125 && (x.load ?? 0) < 0.01) continue // under 1 kbit/s and 1 %
-        lines.push({ text: `${x.arrow} ${brate(x.rate)}${x.load != null ? ` · ${Math.round(x.load * 100)}%` : ''}`, cls: loadState(x.load) })
+        if (x.rate < 125) continue // under 1 kbit/s
+        lines.push({ text: `${x.arrow} ${brate(x.rate)}` })
       }
       if (lines.length) {
         const w = 14 + Math.max(...lines.map((x) => x.text.length)) * 6.5
@@ -219,12 +216,12 @@ const draws = computed<LinkDraw[]>(() => {
   }
   return out
 })
-const laneCls = (x: Lane) => [loadState(x.load) === 'bad' ? 'bad' : loadState(x.load) === 'warn' ? 'warn' : '', x.secs ? 'flow' : '']
+const laneCls = (x: Lane) => [x.secs ? 'flow' : '']
 const linkTitle = (l: MapLink) => {
   const a = nodeByKey(l.a)?.name ?? '?'
   const b = nodeByKey(l.b)?.name ?? '?'
-  const dir = (from: string, to: string, rate?: number, cap?: number) => `${from} → ${to}: ${brate(rate ?? 0)}${cap ? ` of ${brate(cap / 8)} (${Math.round((load(rate ?? 0, cap) ?? 0) * 100)}%)` : ''}`
-  return [`${a} — ${b}: ${l.state}${l.rtt ? `, ${ms(l.rtt)}` : ''}`, dir(a, b, l.ab, l.cap_ab), dir(b, a, l.ba, l.cap_ba)].join('\n')
+  const dir = (from: string, to: string, rate?: number) => `${from} → ${to}: ${brate(rate ?? 0)}`
+  return [`${a} — ${b}: ${l.state}${l.rtt ? `, ${ms(l.rtt)}` : ''}`, dir(a, b, l.ab), dir(b, a, l.ba)].join('\n')
 }
 
 // --- cards ---
@@ -234,11 +231,10 @@ const rowRole = (role?: string) => (!role ? 'ok' : role === 'here' ? 'self' : us
 const nodeTitle = (n: MapNode) =>
   [
     n.name + (n.self ? ' (this node)' : n.reachable ? '' : ' (unreachable)'),
-    n.cc ? `${countryName(n.cc)}${n.cc_set ? ' (set by hand)' : ''}` : '',
+    n.cc ? countryName(n.cc) : '',
     n.seen ? `seen from ${n.seen}` : '',
     ...(n.public ?? []).map((e) => `reached at ${e}`),
     `${n.sessions} VPN session${n.sessions === 1 ? '' : 's'}`,
-    n.bw ? `uplink ${brate(n.bw.down / 8)} down, ${brate(n.bw.up / 8)} up` : '',
   ]
     .filter(Boolean)
     .join('\n')
@@ -551,7 +547,7 @@ onBeforeUnmount(() => {
         <template v-for="d in draws" :key="d.id">
           <g v-if="d.label" class="llbl" :transform="`translate(${d.label.at.x - d.label.w / 2},${d.label.at.y - (d.label.lines.length * 14 + 6) / 2})`">
             <rect :width="d.label.w" :height="d.label.lines.length * 14 + 6" rx="5" />
-            <text v-for="(x, i) in d.label.lines" :key="i" :x="d.label.w / 2" :y="14 + i * 14" :class="x.cls">{{ x.text }}</text>
+            <text v-for="(x, i) in d.label.lines" :key="i" :x="d.label.w / 2" :y="14 + i * 14">{{ x.text }}</text>
           </g>
         </template>
       </g>
@@ -695,14 +691,8 @@ onBeforeUnmount(() => {
   opacity: 0.45;
 }
 .ml.warn .lane,
-.ml.warn .stream,
-.ml .lane.warn,
-.ml .stream.warn {
+.ml.warn .stream {
   stroke: var(--warn);
-}
-.ml .lane.bad,
-.ml .stream.bad {
-  stroke: var(--bad);
 }
 .ml .lane:not(.flow) {
   opacity: 0.8;
@@ -743,14 +733,6 @@ onBeforeUnmount(() => {
   font-size: 11.5px;
   text-anchor: middle;
   font-variant-numeric: tabular-nums;
-}
-.llbl text.warn {
-  fill: var(--color-amber-600);
-  font-weight: 600;
-}
-.llbl text.bad {
-  fill: var(--bad);
-  font-weight: 600;
 }
 
 /* ways */

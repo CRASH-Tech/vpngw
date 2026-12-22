@@ -129,7 +129,8 @@ Resulting claim:
 }
 ```
 
-The claim name is configurable in vpngw with `OIDC_ROUTES_CLAIM` (default `vpn`).
+vpngw reads the user name from `preferred_username`, the groups from
+`groups` and these attributes from `vpn`.
 
 ## 3. Provider settings
 
@@ -150,21 +151,16 @@ The claim name is configurable in vpngw with `OIDC_ROUTES_CLAIM` (default `vpn`)
    Without a signing key Authentik uses HS256 with the client secret; vpngw
    supports both.
 6. **Encryption Key**: leave **empty**. With an encryption key Authentik
-   returns ID tokens as JWE, which vpngw can only read if you also give it
-   the private key (`OIDC_ID_TOKEN_DECRYPTION_KEY`). Encryption adds nothing
+   returns ID tokens as JWE, which vpngw refuses. Encryption adds nothing
    here: tokens travel only between Authentik and vpngw over TLS.
 7. **Logout URI**: `https://<PORTAL_HOSTNAME>[:<PORTAL_PORT>]/oidc/backchannel-logout`,
    **Logout Method**: `Back-channel`. Revocation then happens instantly instead
    of at the next periodic check.
 8. **Include claims in id_token**: enabled.
-9. **Sign-out** (`OIDC_LOGOUT`): with the default `app`, *Sign out* in the
-   portal ends the portal session and returns to its sign-in page; the next
-   *Continue with SSO* asks Authentik for the password again (`prompt=login`).
-   With `idp` the portal sends the user to Authentik's end-session endpoint
-   with `id_token_hint`. Authentik 2026.5 and newer then return to the portal
-   if `https://<PORTAL_HOSTNAME>[:<PORTAL_PORT>]/login?signed_out=1` is listed
-   under **Post logout redirect URIs** (strict match); older versions ignore it and show their own
-   "logged out" page.
+9. **Sign-out**: *Sign out* in the portal ends the portal session and
+   returns to its sign-in page; the next *Continue with SSO* asks Authentik
+   for the password again (`prompt=login`). The Authentik session itself
+   (the user's other applications) stays.
 
 ## 4. Admin group
 

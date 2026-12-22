@@ -335,20 +335,6 @@ func fwSession(ip netip.Addr, user string, p *policy.Profile) firewall.Session {
 	return firewall.Session{IP: ip, Profile: p.ID, Allow: p.Allow, Key: strings.ToLower(user), Policy: policy.FormatRules(p.Exits)}
 }
 
-// EmergencyPolicyChanged re-evaluates sessions of the emergency admin
-// after EMERGENCY_ROUTES or EMERGENCY_GATEWAY changed.
-func (c *Core) EmergencyPolicyChanged() {
-	defer c.SyncProfiles()
-	p, err := c.ProfileFor(nil, "")
-	for _, s := range c.UserSessions(0, true) {
-		if err != nil || !policy.Covers(p.Allow, s.Profile.Allow) {
-			_ = c.Disconnect(s.VPNIP, "emergency routes changed", "")
-		} else if p.ID != s.Profile.ID {
-			_ = c.updateSessionProfile(s.VPNIP, p)
-		}
-	}
-}
-
 // ClaimJSON pretty-prints a raw claim for display.
 func ClaimJSON(raw string) string {
 	if raw == "" {

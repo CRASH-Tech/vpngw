@@ -65,10 +65,10 @@ func TestConnectPolicy(t *testing.T) {
 }
 
 func TestBruteForceBlock(t *testing.T) {
-	e := testutil.NewEnv(t, map[string]string{"AUTH_FAIL_LIMIT": "3"})
+	e := testutil.NewEnv(t, nil)
 	_, pw := e.Login(t)
 	cr := core.Credentials{Protocol: config.OpenVPN, Login: "alice@vpn-dc1", ClientIP: "203.0.113.9"}
-	for i := 0; i < 3; i++ {
+	for range config.AuthFailLimit {
 		_, _ = e.Core.AuthenticatePassword(cr, "bad")
 	}
 	if _, err := e.Core.AuthenticatePassword(cr, pw); err == nil || !strings.Contains(err.Error(), "blocked") {
@@ -158,7 +158,7 @@ func TestRevalidateRevoked(t *testing.T) {
 }
 
 func TestGracePeriod(t *testing.T) {
-	e := testutil.NewEnv(t, map[string]string{"OIDC_REVALIDATE_INTERVAL": "5m", "OIDC_GRACE_PERIOD": "15m"})
+	e := testutil.NewEnv(t, nil)
 	u, pw := e.Login(t)
 	connect(t, e, config.OpenVPN, "alice@vpn-dc1", pw)
 	e.IdP.Set("down", nil)
@@ -248,9 +248,9 @@ func TestBackchannelLogout(t *testing.T) {
 }
 
 func TestEmergencyAdmin(t *testing.T) {
-	e := testutil.NewEnv(t, map[string]string{"EMERGENCY_ROUTES": "10.0.0.0/8"})
+	e := testutil.NewEnv(t, nil)
 	s, err := e.Core.AuthenticatePassword(core.Credentials{Protocol: config.IKEv2, Login: "root"}, "emergency-pass")
-	if err != nil || !s.Emergency || s.Profile.Allow[0].String() != "10.0.0.0/8" {
+	if err != nil || !s.Emergency || s.Profile.Allow[0].String() != "0.0.0.0/0" {
 		t.Fatalf("emergency: %+v %v", s, err)
 	}
 	if _, err := e.Core.AuthenticatePassword(core.Credentials{Protocol: config.IKEv2, Login: "root"}, "nope"); err == nil {

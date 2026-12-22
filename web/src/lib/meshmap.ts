@@ -1,4 +1,4 @@
-import type { ExportRole, MapExport, MapLink, MapNode, MeshMap, SeenAs, Trace, UserPaths } from '@/api/mesh'
+import type { ExportRole, MapExport, MapNode, MeshMap, SeenAs, Trace, UserPaths } from '@/api/mesh'
 import { isDefault, usedRole } from '@/api/mesh'
 
 // The geometry of the mesh map: where nodes, networks and users go. Pure, so
@@ -275,24 +275,11 @@ export function flowSeconds(rate: number): number {
   return Math.max(0.35, 3.2 - Math.log10(rate / 50) * 0.55)
 }
 
-// load: a direction's share of its capacity (bytes/s against bit/s); null if not known.
-export const load = (rate: number, cap?: number) => (cap ? (rate * 8) / cap : null)
-
-export const loadState = (l: number | null) => (l == null ? '' : l >= 0.9 ? 'bad' : l >= 0.7 ? 'warn' : 'ok')
-
 // arrow: which way a direction from a to b points on the screen.
 export function arrow(a: Pt, b: Pt): string {
   const ang = Math.atan2(b.y - a.y, b.x - a.x) // y grows downwards
   const i = ((Math.round(ang / (Math.PI / 4)) % 8) + 8) % 8
   return ['→', '↘', '↓', '↙', '←', '↖', '↑', '↗'][i]!
-}
-
-// linkLoad: the more loaded direction of a link (null: capacity not known).
-export function linkLoad(l: MapLink): number | null {
-  const a = load(l.ab ?? 0, l.cap_ab)
-  const b = load(l.ba ?? 0, l.cap_ba)
-  if (a == null && b == null) return null
-  return Math.max(a ?? 0, b ?? 0)
 }
 
 // --- shared networks ---

@@ -135,9 +135,7 @@ func New(cfg *config.Config, st *store.Store, master []byte, box *secret.Box, oc
 		sessions:      map[netip.Addr]*Session{},
 		revalidateNow: make(chan struct{}, 1),
 	}
-	c.limiter = NewLimiter(func() int { return cfg.Int("AUTH_FAIL_LIMIT") },
-		func() time.Duration { return cfg.Dur("AUTH_FAIL_WINDOW") },
-		func() time.Duration { return cfg.Dur("AUTH_BLOCK_DURATION") })
+	c.limiter = NewLimiter(config.AuthFailLimit, config.AuthFailWindow, config.AuthBlockDuration)
 	c.emergencyNT = secret.NTHash(cfg.Str("EMERGENCY_PASS"))
 	// Group pools come and go with their sessions: the firewall's @pools
 	// follows.
@@ -213,8 +211,9 @@ func (c *Core) ProfileFor(u *store.User, group string) (*policy.Profile, error) 
 		if group != "" {
 			return nil, fmt.Errorf("the emergency administrator has no groups; log in as %s", c.Cfg.Str("EMERGENCY_USER"))
 		}
-		p, err := policy.Build("", []policy.GroupRoutes{{Routes: c.Cfg.List("EMERGENCY_ROUTES"), Gateway: c.Cfg.Str("EMERGENCY_GATEWAY"),
-			Domains: c.Cfg.List("EMERGENCY_DOMAINS")}}, dns, domain)
+		// Everything: the internet through this host, every network of
+		// the mesh.
+		p, err := policy.Build("", []policy.GroupRoutes{{Routes: []string{"0.0.0.0/0"}}}, dns, domain)
 		if err != nil {
 			return nil, err
 		}
@@ -235,7 +234,7 @@ func (c *Core) ProfileFor(u *store.User, group string) (*policy.Profile, error) 
 // and the domain proxy pool.
 func (c *Core) finish(p *policy.Profile) (*policy.Profile, error) {
 	pool, dnsServer := c.Cfg.DomainPool()
-	p = p.WithFullTunnelDNS(c.Cfg.Addrs("VPN_FULL_TUNNEL_DNS")).WithDomainProxy(pool, dnsServer)
+	p = p.WithFullTunnelDNS(config.FullTunnelDNS).WithDomainProxy(pool, dnsServer)
 	if len(p.Allow) == 0 {
 		return nil, errors.New("no routes")
 	}
@@ -405,8 +404,7 @@ func (c *Core) housekeepingLoop(ctx context.Context) {
 		c.FW.Reconcile()
 		if time.Since(last) > time.Hour {
 			last = time.Now()
-			days := c.Cfg.Int("AUDIT_RETENTION_DAYS")
-			if err := c.Store.Cleanup(time.Duration(days) * 24 * time.Hour); err != nil {
+			if err := c.Store.Cleanup(config.AuditRetention); err != nil {
 				slog.Warn("cleanup failed", "err", err)
 			}
 		}

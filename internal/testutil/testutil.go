@@ -173,7 +173,6 @@ func NewEnv(t *testing.T, env map[string]string) *Env {
 	base := map[string]string{
 		"VPN_HOSTNAME": "vpn.test", "PORTAL_HOSTNAME": "vpn.test", "OIDC_ISSUER": idp.URL, "OIDC_CLIENT_ID": ClientID,
 		"OIDC_CLIENT_SECRET": ClientSecret, "ADMIN_GROUP": "vpn-admins", "EMERGENCY_USER": "root", "EMERGENCY_PASS": "emergency-pass",
-		"DATA_DIR": t.TempDir(),
 	}
 	for k, v := range env {
 		base[k] = v

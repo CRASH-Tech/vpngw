@@ -185,7 +185,7 @@ func (s *Server) me(sess *Session) Me {
 		}
 		pw := &mePassword{Active: u.HasPassword(), Issued: u.PwIssuedAt, SessionEnds: u.SessionExpiresAt, LastOK: u.LastCheckOKAt, LastError: u.LastCheckError}
 		if !u.LastCheckAt.IsZero() {
-			pw.NextCheck = u.LastCheckAt.Add(s.Cfg.Dur("OIDC_REVALIDATE_INTERVAL"))
+			pw.NextCheck = u.LastCheckAt.Add(config.RevalidateInterval)
 		}
 		d.Password = pw
 		sessions = s.Core.UserSessions(u.ID, false)

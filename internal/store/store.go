@@ -173,6 +173,8 @@ var migrations = []string{
 	// Tunnel peers this node linked with by itself (every node of the mesh
 	// with every other); older versions read them as ordinary peers.
 	`ALTER TABLE tunnel_peers ADD COLUMN auto INTEGER NOT NULL DEFAULT 0;`,
+	// RP-initiated logout is gone: portal sessions keep no ID token.
+	`ALTER TABLE web_sessions DROP COLUMN id_token;`,
 }
 
 // Open opens (and migrates) the database at path.

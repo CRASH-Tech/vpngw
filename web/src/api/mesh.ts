@@ -35,11 +35,9 @@ export interface MapNode {
   public?: string[] // how other nodes reach it (endpoints)
   seen?: string // the address it is seen from
   cc?: string // its country
-  cc_set?: boolean // set there by hand (NODE_COUNTRY)
   pools?: string[] // its VPN clients' ranges
   transit?: string[] // its routed hosts
   routed?: string[] // sources it takes untranslated
-  bw?: { down: number; up: number } // its uplink, bit/s
 }
 
 export interface MapLink {
@@ -52,8 +50,6 @@ export interface MapLink {
   rate: number // bytes/s, both ways
   ab?: number // bytes/s from a to b
   ba?: number
-  cap_ab?: number // capacity a to b, bit/s
-  cap_ba?: number
   own?: boolean
 }
 

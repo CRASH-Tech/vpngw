@@ -1,7 +1,6 @@
 # Client addresses, NAT and routed sources — design
 
-Status: N1 (pools), N2 (routed sources) and N3 (NAT in the UI) done
-(stages in [rework.md](rework.md)).
+Status: done (pools, routed sources, NAT in the UI).
 
 ## Why
 
@@ -207,7 +206,8 @@ Requirements:
   the pod (an unsafe sysctl: allow it in the kubelet or run privileged), the
   kernel's nftables, NAT, XFRM and TUN modules on the node.
 - The pod network's MTU: when the CNI gives the pod a smaller interface MTU
-  than the hosts', lower `OPENVPN_MTU` and `TUNNEL_MTU` accordingly. With
+  than the hosts', lower `TUNNEL_MTU` accordingly (OpenVPN clients get MTU
+  1420). With
   `externalTrafficPolicy: Local` the VPN traffic does not cross the overlay
   between nodes.
 - `enableServiceLinks: false`: otherwise every Service of the namespace adds

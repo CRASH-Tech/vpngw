@@ -23,9 +23,9 @@ application generates it, starts the servers and reloads them.
   client only its networks, regardless of the routes on the client — the
   gateway host's own services included (clients may only ping it and use its
   DNS); sites through the tunnels likewise reach only what they are allowed.
-- Session revalidation against the IdP every 5 minutes, grace period when the
-  IdP is down (fail closed afterwards), back-channel logout, immediate
-  firewall updates when groups change.
+- Session revalidation against the IdP every 5 minutes, grace period of 15
+  minutes when the IdP is down (fail closed afterwards), back-channel
+  logout, immediate firewall updates when groups change.
 - Mesh of sites: every node announces the networks it offers
   (`TUNNEL_EXPORTS`), traffic takes the cheapest path, through other nodes
   if needed; networks of other nodes are routed for every client allowed to
@@ -38,7 +38,8 @@ application generates it, starts the servers and reloads them.
 - Domain proxy: a group with `vpnDomains` (or routed hosts with
   `TUNNEL_TRANSIT_DOMAINS`) sends only those sites through its `vpnGateway`. The gateway's DNS answers them with addresses of a routed pool
   and forwards their connections; other traffic stays outside the tunnel.
-- Emergency administrator that works for portal and all protocols without the IdP.
+- Emergency administrator that works for portal and all protocols without the IdP
+  and reaches every network, the internet through this host.
 - Admin panel: live sessions with traffic and rates (SSE) and a check of
   where a session's traffic goes, the sessions of every node of the mesh,
   users and traffic history with each login's networks and tunnels, journal
@@ -150,30 +151,18 @@ Defaults:
 | Variable | Default | Meaning |
 |---|---|---|
 | `NODE_NAME` | `VPN_HOSTNAME` | name of this gateway in the panel header, page titles and for other sites |
-| `NODE_COUNTRY` | from its address | its country on the mesh map, two letters |
-| `GEOIP_DB` | DB-IP's free database, downloaded monthly into `DATA_DIR/geoip` | countries of addresses on the map: an mmdb file or https URL of one's own, or `off` |
-| `TUNNEL_BANDWIDTH` | | its uplink in bit/s (`1G`, or `500M/100M` down/up): the load of its links on the map |
+| `GEOIP_DB` | DB-IP's free database, downloaded monthly into `/data/geoip` | countries of addresses on the map: an mmdb file or https URL of one's own, or `off` |
 | `VPN_ENDPOINTS` | | more addresses clients may use, e.g. `Riga=vpn-riga.example.com, vpn2.example.com`; the portal lists them all, `.ovpn` profiles fail over between them; the certificate must cover them for AnyConnect/IKEv2 |
-| `OIDC_SCOPES_EXTRA` | | extra scopes |
-| `OIDC_USERNAME_CLAIM` / `OIDC_GROUPS_CLAIM` / `OIDC_ROUTES_CLAIM` | `preferred_username` / `groups` / `vpn` | claim names |
-| `OIDC_REVALIDATE_INTERVAL` / `OIDC_GRACE_PERIOD` | `5m` / `15m` | session checks |
-| `OIDC_MAX_CONCURRENCY` | `10` | parallel refreshes |
-| `OIDC_INTROSPECTION` | `false` | also check access tokens (RFC 7662) |
 | `VPN_POOLS` | `10.250.0.0/18` | client address ranges: one for all protocols, or per protocol with several each (`anyconnect=10.250.0.0/24 10.250.3.0/24, openvpn=10.250.1.0/24`); a group's `vpnPool` takes precedence, see [docs/addressing.md](docs/addressing.md) |
-| `VPN_DNS`, `VPN_DNS_DOMAIN` | | defaults when a full-tunnel group has no DNS. Split-tunnel logins get no DNS at all: clients keep their own resolvers |
-| `VPN_FULL_TUNNEL_DNS` | `1.1.1.1 1.0.0.1` | DNS for full-tunnel groups that have none (clients' own resolvers are usually in their home network, which a full tunnel does not reach); empty disables |
+| `VPN_DNS`, `VPN_DNS_DOMAIN` | | defaults when a full-tunnel group has no DNS (without them: 1.1.1.1 and 1.0.0.1, as clients' own resolvers are usually in their home network, which a full tunnel does not reach). Split-tunnel logins get no DNS at all: clients keep their own resolvers |
 | `SESSION_LIMIT` | `3` | sessions per user |
 | `CLIENT_TO_CLIENT` | `false` | traffic between VPN clients |
 | `OPENVPN_PORT` / `PORTAL_PORT` | `1194` / `8443` | ports |
-| `OPENVPN_PROTO` / `OPENVPN_MTU` | `udp` / `1420` | OpenVPN transport (`udp`, `tcp`) and tunnel MTU pushed to clients (MSS clamped to MTU − 60) |
+| `OPENVPN_PROTO` | `udp` | OpenVPN transport (`udp`, `tcp`); clients get MTU 1420 (MSS clamped to 1360) |
 | `ENABLE_ANYCONNECT` / `ENABLE_OPENVPN` / `ENABLE_IKEV2` | `true` | protocols |
-| `IKEV2_LOCAL_ID` | `auto` | IKE identity (see below) |
-| `IKEV2_KERNEL_LIBIPSEC` | `false` | userspace IPsec instead of XFRM |
-| `ACME_ENABLED` / `ACME_STAGING` / `ACME_EMAIL` | `false` / `false` | Let's Encrypt (HTTP-01 on port 80) when no certificate file is present |
+| `ACME_ENABLED` / `ACME_EMAIL` | `false` | Let's Encrypt (HTTP-01 on port 80) when no certificate file is present |
 | `TLS_CERT_FILE` / `TLS_KEY_FILE` | `/data/tls/tls.{crt,key}` | operator certificate |
 | `MASTER_KEY` | generated in `/data/master.key` | encryption of secrets |
-| `AUTH_FAIL_LIMIT` / `AUTH_FAIL_WINDOW` / `AUTH_BLOCK_DURATION` | `10` / `5m` / `15m` | brute-force protection |
-| `AUDIT_RETENTION_DAYS` | `90` | journal retention |
 | `METRICS_ALLOWED_NETWORKS` | | networks that may read `/metrics` (e.g. the Prometheus host); with `METRICS_TOKEN` set, the token is required as well |
 | `METRICS_TOKEN` | | bearer token for `/metrics`; alone it allows any address with the token |
 | `PORTAL_HTTP_LISTEN` | | plain HTTP portal (e.g. `:8080`) for a proxy that terminates TLS, such as a Kubernetes Ingress; the portal's address is then `https://PORTAL_HOSTNAME` |
@@ -186,18 +175,21 @@ Defaults:
 | `TUNNEL_LOCAL_NETWORKS` | | this site's networks besides `ALLOW` and `TUNNEL_TRANSIT_SOURCES`: always via the host's routes, also with `vpnGateway` |
 | `TUNNEL_TRANSIT_GATEWAY` | | internet exit node for those networks, several balanced (empty: `TUNNEL_POLICY`, else the host's default gateway) |
 | `TUNNEL_POLICY` / `TUNNEL_FAILBACK_HOLD` | / `5m` | exit rules for networks several nodes offer (pin, failover, balance, deny; groups override them with `vpnPolicy`), and how long a returning node waits before taking its clients back, see [docs/tunnels.md](docs/tunnels.md) |
-| `OIDC_LOGOUT` | `app` | sign-out returns to the portal and the next SSO sign-in asks for the password; `idp`: RP-initiated logout at the IdP |
 | `VPN_DOMAIN_POOL` | `198.18.0.0/16` | addresses for `vpnDomains` names (domain proxy, see [docs/authentik.md](docs/authentik.md)); the first one is the gateway's DNS server for such logins |
 | `TUNNEL_TRANSIT_DOMAINS` / `_GATEWAY` / `_DNS` | | domain proxy for `TUNNEL_TRANSIT_SOURCES`, see [docs/tunnels.md](docs/tunnels.md) |
-| `EMERGENCY_DOMAINS` | | domains the emergency administrator reaches through `EMERGENCY_GATEWAY` |
-| `CLIENTS_DIR` | `/usr/share/vpngw/clients` | client installers offered in the portal, see below |
 | `LOG_LEVEL` | `info` | |
 
 The full list with descriptions is in the admin panel and in
-[internal/config/config.go](internal/config/config.go).
+[internal/config/config.go](internal/config/config.go). Fixed, not
+settings: the state lives in `/data`; sessions are checked with the IdP
+every 5 minutes and survive an IdP outage for 15; 10 failed logins within
+5 minutes block the address (or the user at it) for 15 minutes; the
+journal keeps 90 days; the OIDC claims are `preferred_username`, `groups`
+and `vpn` (see [docs/authentik.md](docs/authentik.md)); all of them are in
+[internal/config/fixed.go](internal/config/fixed.go).
 
 **Wildcard certificates and IKEv2.** strongSwan-based clients do not match
-wildcard certificate names. With `IKEV2_LOCAL_ID=auto` the gateway uses
+wildcard certificate names. The gateway's IKE identity is
 `VPN_HOSTNAME` when the certificate names it exactly, otherwise another
 (non-wildcard) name from the certificate; the generated client profiles use
 the same identity.
@@ -207,26 +199,25 @@ named after `VPN_HOSTNAME` (e.g. `vpn.example.com.xml`) listing the VPN
 endpoints; the client stores profiles by file name, so gateways do not
 replace each other's entries.
 
-**Large lists.** Clients get at most `OPENVPN_ROUTE_LIMIT` (1000),
-`ANYCONNECT_ROUTE_LIMIT` (200, and what fits into one RADIUS packet) and
-`IKEV2_ROUTE_LIMIT` (200 traffic selectors) routes; longer lists are merged
+**Large lists.** Clients get at most 1000 routes with OpenVPN, 200 with
+AnyConnect (and what fits into one RADIUS packet) and 200 traffic
+selectors with IKEv2; longer lists are merged
 into wider routes (the admin panel's user page says so), while the firewall
 still allows only the exact networks. Tested with 20000 networks and 50000
 `vpnDomains`: every protocol connects in a few seconds. Without the limits
 OpenVPN clients spend long installing routes and IKEv2 clients reject the
 IKE message (strongSwan above about 600 traffic selectors). The IdP sends
-the lists in the token, so very long ones make tokens large; with
-`OIDC_LOGOUT=idp` the token travels in the logout URL.
+the lists in the token, so very long ones make tokens large.
 
 **Client downloads.** The installers and app store links listed in
-`CLIENTS_DIR/info.txt` are shown in the portal's instructions, in the tab of
+`/usr/share/vpngw/clients/info.txt` are shown in the portal's instructions, in the tab of
 their protocol and operating system:
 
 ```yaml
 anyconnect:                       # protocol: anyconnect, openvpn or ikev2
   - description: Cisco Secure Client
     os: windows                   # windows, macos, linux, ios or android
-    file: anyconnect/client.msi   # relative to CLIENTS_DIR
+    file: anyconnect/client.msi   # relative to info.txt
   - description: Cisco Secure Client
     os: ios
     link: https://apps.apple.com/app/...
@@ -311,7 +302,7 @@ docker build -t vpngw .                             # without (default)
 ```
 
 An image without them can still offer clients: mount a directory with an
-`info.txt` at `CLIENTS_DIR` (`/usr/share/vpngw/clients`).
+`info.txt` at `/usr/share/vpngw/clients`.
 
 See [docs/progress.md](docs/progress.md) and [docs/manual-testing.md](docs/manual-testing.md).
 

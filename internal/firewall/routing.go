@@ -415,7 +415,7 @@ func (m *Manager) transitScript(srcs []netip.Prefix) string {
 		fmt.Fprintf(&b, "add element inet %s transit_src { %s }\n", table, setElems(srcs))
 	}
 	sig := setElems(srcs) + "|" + allowElems(allows)
-	if m.opt.DockerCompat && sig != m.transitSig {
+	if !m.opt.DryRun && sig != m.transitSig {
 		m.transitSig = sig
 		m.dockerTransit(srcs, allows)
 	}

@@ -77,7 +77,7 @@ type Manager struct {
 
 // New creates a manager.
 func New(cfg *config.Config) *Manager {
-	return &Manager{cfg: cfg, dataDir: cfg.Str("DATA_DIR"), challenges: map[string]string{}}
+	return &Manager{cfg: cfg, dataDir: config.DataDir, challenges: map[string]string{}}
 }
 
 // CertFile returns the operator certificate path.
@@ -199,9 +199,6 @@ func (m *Manager) certNames() []string {
 // SAN of the certificate is used instead of the host name.
 func (m *Manager) IKEIdentity() string {
 	host := m.cfg.Str("VPN_HOSTNAME")
-	if id := m.cfg.Str("IKEV2_LOCAL_ID"); id != "" && id != "auto" {
-		return id
-	}
 	m.mu.RLock()
 	leaf := m.leaf
 	m.mu.RUnlock()
@@ -383,15 +380,7 @@ func (m *Manager) Watch(ctx context.Context) {
 // ACMEEnabled reports whether Let's Encrypt is used (needs port 80).
 func (m *Manager) ACMEEnabled() bool { return m.acmeEnabled() }
 
-func (m *Manager) acmeEnabled() bool {
-	switch strings.ToLower(m.cfg.Str("ACME_ENABLED")) {
-	case "true", "1", "yes":
-		return true
-	case "false", "0", "no":
-		return false
-	}
-	return !m.cfg.Bool("DEV_MODE")
-}
+func (m *Manager) acmeEnabled() bool { return m.cfg.Bool("ACME_ENABLED") }
 
 // --- self-signed ---
 
@@ -561,9 +550,6 @@ func (m *Manager) acmeRenewIfNeeded(ctx context.Context) error {
 	}
 	user := &acmeUser{Email: m.cfg.Str("ACME_EMAIL"), key: key}
 	lc := lego.NewConfig(user)
-	if m.cfg.Bool("ACME_STAGING") {
-		lc.CADirURL = lego.LEDirectoryStaging
-	}
 	lc.Certificate.KeyType = certcrypto.EC256
 	client, err := lego.NewClient(lc)
 	if err != nil {

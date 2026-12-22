@@ -66,7 +66,7 @@ func (a *Admin) api(next http.HandlerFunc) http.HandlerFunc {
 			apiError(w, http.StatusForbidden, "the admin panel is for members of the "+a.Cfg.Str("ADMIN_GROUP")+" group")
 			return
 		}
-		if !safe && !sess.FreshAdmin(a.Cfg.Dur("ADMIN_MAX_AUTH_AGE")) {
+		if !safe && !sess.FreshAdmin(config.AdminMaxAuthAge) {
 			writeJSONStatus(w, http.StatusUnauthorized, apiErr{Error: "admin actions need a recent sign-in", Login: "/login?prompt=login", Reauth: true})
 			return
 		}
@@ -98,7 +98,7 @@ func (a *Admin) apiSession(w http.ResponseWriter, r *http.Request) {
 		out.SignedIn, out.Username, out.Admin, out.Emergency = true, sess.Username, sess.IsAdmin, sess.Emergency
 		out.CSRF = sess.Web.CSRF
 		if sess.IsAdmin {
-			t := sess.Web.AuthTime.Add(a.Cfg.Dur("ADMIN_MAX_AUTH_AGE"))
+			t := sess.Web.AuthTime.Add(config.AdminMaxAuthAge)
 			out.FreshUntil = &t
 		}
 	}

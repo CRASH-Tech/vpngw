@@ -398,13 +398,13 @@ func (a *Admin) apiUser(w http.ResponseWriter, r *http.Request) {
 			}
 			l.Default = def
 			widened := map[string]int{}
-			if routes, ok := policy.WidenTo(p.Routes(), a.Cfg.Int("ANYCONNECT_ROUTE_LIMIT"), 3000); ok {
+			if routes, ok := policy.WidenTo(p.Routes(), config.AnyConnectRouteLimit, 3000); ok {
 				widened[config.AnyConnect] = len(routes)
 			}
-			if routes, ok := policy.Widen(p.Routes(), a.Cfg.Int("OPENVPN_ROUTE_LIMIT")); ok {
+			if routes, ok := policy.Widen(p.Routes(), config.OpenVPNRouteLimit); ok {
 				widened[config.OpenVPN] = len(routes)
 			}
-			if ts, ok := policy.Widen(p.Allow, a.Cfg.Int("IKEV2_ROUTE_LIMIT")); ok {
+			if ts, ok := policy.Widen(p.Allow, config.IKEv2RouteLimit); ok {
 				widened[config.IKEv2] = len(ts)
 			}
 			if len(widened) > 0 {

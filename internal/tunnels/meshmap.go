@@ -51,24 +51,15 @@ type MapNode struct {
 	Pos       *MapPos     `json:"pos,omitempty"` // saved position
 	// Where it is: how other nodes reach it (its endpoints), the address
 	// it is seen from (by its neighbours, or its endpoint's name resolved
-	// here) and that address's country, or the one set there by hand.
-	Public     []string `json:"public,omitempty"`
-	Seen       string   `json:"seen,omitempty"`
-	Country    string   `json:"cc,omitempty"`
-	CountrySet bool     `json:"cc_set,omitempty"`
+	// here) and that address's country.
+	Public  []string `json:"public,omitempty"`
+	Seen    string   `json:"seen,omitempty"`
+	Country string   `json:"cc,omitempty"`
 	// What is behind it besides its exports: its VPN client ranges, its
 	// routed hosts, and the sources it takes untranslated.
 	Pools   []string `json:"pools,omitempty"`
 	Transit []string `json:"transit,omitempty"`
 	Routed  []string `json:"routed,omitempty"`
-	// Its uplink's capacity, bit/s (TUNNEL_BANDWIDTH there); nil: not known.
-	Bandwidth *MapBandwidth `json:"bw,omitempty"`
-}
-
-// MapBandwidth is an uplink's capacity in bit/s; 0: not known.
-type MapBandwidth struct {
-	Down uint64 `json:"down"`
-	Up   uint64 `json:"up"`
 }
 
 // MapExport is a network a node offers and what it is for this node.
@@ -89,14 +80,10 @@ type MapLink struct {
 	RTT   float64 `json:"rtt,omitempty"` // ms
 	Loss  float64 `json:"loss,omitempty"`
 	MTU   int     `json:"mtu,omitempty"`
-	Rate  float64 `json:"rate"` // bytes/s, both directions
-	AB    float64 `json:"ab"`   // bytes/s from A to B
-	BA    float64 `json:"ba"`   // bytes/s from B to A
-	// The capacity each way, bit/s: the sender's uplink up against the
-	// receiver's down, as far as they are known (0: not known).
-	CapAB uint64 `json:"cap_ab,omitempty"`
-	CapBA uint64 `json:"cap_ba,omitempty"`
-	Own   bool   `json:"own,omitempty"` // a link of this node (live values)
+	Rate  float64 `json:"rate"`          // bytes/s, both directions
+	AB    float64 `json:"ab"`            // bytes/s from A to B
+	BA    float64 `json:"ba"`            // bytes/s from B to A
+	Own   bool    `json:"own,omitempty"` // a link of this node (live values)
 	// Auto: made by itself (TUNNEL_AUTO_LINKS); one that has not come up
 	// since the node started is left out: traffic goes another way.
 	Auto bool `json:"auto,omitempty"`
@@ -214,22 +201,10 @@ func (m *Manager) Map() MeshMap {
 		}
 		n.Public = slices.Clone(s.Public)
 		n.Pools, n.Transit, n.Routed = prefixStrings(s.Sources.Pools), prefixStrings(s.Sources.Transit), prefixStrings(s.Sources.Routed)
-		if bw := s.About.Bandwidth; bw.Down > 0 || bw.Up > 0 {
-			n.Bandwidth = &MapBandwidth{Down: bw.Down, Up: bw.Up}
-		}
 		n.Seen = m.seenFrom(s, nodes, peers)
-		n.Country, n.CountrySet = s.About.Country, s.About.Country != ""
-		if n.Country == "" {
-			n.Country = m.Geo.CountryOf(n.Seen)
-		}
+		n.Country = m.Geo.CountryOf(n.Seen)
 		mm.Nodes = append(mm.Nodes, n)
 	}
-	bwOf := map[string]mesh.Bandwidth{}
-	for _, s := range nodes {
-		bwOf[s.Key] = s.About.Bandwidth
-	}
-	capOf := func(from, to string) uint64 { return capacity(bwOf[from].Up, bwOf[to].Down) }
-
 	// Links: this node's own ones live (down ones too), the others as their
 	// ends tell (one report per link; the lower key's when both tell).
 	seen := map[string]bool{}
@@ -262,7 +237,6 @@ func (m *Manager) Map() MeshMap {
 		} else {
 			l.AB, l.BA = in, out
 		}
-		l.CapAB, l.CapBA = capOf(a, b), capOf(b, a)
 		mm.Links = append(mm.Links, l)
 	}
 	reported := map[string]mesh.NodeLink{}
@@ -302,7 +276,6 @@ func (m *Manager) Map() MeshMap {
 			l.State = mesh.StateUp
 		}
 		l.Rate, l.AB, l.BA = rates[id][0], rates[id][1], rates[id][2]
-		l.CapAB, l.CapBA = capOf(a, b), capOf(b, a)
 		mm.Links = append(mm.Links, l)
 	}
 	return mm
@@ -361,18 +334,6 @@ func exportRole(s mesh.NodeStatus, p netip.Prefix, exits []Exit) MapExport {
 		e.Role = "active"
 	}
 	return e
-}
-
-// capacity is what a link carries one way: the sender's up against the
-// receiver's down; one known is enough, none is 0.
-func capacity(up, down uint64) uint64 {
-	switch {
-	case up == 0:
-		return down
-	case down == 0:
-		return up
-	}
-	return min(up, down)
 }
 
 // seenFrom is the address node s is seen from: its own neighbours tell

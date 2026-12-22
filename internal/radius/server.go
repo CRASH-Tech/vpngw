@@ -289,7 +289,7 @@ func (s *Server) addSessionAttrs(resp *radius.Packet, sess *core.Session, proto 
 		}
 		// Routes travel as Framed-Route attributes of one RADIUS packet
 		// (4096 bytes); keep them within 3000.
-		routes, widened := policy.WidenTo(prof.Routes(), s.Core.Cfg.Int("ANYCONNECT_ROUTE_LIMIT"), 3000)
+		routes, widened := policy.WidenTo(prof.Routes(), config.AnyConnectRouteLimit, 3000)
 		if widened {
 			slog.Warn("AnyConnect route limit exceeded, routes widened", "profile", prof.ID, "routes", len(prof.Routes()), "limit", len(routes))
 		}

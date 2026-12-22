@@ -8,15 +8,16 @@ import (
 // Limiter blocks keys (logins, IPs) after too many failures in a window.
 type Limiter struct {
 	mu       sync.Mutex
-	limit    func() int
-	window   func() time.Duration
-	block    func() time.Duration
+	limit    int
+	window   time.Duration
+	block    time.Duration
 	failures map[string][]time.Time
 	blocked  map[string]time.Time
 }
 
-// NewLimiter creates a limiter with dynamic settings.
-func NewLimiter(limit func() int, window, block func() time.Duration) *Limiter {
+// NewLimiter creates a limiter: limit failures within window block a key
+// for block.
+func NewLimiter(limit int, window, block time.Duration) *Limiter {
 	return &Limiter{limit: limit, window: window, block: block, failures: map[string][]time.Time{}, blocked: map[string]time.Time{}}
 }
 
@@ -40,7 +41,7 @@ func (l *Limiter) Fail(key string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := time.Now()
-	cutoff := now.Add(-l.window())
+	cutoff := now.Add(-l.window)
 	f := l.failures[key][:0]
 	for _, t := range l.failures[key] {
 		if t.After(cutoff) {
@@ -49,8 +50,8 @@ func (l *Limiter) Fail(key string) bool {
 	}
 	f = append(f, now)
 	l.failures[key] = f
-	if len(f) >= l.limit() {
-		l.blocked[key] = now.Add(l.block())
+	if len(f) >= l.limit {
+		l.blocked[key] = now.Add(l.block)
 		delete(l.failures, key)
 		return true
 	}
@@ -91,7 +92,7 @@ func (l *Limiter) GC() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := time.Now()
-	cutoff := now.Add(-l.window())
+	cutoff := now.Add(-l.window)
 	for k, f := range l.failures {
 		if len(f) == 0 || f[len(f)-1].Before(cutoff) {
 			delete(l.failures, k)

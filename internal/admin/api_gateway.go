@@ -120,7 +120,7 @@ func (a *Admin) services(ctx context.Context) Services {
 		i := a.TLS.Info()
 		file := a.Cfg.Str("TLS_CERT_FILE")
 		if file == "" {
-			file = a.Cfg.Str("DATA_DIR") + "/tls/tls.crt"
+			file = config.DataDir + "/tls/tls.crt"
 		}
 		out.Certificate = &serviceCert{Source: i.Source, Subject: i.Subject, Names: nonNil(i.DNSNames), Issuer: i.Issuer,
 			NotBefore: i.NotBefore, NotAfter: i.NotAfter, Fingerprint: i.Fingerprint, Error: i.Error, Uncovered: nonNil(a.TLS.Uncovered()), File: file}
@@ -345,14 +345,8 @@ func (a *Admin) autoValue(key string) (string, bool) {
 		}
 	case "NODE_NAME":
 		return a.Cfg.SiteName() + ": the first label of VPN_HOSTNAME", true
-	case "IKEV2_LOCAL_ID":
-		if a.Hooks.IKEIdentity != nil && a.Cfg.Str(key) == "auto" {
-			if id := a.Hooks.IKEIdentity(); id != "" {
-				return id + ": a name of the certificate", true
-			}
-		}
 	case "MASTER_KEY":
-		return "generated in DATA_DIR/master.key", true
+		return "generated in " + config.DataDir + "/master.key", true
 	}
 	return "", false
 }

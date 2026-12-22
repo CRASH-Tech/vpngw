@@ -30,33 +30,22 @@ func (d *Def) Section() string {
 
 var titles = map[string]string{
 	"VPN_HOSTNAME": "VPN hostname", "VPN_ENDPOINTS": "Extra VPN addresses", "PORTAL_HOSTNAME": "Portal hostname",
-	"NODE_NAME": "Node name", "NODE_COUNTRY": "Country", "GEOIP_DB": "Country database", "PORTAL_PORT": "Portal port", "PORTAL_HTTP_LISTEN": "Plain HTTP listener",
-	"DATA_DIR": "Data directory", "CLIENTS_DIR": "Client installers directory", "LOG_LEVEL": "Log level",
-	"DEV_MODE": "Development mode",
+	"NODE_NAME": "Node name", "GEOIP_DB": "Country database", "PORTAL_PORT": "Portal port", "PORTAL_HTTP_LISTEN": "Plain HTTP listener", "LOG_LEVEL": "Log level",
 
 	"OIDC_ISSUER": "Issuer URL", "OIDC_CLIENT_ID": "Client ID", "OIDC_CLIENT_SECRET": "Client secret",
-	"OIDC_ID_TOKEN_DECRYPTION_KEY": "ID token decryption key", "OIDC_SCOPES_EXTRA": "Extra scopes",
-	"OIDC_USERNAME_CLAIM": "Username claim", "OIDC_GROUPS_CLAIM": "Groups claim", "OIDC_ROUTES_CLAIM": "Routes claim",
-	"OIDC_REVALIDATE_INTERVAL": "Revalidation interval", "OIDC_GRACE_PERIOD": "Grace period during an outage",
-	"OIDC_MAX_CONCURRENCY": "Parallel requests", "OIDC_INTROSPECTION": "Token introspection", "OIDC_LOGOUT": "Sign-out",
-	"ADMIN_GROUP": "Admin group", "ADMIN_MAX_AUTH_AGE": "Admin sign-in age",
+	"ADMIN_GROUP": "Admin group",
 
-	"EMERGENCY_USER": "Username", "EMERGENCY_PASS": "Password", "EMERGENCY_ROUTES": "Networks",
-	"EMERGENCY_GATEWAY": "Internet exit", "EMERGENCY_DOMAINS": "Domains through the exit",
+	"EMERGENCY_USER": "Username", "EMERGENCY_PASS": "Password",
 
 	"VPN_POOLS": "Client address pools", "VPN_DOMAIN_POOL": "Domain address pool", "VPN_DNS": "DNS servers",
-	"VPN_DNS_DOMAIN": "DNS search domain", "VPN_FULL_TUNNEL_DNS": "DNS for full tunnel", "CLIENT_TO_CLIENT": "Client to client",
-	"DOCKER_COMPAT": "Docker compatibility", "SESSION_LIMIT": "Sessions per user",
-	"ANYCONNECT_ROUTE_LIMIT": "AnyConnect route limit", "OPENVPN_ROUTE_LIMIT": "OpenVPN route limit",
-	"IKEV2_ROUTE_LIMIT": "IKEv2 traffic selector limit",
+	"VPN_DNS_DOMAIN": "DNS search domain", "CLIENT_TO_CLIENT": "Client to client", "SESSION_LIMIT": "Sessions per user",
 
 	"ENABLE_ANYCONNECT": "AnyConnect", "ENABLE_OPENVPN": "OpenVPN", "ENABLE_IKEV2": "IKEv2",
-	"OPENVPN_PORT": "OpenVPN port", "OPENVPN_PROTO": "OpenVPN transport", "OPENVPN_MTU": "OpenVPN MTU",
-	"IKEV2_LOCAL_ID": "IKEv2 server identity", "IKEV2_KERNEL_LIBIPSEC": "IKEv2 userspace IPsec",
+	"OPENVPN_PORT": "OpenVPN port", "OPENVPN_PROTO": "OpenVPN transport",
 
 	"TUNNEL_PRIVATE_KEY": "Node key", "TUNNEL_ADDRESS": "Overlay address", "TUNNEL_EXPORTS": "Exported networks",
 	"TUNNEL_EXPORT_ACL": "Who may use the exports", "ROUTED_SOURCES": "Routed sources", "TUNNEL_LISTEN": "Listen addresses",
-	"TUNNEL_PUBLIC_ENDPOINTS": "Public addresses", "TUNNEL_TRANSPORT": "Default transport", "TUNNEL_AUTO_LINKS": "Link with every node", "TUNNEL_BANDWIDTH": "Uplink capacity", "TUNNEL_JOIN": "Join string",
+	"TUNNEL_PUBLIC_ENDPOINTS": "Public addresses", "TUNNEL_TRANSPORT": "Default transport", "TUNNEL_AUTO_LINKS": "Link with every node", "TUNNEL_JOIN": "Join string",
 	"TUNNEL_PSK": "Default pre-shared key", "TUNNEL_MTU": "Link MTU", "TUNNEL_DEAD_AFTER": "Link timeout",
 	"TUNNEL_TLS_INSECURE": "Accept self-signed peers", "TUNNEL_TRANSIT_SOURCES": "Routed hosts",
 	"TUNNEL_LOCAL_NETWORKS": "Local networks", "TUNNEL_TRANSIT_GATEWAY": "Internet exit of routed hosts",
@@ -65,10 +54,9 @@ var titles = map[string]string{
 	"TUNNEL_FAILBACK_HOLD": "Failback hold", "TUNNEL_LOG_CONNECTIONS": "Log connections",
 
 	"TLS_CERT_FILE": "Certificate file", "TLS_KEY_FILE": "Key file", "ACME_ENABLED": "Let's Encrypt",
-	"ACME_EMAIL": "Let's Encrypt email", "ACME_STAGING": "Let's Encrypt staging",
+	"ACME_EMAIL": "Let's Encrypt email",
 
-	"MASTER_KEY": "Master key", "AUTH_FAIL_LIMIT": "Failed logins before a block", "AUTH_FAIL_WINDOW": "Failed login window",
-	"AUTH_BLOCK_DURATION": "Block duration", "AUDIT_RETENTION_DAYS": "Journal retention, days",
+	"MASTER_KEY":               "Master key",
 	"METRICS_ALLOWED_NETWORKS": "Metrics networks", "TRUSTED_PROXIES": "Trusted proxies", "METRICS_TOKEN": "Metrics token",
 }
 
@@ -85,8 +73,6 @@ var choices = map[string][]string{
 	"LOG_LEVEL":        {"debug", "info", "warn", "error"},
 	"OPENVPN_PROTO":    {"udp", "tcp"},
 	"TUNNEL_TRANSPORT": {"udp", "aead", "tls"},
-	"OIDC_LOGOUT":      {"app", "idp"},
-	"ACME_ENABLED":     {"auto", "true", "false"},
 }
 
 // Choices are the values the setting takes, when it is one of a few.
@@ -96,7 +82,7 @@ func (d *Def) Choices() []string { return choices[d.Key] }
 // their part (a VPN daemon, the mesh node) when changed in the panel
 // (cmd/vpngw: Config.OnChange); the other Restart settings need the whole
 // gateway restarted.
-var liveRestart = map[string]bool{"OPENVPN_PORT": true, "OPENVPN_PROTO": true, "OPENVPN_MTU": true, "IKEV2_KERNEL_LIBIPSEC": true}
+var liveRestart = map[string]bool{"OPENVPN_PORT": true, "OPENVPN_PROTO": true}
 
 // GatewayRestart reports whether a change takes effect only after the
 // gateway restarts.

@@ -12,7 +12,7 @@ import { session } from '@/api/session'
 import { ago, brate, bytes, ms, pct, plural, proto } from '@/lib/format'
 import { countryName, flag } from '@/lib/geo'
 import { useStream } from '@/lib/live'
-import { contains, load, networks } from '@/lib/meshmap'
+import { contains, networks } from '@/lib/meshmap'
 import { notify } from '@/lib/notify'
 
 // The map: the mesh as this node sees it, live. Nodes, links, networks and
@@ -208,20 +208,18 @@ const netVia = computed(() =>
     .map((x) => (!x.node.reachable ? `${x.node.name} (unreachable)` : x.node.hops === 1 ? `${x.node.name} (direct link)` : [self.value?.name, ...(x.node.path ?? [])].join(' → '))),
 )
 // Where the countries come from, credited when one is shown.
-const anyFlag = computed(() => !!m.value?.nodes.some((n) => n.cc && !n.cc_set) || !!sessions.value?.some((s) => s.cc))
-// A link each way: from, to, traffic, capacity and load.
+const anyFlag = computed(() => !!m.value?.nodes.some((n) => n.cc) || !!sessions.value?.some((s) => s.cc))
+// A link each way: from, to, traffic.
 const linkDirs = computed(() => {
   const l = selLink.value
   if (!l) return []
   const a = node(l.a)?.name ?? '?'
   const b = node(l.b)?.name ?? '?'
   return [
-    { from: a, to: b, rate: l.ab ?? 0, cap: l.cap_ab, load: load(l.ab ?? 0, l.cap_ab) },
-    { from: b, to: a, rate: l.ba ?? 0, cap: l.cap_ba, load: load(l.ba ?? 0, l.cap_ba) },
+    { from: a, to: b, rate: l.ab ?? 0 },
+    { from: b, to: a, rate: l.ba ?? 0 },
   ]
 })
-const loadText = (x: number | null) => (x == null ? '' : `${Math.round(x * 100)}%`)
-const loadChip = (x: number | null) => (x == null ? '' : x >= 0.9 ? 'bad' : x >= 0.7 ? 'warn' : 'ok')
 // The networks of the mesh a user may reach, and the rest of what they may.
 const userNets = computed(() => {
   const u = selUser.value
@@ -285,7 +283,7 @@ const upCount = computed(() => m.value?.nodes.filter((n) => n.self || n.reachabl
             <dt class="text-slate-500">Country</dt>
             <dd>
               <span class="flag">{{ flag(selNode.cc) }}</span> {{ countryName(selNode.cc) }}
-              <span class="text-xs text-slate-500">{{ selNode.cc_set ? '(NODE_COUNTRY)' : '(from its address)' }}</span>
+              <span class="text-xs text-slate-500">(from its address)</span>
             </dd>
           </template>
           <dt class="text-slate-500">Seen from</dt>
@@ -297,10 +295,6 @@ const upCount = computed(() => m.value?.nodes.filter((n) => n.self || n.reachabl
             </template>
             <template v-else>—</template>
           </dd>
-          <template v-if="selNode.bw">
-            <dt class="text-slate-500">Uplink</dt>
-            <dd>↓ {{ brate(selNode.bw.down / 8) }} · ↑ {{ brate(selNode.bw.up / 8) }}</dd>
-          </template>
           <dt class="text-slate-500">Overlay address</dt>
           <dd class="font-mono text-xs">{{ selNode.addr || '—' }}</dd>
           <template v-if="selNode.iface">
@@ -378,16 +372,7 @@ const upCount = computed(() => m.value?.nodes.filter((n) => n.self || n.reachabl
           </template>
           <template v-for="x in linkDirs" :key="x.from">
             <dt class="text-slate-500">{{ x.from }} → {{ x.to }}</dt>
-            <dd>
-              {{ brate(x.rate) }}
-              <template v-if="x.cap">
-                of {{ brate(x.cap / 8) }} <StateChip :state="loadChip(x.load)">{{ loadText(x.load) }}</StateChip>
-              </template>
-            </dd>
-          </template>
-          <template v-if="!selLink.cap_ab && !selLink.cap_ba">
-            <dt class="text-slate-500">Capacity</dt>
-            <dd class="text-xs text-slate-500">not known: TUNNEL_BANDWIDTH on either node gives it</dd>
+            <dd>{{ brate(x.rate) }}</dd>
           </template>
           <dt class="text-slate-500">Values</dt>
           <dd>{{ selLink.own ? 'live (a link of this node)' : "from the nodes' records (every 30 s)" }}</dd>

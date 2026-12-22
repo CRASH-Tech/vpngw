@@ -117,7 +117,7 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	if authTime.IsZero() || req.Prompt == "login" {
 		authTime = time.Now()
 	}
-	if err := s.startSession(w, res.User.ID, false, authTime, tok.IDToken); err != nil {
+	if err := s.startSession(w, res.User.ID, false, authTime); err != nil {
 		loginError(w, r, "The session could not be created: "+err.Error())
 		return
 	}
@@ -155,7 +155,7 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	lim.Success(key)
-	if err := s.startSession(w, 0, true, time.Now(), ""); err != nil {
+	if err := s.startSession(w, 0, true, time.Now()); err != nil {
 		jsonError(w, http.StatusInternalServerError, "The session could not be created: "+err.Error())
 		return
 	}
@@ -172,16 +172,6 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	_ = s.Store.DeleteWebSession(sess.Web.ID)
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Path: "/", MaxAge: -1, Secure: true, HttpOnly: true})
 	s.Core.Audit("info", "portal.logout", sess.Username, sess.Username, "", ClientIP(r), "signed out of the portal")
-	if !sess.Emergency && s.Cfg.Str("OIDC_LOGOUT") == "idp" && len(sess.Web.IDToken) > 0 {
-		// RP-initiated logout; the IdP returns to the sign-in page if it
-		// supports post_logout_redirect_uri.
-		if raw, err := s.Core.Box.Open(sess.Web.IDToken, "idtoken:"+sess.Web.ID); err == nil {
-			if u := s.OIDC.EndSessionURL(r.Context(), s.Cfg.PortalURL()+"/login?signed_out=1", string(raw)); u != "" {
-				http.Redirect(w, r, u, http.StatusSeeOther)
-				return
-			}
-		}
-	}
 	if !sess.Emergency {
 		http.SetCookie(w, &http.Cookie{Name: signedOutCookie, Value: "1", Path: "/", MaxAge: 7 * 24 * 3600,
 			Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})

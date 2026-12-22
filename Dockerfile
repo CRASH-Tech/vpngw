@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
-# VPN client installers for the portal (CLIENTS_DIR): CLIENTS=true copies
-# the clients/ directory (info.txt and the installers it lists); false
-# builds without them and the portal shows no client downloads.
+# VPN client installers for the portal (/usr/share/vpngw/clients):
+# CLIENTS=true copies the clients/ directory (info.txt and the installers it
+# lists); false builds without them and the portal shows no client downloads.
 FROM debian:13-slim AS clients
 ARG CLIENTS=false
 COPY clients /src
@@ -43,7 +43,6 @@ RUN apt-get update \
  && rm -f /etc/ssl/private/ssl-cert-snakeoil.key /etc/ssl/certs/ssl-cert-snakeoil.pem
 COPY --from=clients /out /usr/share/vpngw/clients
 COPY --from=build /out/vpngw /usr/local/bin/vpngw
-ENV DATA_DIR=/data
 VOLUME ["/data"]
 EXPOSE 80/tcp 443/tcp 443/udp 1194/udp 500/udp 4500/udp
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s CMD ["/usr/local/bin/vpngw", "healthcheck"]

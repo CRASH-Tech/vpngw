@@ -134,7 +134,7 @@ async function unblock(key: string) {
         </tbody>
       </table>
       <p class="p-4 pt-2 text-xs text-slate-500">
-        An address (or a user at an address) is blocked after AUTH_FAIL_LIMIT failed logins within AUTH_FAIL_WINDOW, for AUTH_BLOCK_DURATION.
+        An address (or a user at an address) is blocked after 10 failed logins within 5 minutes, for 15 minutes.
         <RouterLink :to="{ name: 'settings', query: { tab: 'security' } }" class="underline">Settings</RouterLink>
       </p>
     </section>
