@@ -667,8 +667,10 @@ from CI for every version tag as `oci://ghcr.io/crash-tech/charts/vpngw`
 `make image` pushed as `crashntech/vpngw:vX.Y.Z`, then the tag: the job
 publishes nothing without that image. Also used from the repository
 (`helm install vpngw deploy/k8s/vpngw`). The chart's `appVersion` is the release of the
-image it is made for (v0.1.0, 2026-12-22, the first with the chart; now
-v0.2.0, 2026-12-22, with the countries and the detailed map).
+image it is made for (v0.1.0, 2026-12-22, the first with the chart; v0.2.0,
+2026-12-22, with the countries and the detailed map; now v0.2.1,
+2026-12-22, Go 1.27.5 and the dependencies with security fixes, the first
+chart in the registry).
 
 - [x] H1 Chart `deploy/k8s/vpngw`: the same objects as K1 (Deployment with
       one replica, `Recreate`, privileged, `enableServiceLinks: false`,
