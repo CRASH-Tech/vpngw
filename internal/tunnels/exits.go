@@ -339,6 +339,7 @@ type ExitNode struct {
 	Up      bool
 	Settled bool
 	Hop     bool // an interface or next hop of this host
+	Backup  bool // it offers the network as a backup
 }
 
 // Exits describes the destinations under the gateway rules.
@@ -368,7 +369,7 @@ func (p *Planner) Exits() []Exit {
 		}
 		for _, n := range h.Order {
 			c := byName[strings.ToLower(n)]
-			e.Candidates = append(e.Candidates, ExitNode{Name: n, Self: c.Self, Up: c.Up, Settled: c.Settled, Hop: hops[strings.ToLower(n)]})
+			e.Candidates = append(e.Candidates, ExitNode{Name: n, Self: c.Self, Up: c.Up, Settled: c.Settled, Hop: hops[strings.ToLower(n)], Backup: c.Backup})
 		}
 		out = append(out, e)
 	}

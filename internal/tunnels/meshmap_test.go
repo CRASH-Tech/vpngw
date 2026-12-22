@@ -25,8 +25,8 @@ func TestMeshMap(t *testing.T) {
 			{Name: "SITE2", Key: k2, Iface: "gp-site2", Reachable: true, Hops: 2, Path: []string{"SITE1", "SITE2"}, Updated: upd,
 				Exports: []netip.Prefix{pfx("10.90.0.0/24"), pfx("10.91.0.0/24"), pfx("10.200.0.0/24")},
 				Links:   []mesh.NodeLink{{Key: k1, State: "degraded", RTT: 30 * time.Millisecond}}},
-			{Name: "SITE3", Key: k3, Iface: "gp-site3", Reachable: true, Hops: 2, Exports: []netip.Prefix{pfx("10.203.0.0/24"), pfx("10.200.0.0/24")},
-				Backup: []netip.Prefix{pfx("10.200.0.0/24")}},
+			{Name: "SITE3", Key: k3, Iface: "gp-site3", Reachable: true, Hops: 2, Exports: []netip.Prefix{pfx("10.203.0.0/24"), pfx("10.200.0.0/24"), pfx("10.201.0.0/24")},
+				Backup: []netip.Prefix{pfx("10.200.0.0/24"), pfx("10.201.0.0/24")}},
 		}
 	}
 	if err := m.SavePositions(map[string]MapPos{k1: {X: 10, Y: 20}}); err != nil {
@@ -44,7 +44,8 @@ func TestMeshMap(t *testing.T) {
 	}
 	want := map[string]string{
 		"vpn 10.1.0.0/16":     "here",
-		"SITE1 10.201.0.0/24": "active",
+		"SITE1 10.201.0.0/24": "active", // SITE3 offers it as a backup only
+		"SITE3 10.201.0.0/24": "backup",
 		"SITE1 10.90.0.0/24":  "backup", // failover SITE2 then SITE1
 		"SITE2 10.90.0.0/24":  "active",
 		"SITE2 10.91.0.0/24":  "rule", // denied

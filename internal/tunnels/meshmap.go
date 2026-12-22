@@ -315,12 +315,18 @@ func exportRole(s mesh.NodeStatus, p netip.Prefix, exits []Exit) MapExport {
 	}
 	c := ex.Candidates[idx]
 	earlierUp := slices.ContainsFunc(ex.Candidates[:idx], func(o ExitNode) bool { return o.Up })
+	peers := 0 // candidates offering it as this one does (both backups or neither)
+	for _, o := range ex.Candidates {
+		if o.Backup == c.Backup {
+			peers++
+		}
+	}
 	switch {
 	case !c.Up:
 		e.Role = "down"
-	case slices.Contains(s.Backup, p) && earlierUp:
+	case c.Backup && earlierUp:
 		e.Role = "backup" // offered as a backup: others carry it
-	case ex.Mode == "balance" || ex.Mode == "" && len(ex.Candidates) > 1 && !ex.Hop.Host:
+	case ex.Mode == "balance" || ex.Mode == "" && peers > 1 && !ex.Hop.Host:
 		e.Role = "balance"
 	default:
 		e.Role = "backup"
