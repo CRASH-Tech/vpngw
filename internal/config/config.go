@@ -61,7 +61,7 @@ var Defs = []Def{
 	{Key: "PORTAL_HOSTNAME", Required: true, Group: "General", Restart: true, Help: "Name of the portal and admin panel."},
 	{Key: "NODE_NAME", Group: "General", Help: "Name of this gateway shown in the panel and to other sites. Empty: VPN_HOSTNAME."},
 	{Key: "NODE_COUNTRY", Group: "General", Help: "Country of this node on the map, two letters (LV, DE). Empty: from its public address."},
-	{Key: "GEOIP_DB", Group: "General", Help: "Countries of addresses on the map: an mmdb file of one's own (DB-IP or MaxMind country or city), off for none. Empty: DB-IP's free country database, downloaded monthly into DATA_DIR/geoip."},
+	{Key: "GEOIP_DB", Group: "General", Help: "Countries of addresses on the map: an mmdb file of one's own (DB-IP or MaxMind country or city) or an https URL to download one from monthly, off for none. Empty: DB-IP's free country database, downloaded monthly into DATA_DIR/geoip (from a mirror when DB-IP is out of reach)."},
 	{Key: "PORTAL_PORT", Default: "8443", Kind: Int, Group: "General", Restart: true, Help: "Portal port when it does not share 443 with AnyConnect."},
 	{Key: "PORTAL_HTTP_LISTEN", Group: "General", Restart: true, Help: "Plain HTTP portal for a proxy that terminates TLS (a Kubernetes Ingress), e.g. :8080. The portal's address is then https://PORTAL_HOSTNAME. Empty: off."},
 	{Key: "DATA_DIR", Default: "/data", Group: "General", Restart: true, Help: "State directory."},

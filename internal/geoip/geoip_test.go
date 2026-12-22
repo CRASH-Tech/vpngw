@@ -193,7 +193,7 @@ func TestCountryFromFile(t *testing.T) {
 
 func TestDownload(t *testing.T) {
 	now := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
-	file := gz(mmdb(t, testDB, now.AddDate(0, 0, -30)))
+	file := gz(mmdb(t, testDB, now))
 	var hits atomic.Int32
 	var current atomic.Bool // this month's file is out
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -205,9 +205,10 @@ func TestDownload(t *testing.T) {
 		http.NotFound(w, r)
 	}))
 	defer srv.Close()
-	old := URL
+	old, oldMirror := URL, MirrorURL
 	URL = func(m string) string { return srv.URL + "/" + m }
-	defer func() { URL = old }()
+	MirrorURL = srv.URL + "/mirror"
+	defer func() { URL, MirrorURL = old, oldMirror }()
 
 	dir := t.TempDir()
 	var journal []string
@@ -216,7 +217,7 @@ func TestDownload(t *testing.T) {
 	if wait := d.Use(context.Background(), ""); wait != maxAge {
 		t.Errorf("renew after %v", wait)
 	}
-	if st := d.Status(); st.Source != SourceDBIP || st.Error != "" || d.Country(at("8.8.8.8")) != "US" {
+	if st := d.Status(); st.Source != SourceDBIP || st.Error != "" || st.From != srv.URL+"/2026-11" || d.Country(at("8.8.8.8")) != "US" {
 		t.Fatalf("after the download: %+v", st)
 	}
 	if hits.Load() != 2 {
@@ -230,7 +231,7 @@ func TestDownload(t *testing.T) {
 	if wait := d2.Use(context.Background(), ""); wait <= 0 || wait > maxAge {
 		t.Errorf("fresh file: renew after %v", wait)
 	}
-	if hits.Load() != 2 || d2.Country(at("81.198.1.1")) != "LV" {
+	if hits.Load() != 2 || d2.Country(at("81.198.1.1")) != "LV" || d2.Status().From != srv.URL+"/2026-11" {
 		t.Errorf("fresh file: %d requests, %q", hits.Load(), d2.Country(at("81.198.1.1")))
 	}
 	// Old: downloaded again; this month's is out now.
@@ -283,5 +284,84 @@ func TestRealDB(t *testing.T) {
 	}
 	if got := d.Country(at("2a00:1450:4001::1")); got == "" {
 		t.Errorf("an IPv6 address: no country")
+	}
+}
+
+// DB-IP out of reach: the mirror (no gzip there), checked again daily while
+// it is old; an older database never replaces a newer one.
+func TestMirror(t *testing.T) {
+	now := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	mirror := mmdb(t, testDB, now.AddDate(0, -6, 0))
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write(mirror)
+	}))
+	defer srv.Close()
+	old, oldMirror := URL, MirrorURL
+	URL = func(m string) string { return "http://127.0.0.1:1/" + m } // refused
+	MirrorURL = srv.URL + "/mirror"
+	defer func() { URL, MirrorURL = old, oldMirror }()
+
+	dir := t.TempDir()
+	d := &DB{Dir: dir, now: func() time.Time { return now }}
+	if wait := d.Use(context.Background(), ""); wait != retry {
+		t.Errorf("an old database: look again after %v", wait)
+	}
+	if st := d.Status(); st.From != MirrorURL || st.Error != "" || d.Country(at("8.8.8.8")) != "US" || hits.Load() != 1 {
+		t.Fatalf("from the mirror: %+v, %d requests", d.Status(), hits.Load())
+	}
+	// The next day: DB-IP first again, then the mirror.
+	d.now = func() time.Time { return now.Add(25 * time.Hour) }
+	if err := os.Chtimes(filepath.Join(dir, fileName), now, now); err != nil {
+		t.Fatal(err)
+	}
+	d.Use(context.Background(), "")
+	if hits.Load() != 2 {
+		t.Errorf("%d requests, want 2", hits.Load())
+	}
+	// A newer file there stays.
+	newer := filepath.Join(dir, fileName)
+	if err := os.WriteFile(newer, mmdb(t, map[string]string{"8.8.8.0/24": "CA"}, now), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d2 := &DB{Dir: dir, now: func() time.Time { return now.Add(40 * 24 * time.Hour) }}
+	if err := os.Chtimes(newer, now, now); err != nil {
+		t.Fatal(err)
+	}
+	if wait := d2.Use(context.Background(), ""); wait != retry {
+		t.Errorf("refused: retry after %v", wait)
+	}
+	if st := d2.Status(); !strings.Contains(st.Error, "older") || d2.Country(at("8.8.8.8")) != "CA" {
+		t.Errorf("an older download replaced a newer file: %+v %q", st, d2.Country(at("8.8.8.8")))
+	}
+}
+
+// GEOIP_DB as a URL: downloaded from there; another URL downloads again.
+func TestOwnURL(t *testing.T) {
+	now := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cc := strings.TrimPrefix(r.URL.Path, "/")
+		_, _ = w.Write(gz(mmdb(t, map[string]string{"8.8.8.0/24": cc}, now)))
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	d := &DB{Dir: dir, now: func() time.Time { return now }}
+	if wait := d.Use(context.Background(), srv.URL+"/DE"); wait != maxAge {
+		t.Errorf("renew after %v", wait)
+	}
+	if st := d.Status(); st.Source != SourceURL || st.From != srv.URL+"/DE" || d.Country(at("8.8.8.8")) != "DE" {
+		t.Fatalf("%+v %q", st, d.Country(at("8.8.8.8")))
+	}
+	d.Use(context.Background(), srv.URL+"/FR")
+	if d.Country(at("8.8.8.8")) != "FR" {
+		t.Errorf("another URL: %q", d.Country(at("8.8.8.8")))
+	}
+	// A new node with the same setting opens the file there.
+	d2 := &DB{Dir: dir, now: func() time.Time { return now }}
+	srv.Close()
+	d2.Use(context.Background(), srv.URL+"/FR")
+	if d2.Country(at("8.8.8.8")) != "FR" {
+		t.Errorf("kept file: %q (%+v)", d2.Country(at("8.8.8.8")), d2.Status())
 	}
 }

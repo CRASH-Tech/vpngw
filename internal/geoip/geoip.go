@@ -1,9 +1,11 @@
 // Package geoip tells the country of an address from an mmdb database:
 // DB-IP's free IP to Country Lite, downloaded and renewed by the node
-// itself, or a file of the operator's own (GEOIP_DB).
+// itself (from DB-IP, else from a mirror), or the operator's own file or
+// URL (GEOIP_DB).
 package geoip
 
 import (
+	"bufio"
 	"compress/gzip"
 	"context"
 	"errors"
@@ -12,6 +14,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	neturl "net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,16 +26,20 @@ import (
 
 // Sources of the database (Status.Source).
 const (
-	SourceDBIP = "db-ip" // downloaded from DB-IP
+	SourceDBIP = "db-ip" // downloaded from DB-IP or its mirror
+	SourceURL  = "url"   // downloaded from GEOIP_DB
 	SourceFile = "file"  // GEOIP_DB
 	SourceOff  = "off"
 )
 
 const (
 	fileName = "dbip-country-lite.mmdb"
+	urlName  = "url.mmdb"          // downloaded from GEOIP_DB
 	maxAge   = 35 * 24 * time.Hour // a new DB-IP file comes out monthly
-	retry    = 24 * time.Hour      // after a failed download
+	retry    = 24 * time.Hour      // after a failed download, and while the file is old
+	stale    = 60 * 24 * time.Hour // a database built this long ago is old
 	maxSize  = 64 << 20
+	fetchFor = 90 * time.Second // one download
 )
 
 // URL is DB-IP's download of a month ("2006-01"); a variable for tests.
@@ -40,10 +47,16 @@ var URL = func(month string) string {
 	return "https://download.db-ip.com/free/dbip-country-lite-" + month + ".mmdb.gz"
 }
 
+// MirrorURL is the same database on jsDelivr (npm @ip-location-db, CC BY
+// 4.0), for networks where DB-IP's own server is out of reach; it may lag
+// behind.
+var MirrorURL = "https://cdn.jsdelivr.net/npm/@ip-location-db/dbip-country-mmdb/dbip-country.mmdb"
+
 // Status is where the countries come from.
 type Status struct {
-	Source string    `json:"source"`          // db-ip, file, off
+	Source string    `json:"source"`          // db-ip, url, file, off
 	Built  time.Time `json:"built,omitzero"`  // the database's date
+	From   string    `json:"from,omitempty"`  // where it was downloaded from
 	Error  string    `json:"error,omitempty"` // why there is none, or why it is not renewed
 }
 
@@ -58,6 +71,7 @@ type DB struct {
 	r      *maxminddb.Reader
 	status Status
 	cache  map[netip.Addr]string
+	want   string // the URL the downloaded file in use is from (GEOIP_DB)
 }
 
 // Status says where the countries come from.
@@ -94,9 +108,13 @@ func (d *DB) Country(a netip.Addr) string {
 		Registered struct {
 			ISO string `maxminddb:"iso_code"`
 		} `maxminddb:"registered_country"`
+		Code string `maxminddb:"country_code"` // the mirror's layout
 	}
 	if err := r.Lookup(a).Decode(&rec); err == nil {
 		cc = rec.Country.ISO
+		if cc == "" {
+			cc = rec.Code
+		}
 		if cc == "" {
 			cc = rec.Registered.ISO
 		}
@@ -160,14 +178,17 @@ func Special(a netip.Addr) bool {
 }
 
 // Use opens the database for setting (GEOIP_DB): "" the downloaded one,
-// "off" none, else a file of one's own. It returns how long until the
-// downloaded one should be checked again (0: never).
+// "off" none, an http(s) URL one downloaded from there, else a file of
+// one's own. It returns how long until the downloaded one should be
+// checked again (0: never).
 func (d *DB) Use(ctx context.Context, setting string) time.Duration {
 	setting = strings.TrimSpace(setting)
 	switch {
 	case strings.EqualFold(setting, "off"):
 		d.swap(nil, Status{Source: SourceOff})
 		return 0
+	case strings.HasPrefix(setting, "https://") || strings.HasPrefix(setting, "http://"):
+		return d.keep(ctx, SourceURL, filepath.Join(d.Dir, urlName), []string{setting}, setting)
 	case setting != "":
 		r, err := maxminddb.Open(setting)
 		if err != nil {
@@ -177,22 +198,43 @@ func (d *DB) Use(ctx context.Context, setting string) time.Duration {
 		d.swap(r, Status{Source: SourceFile, Built: built(r)})
 		return 0
 	}
-	path := filepath.Join(d.Dir, fileName)
-	cur := d.Status()
-	if cur.Source != SourceDBIP || d.reader() == nil { // open what was downloaded before
-		if r, err := maxminddb.Open(path); err == nil {
-			d.swap(r, Status{Source: SourceDBIP, Built: built(r)})
-		} else {
-			d.swap(nil, Status{Source: SourceDBIP, Error: "not downloaded yet"})
+	now := d.clock().UTC()
+	urls := []string{URL(now.Format("2006-01")), URL(now.AddDate(0, 0, -now.Day()).Format("2006-01")), MirrorURL}
+	return d.keep(ctx, SourceDBIP, filepath.Join(d.Dir, fileName), urls, "")
+}
+
+// keep keeps the database downloaded from the first of urls that gives
+// one at path in use (for want: the setting it is for); it returns when to
+// look again.
+func (d *DB) keep(ctx context.Context, source, path string, urls []string, want string) time.Duration {
+	if cur := d.Status(); cur.Source != source || d.reader() == nil || d.want != want { // what was downloaded before
+		from, _ := os.ReadFile(path + ".from")
+		r, err := maxminddb.Open(path)
+		switch {
+		case err != nil:
+			d.swap(nil, Status{Source: source, Error: "not downloaded yet"})
+		case want != "" && string(from) != want: // from another URL
+			_ = r.Close()
+			d.swap(nil, Status{Source: source, Error: "not downloaded yet"})
+		default:
+			d.swap(r, Status{Source: source, Built: built(r), From: string(from)})
+		}
+		d.want = want
+	}
+	// A recent file is kept: a month, or a day when the database is old
+	// (a mirror that lags, a month DB-IP has not put out).
+	if st, err := os.Stat(path); err == nil && d.reader() != nil {
+		age := d.clock().Sub(st.ModTime())
+		keepFor := maxAge
+		if b := d.Status().Built; !b.IsZero() && d.clock().Sub(b) > stale {
+			keepFor = retry
+		}
+		if age < keepFor {
+			return min(keepFor, keepFor-age+time.Minute)
 		}
 	}
-	st, err := os.Stat(path)
-	if err == nil {
-		if age := d.clock().Sub(st.ModTime()); age < maxAge {
-			return min(maxAge, maxAge-age+time.Minute)
-		}
-	}
-	if err := d.download(ctx, path); err != nil {
+	from, err := d.download(ctx, path, urls)
+	if err != nil {
 		s := d.Status()
 		s.Error = "download: " + err.Error()
 		d.mu.Lock()
@@ -200,17 +242,20 @@ func (d *DB) Use(ctx context.Context, setting string) time.Duration {
 		d.mu.Unlock()
 		slog.Warn("geoip: country database not downloaded", "err", err)
 		if d.Audit != nil {
-			d.Audit("warn", "Country database (DB-IP) not downloaded: "+err.Error())
+			d.Audit("warn", "Country database not downloaded: "+err.Error())
 		}
 		return retry
 	}
 	r, err := maxminddb.Open(path)
 	if err != nil {
-		d.swap(nil, Status{Source: SourceDBIP, Error: err.Error()})
+		d.swap(nil, Status{Source: source, Error: err.Error()})
 		return retry
 	}
-	d.swap(r, Status{Source: SourceDBIP, Built: built(r)})
-	slog.Info("geoip: country database downloaded", "built", built(r).Format("2006-01-02"))
+	d.swap(r, Status{Source: source, Built: built(r), From: from})
+	slog.Info("geoip: country database downloaded", "from", from, "built", built(r).Format("2006-01-02"))
+	if d.clock().Sub(built(r)) > stale {
+		return retry
+	}
 	return maxAge
 }
 
@@ -270,66 +315,98 @@ func built(r *maxminddb.Reader) time.Time {
 	return time.Unix(int64(r.Metadata.BuildEpoch), 0).UTC()
 }
 
-// download fetches this month's file, or last month's while this one is
-// not out, and puts it at path.
-func (d *DB) download(ctx context.Context, path string) error {
+// download fetches the first of urls that gives a database, never one
+// built before the one at path, and puts it there; it returns where it
+// came from. After a failure that is not an answer (the server is out of
+// reach), the other URLs of the same server are skipped.
+func (d *DB) download(ctx context.Context, path string, urls []string) (string, error) {
 	c := d.Client
 	if c == nil {
-		c = &http.Client{Timeout: 2 * time.Minute}
+		c = &http.Client{Timeout: fetchFor}
 	}
-	now := d.clock().UTC()
+	var have time.Time
+	if r, err := maxminddb.Open(path); err == nil {
+		have = built(r)
+		_ = r.Close()
+	}
 	var errs []error
-	for _, m := range []time.Time{now, now.AddDate(0, 0, -now.Day())} {
-		err := d.fetch(ctx, c, URL(m.Format("2006-01")), path)
+	down := map[string]bool{} // servers out of reach
+	for _, u := range urls {
+		host := u
+		if pu, err := neturl.Parse(u); err == nil {
+			host = pu.Host
+		}
+		if down[host] {
+			continue
+		}
+		answered, err := d.fetch(ctx, c, u, path, have)
 		if err == nil {
-			return nil
+			_ = os.WriteFile(path+".from", []byte(u), 0o644)
+			return u, nil
+		}
+		if !answered {
+			down[host] = true
 		}
 		errs = append(errs, err)
+		if ctx.Err() != nil {
+			break
+		}
 	}
-	return errors.Join(errs...)
+	return "", errors.Join(errs...)
 }
 
-func (d *DB) fetch(ctx context.Context, c *http.Client, url, path string) error {
+// fetch downloads url (an mmdb file, gzipped or not) to path when it
+// opens and is not older than have; answered: the server answered.
+func (d *DB) fetch(ctx context.Context, c *http.Client, url, path string, have time.Time) (answered bool, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	req.Header.Set("User-Agent", "vpngw")
 	resp, err := c.Do(req)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("%s: %s", url, resp.Status)
+		return true, fmt.Errorf("%s: %s", url, resp.Status)
 	}
-	zr, err := gzip.NewReader(io.LimitReader(resp.Body, maxSize))
-	if err != nil {
-		return fmt.Errorf("%s: %w", url, err)
+	body := bufio.NewReader(io.LimitReader(resp.Body, maxSize))
+	var src io.Reader = body
+	if magic, _ := body.Peek(2); len(magic) == 2 && magic[0] == 0x1f && magic[1] == 0x8b {
+		zr, err := gzip.NewReader(body)
+		if err != nil {
+			return true, fmt.Errorf("%s: %w", url, err)
+		}
+		src = zr
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
+		return true, err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), fileName+".*")
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*")
 	if err != nil {
-		return err
+		return true, err
 	}
 	defer os.Remove(tmp.Name())
-	n, err := io.Copy(tmp, io.LimitReader(zr, maxSize+1))
+	n, err := io.Copy(tmp, io.LimitReader(src, maxSize+1))
 	if cerr := tmp.Close(); err == nil {
 		err = cerr
 	}
 	if err != nil {
-		return fmt.Errorf("%s: %w", url, err)
+		return false, fmt.Errorf("%s: %w", url, err) // cut off on the way
 	}
 	if n > maxSize {
-		return fmt.Errorf("%s: larger than %d bytes", url, maxSize)
+		return true, fmt.Errorf("%s: larger than %d bytes", url, maxSize)
 	}
-	// Only a file that opens replaces the one there.
+	// Only a database that opens, and is not older, replaces the one there.
 	r, err := maxminddb.Open(tmp.Name())
 	if err != nil {
-		return fmt.Errorf("%s: %w", url, err)
+		return true, fmt.Errorf("%s: %w", url, err)
 	}
+	b := built(r)
 	_ = r.Close()
-	return os.Rename(tmp.Name(), path)
+	if !have.IsZero() && b.Before(have) {
+		return true, fmt.Errorf("%s: built %s, older than the one there (%s)", url, b.Format("2006-01-02"), have.Format("2006-01-02"))
+	}
+	return true, os.Rename(tmp.Name(), path)
 }

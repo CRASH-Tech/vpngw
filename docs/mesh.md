@@ -266,10 +266,16 @@ Done:
   addresses nodes are seen from and the addresses users connect from in
   DB-IP's free *IP to Country Lite* database (CC BY 4.0), which every node
   downloads into `DATA_DIR/geoip/` on start when it is missing or older
-  than 35 days (this month's file, last month's while this one is not out;
-  a day between tries; a failure is journalled). `GEOIP_DB` names a file of
-  one's own instead (a DB-IP or MaxMind country or city mmdb; *Problems*
-  says when it does not open), `off` turns countries off. Private, shared
+  than 35 days: this month's file, last month's while this one is not out,
+  and when DB-IP's server is out of reach (from some networks it is: the
+  download stops after 16 KiB) the same database from jsDelivr
+  (`@ip-location-db/dbip-country-mmdb`, which may lag behind). A download
+  never replaces a newer file; a database built over 60 days ago is checked
+  again daily, a failure is journalled and tried again the next day.
+  `GEOIP_DB` names a file of one's own instead (a DB-IP or MaxMind country
+  or city mmdb; *Problems* says when it does not open) or an https URL to
+  download one from on the same schedule (one's own mirror), `off` turns
+  countries off. Private, shared
   and special addresses have none. `NODE_COUNTRY` sets a node's country by
   hand (in its record), for nodes whose addresses say nothing (private
   ones, a provider registered elsewhere). Flags are emoji drawn with the
