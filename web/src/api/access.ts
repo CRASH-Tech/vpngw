@@ -13,6 +13,7 @@ export interface LiveSession {
   proto: string
   addr: string
   from: string
+  cc?: string // the country of from
   state: string // active, or pending while the client connects
   since?: string
   created: string
@@ -38,6 +39,7 @@ export interface Totals {
 export interface LiveSessions {
   sessions: LiveSession[]
   totals: Totals
+  geo?: string // where the countries come from: db-ip, url, file, off
 }
 
 export interface MeshSession {
@@ -60,6 +62,7 @@ export interface MeshSession {
 export interface MeshSessions {
   sessions: MeshSession[]
   errors: Record<string, string>
+  geo?: string
 }
 
 export interface DestCheck {

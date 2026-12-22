@@ -11,6 +11,7 @@ import (
 
 	"vpngw/internal/config"
 	"vpngw/internal/core"
+	"vpngw/internal/geoip"
 	"vpngw/internal/policy"
 	"vpngw/internal/portal"
 	"vpngw/internal/store"
@@ -51,7 +52,8 @@ type LiveSession struct {
 	Protocol   string    `json:"proto"`
 	Addr       string    `json:"addr"`
 	From       string    `json:"from"`
-	State      string    `json:"state"` // active, or pending while the client connects
+	Country    string    `json:"cc,omitempty"` // the country of from
+	State      string    `json:"state"`        // active, or pending while the client connects
 	Since      time.Time `json:"since,omitzero"`
 	Created    time.Time `json:"created"`
 	In         uint64    `json:"in"` // from the client
@@ -99,6 +101,23 @@ type Totals struct {
 type liveSessions struct {
 	Sessions []LiveSession `json:"sessions"`
 	Totals   Totals        `json:"totals"`
+	Geo      string        `json:"geo,omitempty"` // where the countries come from (geoip.Status.Source)
+}
+
+// geo is the country database of the mesh; nil without one.
+func (a *Admin) geo() *geoip.DB {
+	if a.Hooks.Tunnels == nil {
+		return nil
+	}
+	return a.Hooks.Tunnels.Geo
+}
+
+// geoSource is where the countries come from, when there is a database.
+func (a *Admin) geoSource() string {
+	if g := a.geo(); g != nil {
+		return g.Status().Source
+	}
+	return ""
 }
 
 func (a *Admin) liveSessions() liveSessions {
@@ -106,14 +125,18 @@ func (a *Admin) liveSessions() liveSessions {
 	if a.Core == nil {
 		return out
 	}
+	geo := a.geo()
 	for _, s := range a.Core.Sessions() {
-		out.Sessions = append(out.Sessions, liveSession(s))
+		ls := liveSession(s)
+		ls.Country = geo.CountryOf(ls.From)
+		out.Sessions = append(out.Sessions, ls)
 		out.Totals.Count++
 		out.Totals.In += s.BytesIn
 		out.Totals.Out += s.BytesOut
 		out.Totals.RateIn += s.RateIn
 		out.Totals.RateOut += s.RateOut
 	}
+	out.Geo = a.geoSource()
 	return out
 }
 
@@ -197,11 +220,12 @@ func (a *Admin) apiDisconnect(w http.ResponseWriter, r *http.Request) {
 
 type meshSessions struct {
 	Sessions []tunnels.MeshSession `json:"sessions"`
-	Errors   map[string]string     `json:"errors"` // node: why it did not answer
+	Errors   map[string]string     `json:"errors"`        // node: why it did not answer
+	Geo      string                `json:"geo,omitempty"` // where the countries come from
 }
 
 func (a *Admin) apiMeshSessions(w http.ResponseWriter, r *http.Request) {
-	out := meshSessions{Sessions: []tunnels.MeshSession{}, Errors: map[string]string{}}
+	out := meshSessions{Sessions: []tunnels.MeshSession{}, Errors: map[string]string{}, Geo: a.geoSource()}
 	if a.Hooks.Tunnels != nil {
 		list, errs := a.Hooks.Tunnels.MeshSessions(r.Context())
 		if list != nil {

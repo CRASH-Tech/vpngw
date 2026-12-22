@@ -9,6 +9,7 @@ import { access, type LiveSession, type LiveSessions, type MeshSession, type Mes
 import { session } from '@/api/session'
 import { act } from '@/lib/actions'
 import { ago, bytes, proto, rate, utc, when } from '@/lib/format'
+import { countryName, flag } from '@/lib/geo'
 import { usePoll, useStream } from '@/lib/live'
 import { useSort } from '@/lib/sort'
 import { useTab } from '@/lib/tabs'
@@ -57,6 +58,8 @@ const meshSort = useSort(
   { node: (s: MeshSession) => s.node, user: (s) => s.user, proto: (s) => s.proto, addr: (s) => s.addr, since: (s) => Date.parse(s.since), in: (s) => s.in, out: (s) => s.out },
   'node',
 )
+// DB-IP's licence asks for its name wherever its countries are shown.
+const dbip = (geo: string | undefined, list: { cc?: string }[] | undefined) => geo === 'db-ip' && !!list?.some((s) => s.cc)
 const meshErrors = computed(() => Object.entries(mesh.state.data?.errors ?? {}))
 
 const disconnect = (s: LiveSession) =>
@@ -112,7 +115,9 @@ const revoke = (s: LiveSession) =>
               <p class="text-xs text-slate-500">{{ s.login !== s.user ? s.login : s.email }}</p>
             </td>
             <td>{{ proto(s.proto) }}</td>
-            <td class="font-mono text-xs">{{ s.from }}</td>
+            <td class="font-mono text-xs whitespace-nowrap">
+              <span v-if="s.cc" class="flag mr-1.5 font-sans text-sm" :title="countryName(s.cc)">{{ flag(s.cc) }}</span>{{ s.from }}
+            </td>
             <td class="font-mono text-xs">
               <RouterLink :to="{ name: 'session', params: { ip: s.addr } }" class="hover:underline">{{ s.addr }}</RouterLink>
             </td>
@@ -164,7 +169,10 @@ const revoke = (s: LiveSession) =>
         </tfoot>
       </table>
     </div>
-    <p class="mt-2 text-xs text-slate-500">Received: from the client · Sent: to the client. Updated every 5 seconds.</p>
+    <p class="mt-2 text-xs text-slate-500">
+      Received: from the client · Sent: to the client. Updated every 5 seconds.
+      <template v-if="dbip(live.data?.geo, live.data?.sessions)">· <a href="https://db-ip.com" target="_blank" rel="noopener" class="hover:underline">IP geolocation by DB-IP</a></template>
+    </p>
   </template>
 
   <template v-else>
@@ -196,7 +204,9 @@ const revoke = (s: LiveSession) =>
               <p v-if="s.login && s.login !== s.user" class="text-xs text-slate-500">{{ s.login }}</p>
             </td>
             <td>{{ proto(s.proto) }}</td>
-            <td class="font-mono text-xs">{{ s.from }}</td>
+            <td class="font-mono text-xs whitespace-nowrap">
+              <span v-if="s.cc" class="flag mr-1.5 font-sans text-sm" :title="countryName(s.cc)">{{ flag(s.cc) }}</span>{{ s.from }}
+            </td>
             <td class="font-mono text-xs">
               <RouterLink v-if="s.node === session.info?.node" :to="{ name: 'session', params: { ip: s.addr } }" class="hover:underline">{{ s.addr }}</RouterLink>
               <template v-else>{{ s.addr }}</template>
@@ -217,6 +227,9 @@ const revoke = (s: LiveSession) =>
         </tbody>
       </table>
     </div>
-    <p class="mt-2 text-xs text-slate-500">Asked from every reachable node every 10 seconds; a session is managed in the panel of its node.</p>
+    <p class="mt-2 text-xs text-slate-500">
+      Asked from every reachable node every 10 seconds; a session is managed in the panel of its node.
+      <template v-if="dbip(mesh.state.data?.geo, mesh.state.data?.sessions)">· <a href="https://db-ip.com" target="_blank" rel="noopener" class="hover:underline">IP geolocation by DB-IP</a></template>
+    </p>
   </template>
 </template>
