@@ -337,8 +337,8 @@ func TestCheckEnv(t *testing.T) {
 func TestExitChoice(t *testing.T) {
 	m := newManager(t, "TUNNEL_EXPORTS", "10.1.0.0/16")
 	m.hold = time.Hour
-	up := map[string]bool{"dc1": true, "dc2": true, "dc3": true, "lat": true, "nl": true, "inet": true}
-	cost := map[string]int{"dc1": 30, "dc2": 20, "dc3": 5, "lat": 50, "nl": 20, "inet": 5}
+	up := map[string]bool{"dc1": true, "dc2": true, "dc3": true, "lat": true, "nl": true, "inet": true, "inet2": true}
+	cost := map[string]int{"dc1": 30, "dc2": 20, "dc3": 5, "lat": 50, "nl": 20, "inet": 5, "inet2": 50}
 	m.nodes = func() []mesh.NodeStatus {
 		n := func(name string, exports ...string) mesh.NodeStatus {
 			s := mesh.NodeStatus{Name: name, Iface: "gp-" + name, Reachable: up[name], Cost: cost[name]}
@@ -350,7 +350,7 @@ func TestExitChoice(t *testing.T) {
 		dc3 := n("dc3", "10.20.0.0/16")
 		dc3.Backup = []netip.Prefix{pfx("10.20.0.0/16")}
 		return []mesh.NodeStatus{{Name: "vpn", Self: true}, n("dc1", "10.20.0.0/16"), n("dc2", "10.20.0.0/16"), dc3,
-			n("lat", "0.0.0.0/0"), n("nl", "0.0.0.0/0"), n("inet", "0.0.0.0/0")}
+			n("lat", "0.0.0.0/0"), n("nl", "0.0.0.0/0"), n("inet", "0.0.0.0/0"), n("inet2", "0.0.0.0/0")}
 	}
 	exit := func(gw string, dst netip.Prefix) Hop {
 		for _, h := range m.Planner().Plan(gw) {
@@ -419,7 +419,20 @@ func TestExitChoice(t *testing.T) {
 	if h := exit("lat,nl", inet); h.Node != "inet" || !h.Fallback {
 		t.Fatalf("its nodes down: %+v", h)
 	}
-	up["inet"] = false
+	up["nl"] = true // back, within its hold
+	age()
+	if h := exit("lat,nl", inet); h.Node != "inet" {
+		t.Fatalf("nl holds: %+v", h)
+	}
+	up["inet"] = false // the one in use is gone: nl, though it holds, before the other internet exit
+	if h := exit("lat,nl", inet); h.Node != "nl" || h.Fallback {
+		t.Fatalf("nl within its hold: %+v", h)
+	}
+	up["nl"] = false
+	if h := exit("lat,nl", inet); h.Node != "inet2" || !h.Fallback {
+		t.Fatalf("the other internet exit: %+v", h)
+	}
+	up["inet2"] = false
 	if h := exit("lat,nl", inet); !h.Drop {
 		t.Fatalf("no exit at all: %+v", h)
 	}

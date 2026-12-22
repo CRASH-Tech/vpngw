@@ -335,7 +335,7 @@ func (m *Manager) traceRoute(ctx context.Context, q TraceQuery, sub Subject) (Tr
 		if from == "" {
 			from = "its group"
 		}
-		step("vpnGateway %q (%s) decides: the nearest of these that is up; while none is, the nearest internet exit; with none at all the traffic is dropped.", gw, from)
+		step("Internet exits %q, from %s: the nearest of these that is up; while none is, the nearest internet exit; with none at all the traffic is dropped.", gw, from)
 	case internet:
 		step("No vpnGateway: the internet leaves through %s's own default route.", p.self)
 	case len(offering) == 1:

@@ -231,7 +231,8 @@ internet exit; none at all: dropped. What a user may reach is still only
   changes); new ones work at once.
 - **Failback:** a higher ranking node that was down takes the traffic back
   only after it has been up for 5 minutes, so a flapping node does not move
-  it back and forth.
+  it back and forth; when the exit in use goes down, such a node is still
+  taken before a lower ranking one.
 - No candidate left: traffic is dropped, never sent through the host's
   default route.
 

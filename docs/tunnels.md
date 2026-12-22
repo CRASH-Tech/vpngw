@@ -139,7 +139,8 @@ path to it) goes down, the traffic moves to the next candidate at once:
 open connections break (the destination sees another address), new ones
 work. A higher ranking node that was down takes the traffic back only after
 it has been up for 5 minutes, so a flapping node does not move it back and
-forth. In the first 30 seconds of a choice (after a start, before the
+forth; when the exit in use goes down, such a node is still taken before a
+lower ranking one. In the first 30 seconds of a choice (after a start, before the
 round-trip times are measured) it still moves to a nearer node of the same
 rank. All clients of this node with the same `vpnGateway` use the same exit.
 

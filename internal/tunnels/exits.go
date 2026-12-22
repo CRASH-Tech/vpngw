@@ -353,22 +353,25 @@ func (p *Planner) candidates(dst netip.Prefix, gateway string) []Candidate {
 
 // choose picks the exit among candidates (best first) for traffic to dst
 // of clients with this vpnGateway: the one in use while it is up, unless a
-// higher ranking one has settled.
+// higher ranking one has settled. A new choice takes the highest ranking
+// node that is up, one that has settled if its rank has one: a node back
+// within its hold beats a lower rank when the one in use is gone.
 func (p *Planner) choose(dst netip.Prefix, gateway string, cands []Candidate) (Candidate, bool) {
-	best := -1
+	top, settled := -1, -1
 	for i, c := range cands {
-		if c.Up && c.Settled {
-			best = i
-			break
+		if !c.Up {
+			continue
+		}
+		if top < 0 {
+			top = i
+		}
+		if c.Settled && settled < 0 {
+			settled = i
 		}
 	}
-	if best < 0 {
-		for i, c := range cands {
-			if c.Up {
-				best = i
-				break
-			}
-		}
+	best := top
+	if top >= 0 && !cands[top].Settled && settled >= 0 && tierCmp(cands[settled], cands[top]) == 0 {
+		best = settled
 	}
 	if p.choices == nil {
 		if best < 0 {
@@ -393,8 +396,9 @@ func (p *Planner) choose(dst netip.Prefix, gateway string, cands []Candidate) (C
 			// Its node is gone: the best one now.
 		case now.Sub(cur.at) < choiceGrace:
 			// Young: still the nearest.
-		case best >= 0 && tierCmp(cands[best], cands[i]) < 0 && cands[best].Settled:
+		case settled >= 0 && tierCmp(cands[settled], cands[i]) < 0:
 			// A higher ranking node is back for the failback hold.
+			pick = settled
 		default:
 			pick = i
 		}
