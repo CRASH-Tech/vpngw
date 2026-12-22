@@ -69,7 +69,7 @@ there.
 ## Tasks
 
 Done so far (2026-12-21): the plan, [addressing.md](addressing.md); N1; N2; U0;
-U1; U2; N3; U3; A; K; H;
+U1; U2; N3; U3; A; K; H; M (2026-12-22);
 OpenVPN
 with an address outside its `server` subnet checked on Linux (works, see
 *Daemons*); the test cluster and the image registry checked (below).
@@ -701,7 +701,7 @@ the node; a link's load is its traffic per direction and, when the capacity
 is known, the share of it; nodes become cards; users are chips folded into
 one bubble when a node has many.
 
-- [ ] M1 Countries: `internal/geoip` reads an mmdb file
+- [x] M1 Countries: `internal/geoip` reads an mmdb file
       (`oschwald/maxminddb-golang`). Automatic: the node downloads DB-IP's
       *IP to Country Lite* (CC BY 4.0) into `DATA_DIR/geoip/` when it is
       missing or older than 35 days (this month's file, the last month's if
@@ -711,7 +711,7 @@ one bubble when a node has many.
       countries off. Private, shared and special addresses have no country
       ("private"). Only the node serving the panel looks addresses up.
       Wherever a flag is shown, the map's footer credits DB-IP.
-- [ ] M2 Nodes: the map gives each node its public endpoints (from its
+- [x] M2 Nodes: the map gives each node its public endpoints (from its
       record), the address it is seen from (the remote address of this
       node's active link with it; else the endpoint's host resolved here,
       cached), its country (`NODE_COUNTRY` in its record when set by hand,
@@ -720,24 +720,34 @@ one bubble when a node has many.
       takes untranslated in the side panel. The node is drawn as a card:
       flag, name, sessions, public address, then a row per own range;
       networks several nodes offer stay boxes between them.
-- [ ] M3 Links: traffic per direction (live for this node's links, from
+- [x] M3 Links: traffic per direction (live for this node's links, from
       the records for the others) in bit/s; `TUNNEL_BANDWIDTH` (`1G`,
       `100M/20M` for down/up, in the record) gives a link's capacity per
       direction: the sender's up against the receiver's down. Each
       direction is a lane with a flow that moves its way, its width by
       traffic; the label: round trip, ↑/↓ traffic, the load in % when the
       capacity is known (amber from 70 %, red from 90 %).
-- [ ] M4 Users: sessions carry what the user may reach and the country of
+- [x] M4 Users: sessions carry what the user may reach and the country of
       their own address. Up to six per node as chips (flag, name, VPN
       address), more as one bubble with the count that opens on a click.
       The tooltip and the side panel: own address with country, VPN
       address, protocol, the networks they may reach (selectable); a
       selected user lights those networks and dims the rest.
-- [ ] M5 Geometry for cards: placement of nodes, networks and users with
-      card sizes, zoom (wheel, buttons) and pan, *Fit*; a *Details* toggle
-      (cards with addresses and ranges, or compact). Tests in
-      `meshmap.test.ts`.
-- [ ] M6 Docs (mesh.md: the map; settings), tests, the lab: flags of the
-      lab nodes by `NODE_COUNTRY` (their addresses are private), a client
-      with a public address faked in a test, a load test over a link with
-      `TUNNEL_BANDWIDTH` set.
+- [x] M5 Geometry for cards: placement of nodes, networks and users with
+      card sizes, zoom (Ctrl + wheel or a pinch, buttons) and pan, *Fit*;
+      link labels only where they cover no card, network or other label.
+      *Networks* off gives compact cards (no *Details* toggle: one switch
+      is enough). Tests in `meshmap.test.ts`.
+- [x] M6 Docs (mesh.md: the map; settings), tests, the lab (2026-12-22):
+      DB-IP's server is out of reach from the lab's network (the download
+      stops after 16 KiB), so every node took the database from the
+      jsDelivr mirror (built 2026-06-01) after 90 s; flags of the lab nodes
+      by `NODE_COUNTRY` (their addresses are private: vpn-test LV,
+      vpn-test2 DE, vpn-test3 NL, vpn-test4 FI, set in the panels), the
+      country of a client's public address in unit tests (the lab's
+      clients come from private addresses); `TUNNEL_BANDWIDTH` 100M on
+      vpn-test and 1G/200M on vpn-test3, an AnyConnect client on vpn-test
+      downloading from vpn-test3's LAN: ~200 Mbit/s vpn-test3 → vpn-test,
+      shown red at ~200 %, the other way 2 Mbit/s, the link panel with
+      both directions; the user's chip, what they may reach lit, their
+      ways and NAT labels.

@@ -267,6 +267,12 @@ const fitBox = computed(() => {
     if (b) all.push(b)
   }
   all.push(...Object.values(shared.value), ...Object.values(people.value.chips), ...Object.values(people.value.bubbles), ...foldAt.value.map((f) => f.at))
+  // The labels of the way shown (beside the cards they may reach past everything else).
+  for (const l of labels.value) {
+    const w = l.text.length * 7.9
+    const x = l.anchor === 'start' ? l.at.x : l.anchor === 'end' ? l.at.x - w : l.at.x - w / 2
+    all.push({ x, y: l.at.y - 13, w, h: 17 })
+  }
   const b = bounds(all, 30)
   // Keep the map's shape, centred on what is drawn.
   const ratio = W / H
