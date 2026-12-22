@@ -673,8 +673,9 @@ workflow by hand (*Run workflow*, `tag: vX.Y.Z`). Also used from the repository
 image it is made for (v0.1.0, 2026-12-22, the first with the chart; v0.2.0,
 2026-12-22, with the countries and the detailed map; v0.2.1,
 2026-12-22, Go 1.27.5 and the dependencies with security fixes, the first
-chart in the registry; now v0.2.2, 2026-12-22, OpenVPN's port of the Service
-from `OPENVPN_PORT` and `OPENVPN_PROTO`).
+chart in the registry; v0.2.2, 2026-12-22, OpenVPN's port of the Service
+from `OPENVPN_PORT` and `OPENVPN_PROTO`; now v0.2.3, 2026-12-22, every node
+of the mesh links with every other by itself, no single point of failure).
 
 - [x] H1 Chart `deploy/k8s/vpngw`: the same objects as K1 (Deployment with
       one replica, `Recreate`, privileged, `enableServiceLinks: false`,
