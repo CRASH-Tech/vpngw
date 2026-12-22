@@ -126,6 +126,7 @@ export const gateway = {
   settings: () => api.get<SettingsState>('/api/settings'),
   saveSettings: (set: Record<string, string>, reset: string[]) => api.put<SettingsSaved>('/api/settings', { set, reset }),
   restart: () => api.post<Message>('/api/restart'),
+  metricsURL: () => api.get<{ url: string; generated: boolean }>('/api/settings/metrics'),
   configs: () => api.get<{ configs: ConfigFile[] }>('/api/configs'),
   config: (name: string) => api.get<ConfigDetail>(`/api/configs/${enc(name)}`),
   saveConfig: (name: string, content: string) => api.put<Message>(`/api/configs/${enc(name)}`, { content }),

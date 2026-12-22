@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
-	"net"
+	"log/slog"
 	"net/http"
 	"net/netip"
 	"sort"
@@ -16,6 +16,7 @@ import (
 	"vpngw/internal/core"
 	"vpngw/internal/mesh"
 	"vpngw/internal/oidc"
+	"vpngw/internal/portal"
 	"vpngw/internal/secret"
 	"vpngw/internal/store"
 	"vpngw/internal/supervisor"
@@ -71,31 +72,26 @@ func (h *healthHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(res)
 }
 
-// metricsAuth lets localhost through; others need an address in
-// METRICS_ALLOWED_NETWORKS (if set) and the METRICS_TOKEN (if set). With
-// neither set, only localhost may read the metrics.
-func metricsAuth(cfg *config.Config, next http.HandlerFunc) http.Handler {
+// metricsAuth serves the metrics to a request with the token in the URL
+// (/metrics?token=…; Prometheus: params). Anything else is a 404, as if
+// there were no metrics, and counts towards the block of the address, as a
+// failed sign-in does.
+func metricsAuth(token func() (string, error), lim *core.Limiter, next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		host, _, _ := net.SplitHostPort(r.RemoteAddr)
-		addr, err := netip.ParseAddr(host)
-		addr = addr.Unmap()
-		if err == nil && addr.IsLoopback() {
-			next(w, r)
+		key := "metrics:" + portal.ClientIP(r)
+		if blocked, _ := lim.Blocked(key); blocked {
+			http.NotFound(w, r)
 			return
 		}
-		nets, tok := cfg.MetricsNetworks(), cfg.Str("METRICS_TOKEN")
-		inNets := false
-		for _, p := range nets {
-			if err == nil && p.Contains(addr) {
-				inNets = true
+		tok, err := token()
+		if err != nil || tok == "" || !secret.Equal(r.URL.Query().Get("token"), tok) {
+			if lim.Fail(key) {
+				slog.Warn("metrics: address blocked after repeated wrong tokens", "client", portal.ClientIP(r))
 			}
-		}
-		tokOK := tok != "" && secret.Equal(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), tok)
-		allowed := (len(nets) > 0 && inNets && (tok == "" || tokOK)) || (len(nets) == 0 && tokOK)
-		if !allowed {
-			http.Error(w, "forbidden", http.StatusForbidden)
+			http.NotFound(w, r)
 			return
 		}
+		lim.Success(key)
 		next(w, r)
 	})
 }
@@ -157,7 +153,7 @@ func (h *healthHandler) metrics(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprintf(&b, "# HELP vpngw_certificate_expiry_timestamp_seconds Server certificate expiry.\n# TYPE vpngw_certificate_expiry_timestamp_seconds gauge\nvpngw_certificate_expiry_timestamp_seconds %d\n", i.NotAfter.Unix())
 	}
 	fmt.Fprintf(&b, "# HELP vpngw_blocked_keys Logins/IPs blocked after failures.\n# TYPE vpngw_blocked_keys gauge\nvpngw_blocked_keys %d\n", len(h.core.Limiter().BlockedKeys()))
-	writeUserMetrics(&b, h.core.UserStats(), h.core.Sessions())
+	writeUserMetrics(&b, h.core.UserStats())
 	if h.tun != nil {
 		st := h.tun.Status()
 		writeTunnelMetrics(&b, st)
@@ -284,9 +280,8 @@ func writeTunnelMetrics(b *strings.Builder, st tunnels.Status) {
 }
 
 // writeUserMetrics adds who connected, over which protocol, and how much
-// traffic: counters per user and protocol since the gateway started, and
-// one series per live session.
-func writeUserMetrics(b *strings.Builder, stats []core.UserStat, sessions []core.Session) {
+// traffic: counters per user and protocol since the gateway started.
+func writeUserMetrics(b *strings.Builder, stats []core.UserStat) {
 	b.WriteString("# HELP vpngw_user_connections_total VPN sessions established per user and protocol.\n# TYPE vpngw_user_connections_total counter\n")
 	for _, st := range stats {
 		fmt.Fprintf(b, "vpngw_user_connections_total{user=%s,protocol=%s} %d\n", label(st.Username), label(st.Protocol), st.Connections)
@@ -305,25 +300,6 @@ func writeUserMetrics(b *strings.Builder, stats []core.UserStat, sessions []core
 		if !st.LastConnect.IsZero() {
 			fmt.Fprintf(b, "vpngw_user_last_connect_timestamp_seconds{user=%s,protocol=%s} %d\n", label(st.Username), label(st.Protocol), st.LastConnect.Unix())
 		}
-	}
-	// One metric family at a time: the text format wants each contiguous.
-	var live []core.Session
-	for _, s := range sessions {
-		if s.State == core.StateActive {
-			live = append(live, s)
-		}
-	}
-	lbl := func(s core.Session) string {
-		return fmt.Sprintf("user=%s,login=%s,protocol=%s,vpn_ip=%s,client_ip=%s", label(s.Username), label(s.Login), label(s.Protocol), label(s.VPNIP.String()), label(s.ClientIP))
-	}
-	b.WriteString("# HELP vpngw_session_traffic_bytes Traffic of a live session.\n# TYPE vpngw_session_traffic_bytes gauge\n")
-	for _, s := range live {
-		fmt.Fprintf(b, "vpngw_session_traffic_bytes{%s,direction=\"received\"} %d\n", lbl(s), s.BytesIn)
-		fmt.Fprintf(b, "vpngw_session_traffic_bytes{%s,direction=\"sent\"} %d\n", lbl(s), s.BytesOut)
-	}
-	b.WriteString("# HELP vpngw_session_start_timestamp_seconds Start of a live session.\n# TYPE vpngw_session_start_timestamp_seconds gauge\n")
-	for _, s := range live {
-		fmt.Fprintf(b, "vpngw_session_start_timestamp_seconds{%s} %d\n", lbl(s), s.StartedAt.Unix())
 	}
 }
 

@@ -26,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 
 import requests
 
@@ -420,16 +421,17 @@ def main():
         step("mtu (%s): 10 MB over TCP through the tunnel" % proto, out == "200 10000000", out)
         disconnect(c)
         c.stop()
-    # Prometheus metrics: only from METRICS_ALLOWED_NETWORKS; per user and
-    # protocol; valid text format (families contiguous, TYPE first).
+    # Prometheus metrics: only with the token in the URL (from the panel,
+    # generated); per user and protocol; valid text format (families
+    # contiguous, TYPE first).
     c = Client("metrics")
+    token = urllib.parse.parse_qs(urllib.parse.urlsplit(a.api("GET", "/api/settings/metrics")["url"]).query)["token"][0]
     url = "https://%s:%s/metrics" % (HOST, PORTAL.rsplit(":", 1)[-1])
-    denied = c.ex("curl", "-sk", "-o", "/dev/null", "-w", "%{http_code}", url).stdout
-    cip = c.ex("sh", "-c", "ip -4 -o addr show eth0 | awk '{print $4}'").stdout.strip()
-    a.settings(set={"METRICS_ALLOWED_NETWORKS": cip})
-    body = c.ex("curl", "-sk", url).stdout
-    a.settings(reset=["METRICS_ALLOWED_NETWORKS"])
+    denied = c.ex("curl", "-sk", "-o", "/dev/null", "-w", "%{http_code}", url + "?token=wrong").stdout
+    header = c.ex("curl", "-sk", "-o", "/dev/null", "-w", "%{http_code}", "-H", "Authorization: Bearer " + token, url).stdout
+    body = c.ex("curl", "-sk", url + "?token=" + token).stdout
     c.stop()
+    unblock(a)  # the wrong tokens counted towards a block of the address
     seen, current, bad = set(), None, []
     for line in body.splitlines():
         if line.startswith("# TYPE "):
@@ -443,8 +445,8 @@ def main():
                 bad.append("sample outside its family: " + name)
     has_user = re.search(r'vpngw_user_connections_total\{user="%s",protocol="openvpn"\} [1-9]' % re.escape(USER), body) and \
         re.search(r'vpngw_user_traffic_bytes_total\{user="%s",protocol="openvpn",direction="sent"\} [1-9]' % re.escape(USER), body)
-    step("metrics: refused outside METRICS_ALLOWED_NETWORKS", denied == "403", denied)
-    step("metrics: per user and protocol from an allowed network, valid format", bool(has_user) and not bad, "; ".join(bad[:3]))
+    step("metrics: 404 with a wrong token or the token in a header", denied == "404" and header == "404", denied + " " + header)
+    step("metrics: per user and protocol with the token, valid format", bool(has_user) and not bad, "; ".join(bad[:3]))
     # Scenario 6: session limit.
     limit = 3
     cs = [Client("limit%d" % i) for i in range(limit + 1)]

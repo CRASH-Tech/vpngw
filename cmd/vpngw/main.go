@@ -732,7 +732,7 @@ func run() error {
 	})
 	health := &healthHandler{st: st, procs: procs, oc: oc, core: c, tls: tlsm, tun: tun}
 	srv.Mux.Handle("GET /healthz", health)
-	srv.Mux.Handle("GET /metrics", metricsAuth(cfg, health.metrics))
+	srv.Mux.Handle("GET /metrics", metricsAuth(c.MetricsToken, c.Limiter(), health.metrics))
 	handler := srv.SecurityHeaders(srv.RealClient(srv.Mux))
 
 	tlsCfg := &tls.Config{GetCertificate: tlsm.GetCertificate, MinVersion: tls.VersionTLS12, NextProtos: []string{"h2", "http/1.1"}}

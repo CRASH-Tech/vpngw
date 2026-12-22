@@ -111,9 +111,8 @@ var Defs = []Def{
 	{Key: "ACME_EMAIL", Group: "Certificates"},
 
 	{Key: "MASTER_KEY", Kind: Secret, Group: "Security", Restart: true, Help: "Encryption key. Empty: generated in /data/master.key."},
-	{Key: "METRICS_ALLOWED_NETWORKS", Group: "Security", Help: "Networks that may read /metrics (e.g. Prometheus). Empty: localhost and METRICS_TOKEN only."},
 	{Key: "TRUSTED_PROXIES", Group: "Security", Help: "Proxies in front of the portal (an Ingress controller): from them the client's address is taken from X-Forwarded-For, for blocks, the journal and sessions. Empty: none."},
-	{Key: "METRICS_TOKEN", Kind: Secret, Group: "Security", Help: "Bearer token for /metrics; with allowed networks set, required in addition."},
+	{Key: "METRICS_TOKEN", Kind: Secret, Group: "Security", Help: "Token for /metrics, in the URL: /metrics?token=… (Prometheus: params). Empty: generated and kept; Settings → Advanced → Metrics shows the URL."},
 }
 
 var defIndex = func() map[string]*Def {
@@ -300,7 +299,7 @@ func Validate(d *Def, v string) error {
 		_, err := ParsePools(v)
 		return err
 	}
-	if d.Key == "TUNNEL_TRANSIT_SOURCES" || d.Key == "TUNNEL_LOCAL_NETWORKS" || d.Key == "METRICS_ALLOWED_NETWORKS" || d.Key == "ROUTED_SOURCES" || d.Key == "TRUSTED_PROXIES" {
+	if d.Key == "TUNNEL_TRANSIT_SOURCES" || d.Key == "TUNNEL_LOCAL_NETWORKS" || d.Key == "ROUTED_SOURCES" || d.Key == "TRUSTED_PROXIES" {
 		for _, item := range SplitList(v) {
 			if p, err := netip.ParsePrefix(item); err != nil || !p.Addr().Is4() {
 				return fmt.Errorf("%q: need IPv4 CIDRs", item)
@@ -879,9 +878,6 @@ func HTTPListenAddr(v string) (string, error) {
 	}
 	return v, nil
 }
-
-// MetricsNetworks returns METRICS_ALLOWED_NETWORKS.
-func (c *Config) MetricsNetworks() []netip.Prefix { return c.prefixes("METRICS_ALLOWED_NETWORKS") }
 
 // LocalNetworks returns TUNNEL_LOCAL_NETWORKS.
 func (c *Config) LocalNetworks() []netip.Prefix { return c.prefixes("TUNNEL_LOCAL_NETWORKS") }

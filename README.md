@@ -163,8 +163,7 @@ Defaults:
 | `ACME_ENABLED` / `ACME_EMAIL` | `false` | Let's Encrypt (HTTP-01 on port 80) when no certificate file is present |
 | `TLS_CERT_FILE` / `TLS_KEY_FILE` | `/data/tls/tls.{crt,key}` | operator certificate |
 | `MASTER_KEY` | generated in `/data/master.key` | encryption of secrets |
-| `METRICS_ALLOWED_NETWORKS` | | networks that may read `/metrics` (e.g. the Prometheus host); with `METRICS_TOKEN` set, the token is required as well |
-| `METRICS_TOKEN` | | bearer token for `/metrics`; alone it allows any address with the token |
+| `METRICS_TOKEN` | generated | token for `/metrics`, in the URL (see [Metrics](#metrics)) |
 | `PORTAL_HTTP_LISTEN` | | plain HTTP portal (e.g. `:8080`) for a proxy that terminates TLS, such as a Kubernetes Ingress; the portal's address is then `https://PORTAL_HOSTNAME` |
 | `TRUSTED_PROXIES` | | proxies in front of the portal (the Ingress controller's addresses): from them the client address is taken from `X-Forwarded-For` (the rightmost address that is no trusted proxy), for blocks, the journal and sessions |
 | `TUNNEL_EXPORTS`, `TUNNEL_EXPORT_ACL` | | networks this node offers to the mesh (`0.0.0.0/0` = internet exit), and for which nodes |
@@ -309,9 +308,26 @@ See [docs/progress.md](docs/progress.md) and [docs/manual-testing.md](docs/manua
 
 ## Metrics
 
-`/metrics` (portal port, Prometheus text format) is readable from localhost and
-from `METRICS_ALLOWED_NETWORKS` (plus `METRICS_TOKEN` if set). Besides gateway
-health (backends, IdP, certificate, pools, sessions per protocol) it has:
+`/metrics` (portal port, Prometheus text format) is read with the token in the
+URL: `/metrics?token=…`. Any other request — no token, a wrong one, the token
+in a header, from localhost too — gets 404, as if there were no metrics, and
+counts towards the block of its address like a failed sign-in. The token is
+generated and kept encrypted in the database; *Settings → Advanced → Metrics*
+shows the URL (after a recent sign-in), the export with secrets has it.
+`METRICS_TOKEN` (or `METRICS_TOKEN_FILE`) sets it instead. A scrape job:
+
+```yaml
+- job_name: vpngw
+  scheme: https
+  metrics_path: /metrics
+  params: {token: ["<the token>"]}
+  static_configs: [{targets: ["vpn.example.com:8443"]}]
+```
+
+A proxy in front of the portal (an Ingress controller) may log request URLs,
+the token included: scrape the portal port directly, or keep such logs
+private. Besides gateway health (backends, IdP, certificate, pools, sessions
+per protocol) it has:
 
 | Metric | Labels | Meaning |
 |---|---|---|
@@ -319,8 +335,6 @@ health (backends, IdP, certificate, pools, sessions per protocol) it has:
 | `vpngw_user_traffic_bytes_total` | `user`, `protocol`, `direction` | traffic; `received` from the client, `sent` to it |
 | `vpngw_user_sessions` | `user`, `protocol` | live sessions |
 | `vpngw_user_last_connect_timestamp_seconds` | `user`, `protocol` | last session established |
-| `vpngw_session_traffic_bytes` | `user`, `login`, `protocol`, `vpn_ip`, `client_ip`, `direction` | traffic of a live session |
-| `vpngw_session_start_timestamp_seconds` | same, without `direction` | start of a live session |
 | `vpngw_mesh_link_up`, `_degraded` | `site` | a tunnel to the site is up; it loses probes or answers late |
 | `vpngw_mesh_link_rtt_seconds`, `_loss_ratio`, `_path_mtu` | `site` | smoothed round-trip time, probes lost over 30 s, measured path MTU |
 | `vpngw_mesh_link_bytes_total`, `_reconnects_total` | `site` (`direction`) | traffic with the site; established tunnels lost |

@@ -69,7 +69,7 @@ commit and push to master.
 - The database drops the PSK of links and the columns left from before
   the mesh (`subnets`, `exit`, `nat`, `address`, `allow`).
 
-### S3 — Metrics
+### S3 — Metrics (done)
 
 - `/metrics?token=…` only; a wrong or missing token is 404; no exception
   for localhost; failures count towards the brute-force block.
@@ -77,7 +77,7 @@ commit and push to master.
   (automatic, after a recent sign-in); `METRICS_TOKEN` /
   `METRICS_TOKEN_FILE` override it.
 - Remove `METRICS_ALLOWED_NETWORKS` and the `vpngw_session_*` metrics.
-- Chart: the ServiceMonitor passes the token as a parameter; README notes
+- Chart README: a ServiceMonitor example passes the token as a parameter; README notes
   that proxies in front may log URLs.
 
 ### S4 — One list: `TUNNEL_EXPORTS` with marks

@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"time"
-	"vpngw/internal/config"
 	"vpngw/internal/core"
 
 	"vpngw/internal/mesh"
@@ -17,39 +16,49 @@ import (
 
 func TestMetricsAuth(t *testing.T) {
 	ok := func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) }
-	cases := []struct {
-		env    map[string]string
-		remote string
-		token  string
-		want   int
-	}{
-		{nil, "127.0.0.1:5000", "", 200},
-		{nil, "10.0.0.5:5000", "", 403},
-		{map[string]string{"METRICS_TOKEN": "t"}, "10.0.0.5:5000", "t", 200},
-		{map[string]string{"METRICS_ALLOWED_NETWORKS": "10.0.0.0/24"}, "10.0.0.5:5000", "", 200},
-		{map[string]string{"METRICS_ALLOWED_NETWORKS": "10.0.0.0/24"}, "10.0.1.5:5000", "", 403},
-		{map[string]string{"METRICS_ALLOWED_NETWORKS": "10.0.0.0/24", "METRICS_TOKEN": "t"}, "10.0.0.5:5000", "", 403},
-		{map[string]string{"METRICS_ALLOWED_NETWORKS": "10.0.0.0/24", "METRICS_TOKEN": "t"}, "10.0.0.5:5000", "t", 200},
-		{map[string]string{"METRICS_ALLOWED_NETWORKS": "10.0.0.0/24", "METRICS_TOKEN": "t"}, "10.9.0.5:5000", "t", 403},
-	}
-	for i, c := range cases {
-		h := metricsAuth(config.NewFromMap(c.env), ok)
-		r := httptest.NewRequest("GET", "/metrics", nil)
-		r.RemoteAddr = c.remote
-		if c.token != "" {
-			r.Header.Set("Authorization", "Bearer "+c.token)
+	lim := core.NewLimiter(3, time.Minute, time.Minute)
+	h := metricsAuth(func() (string, error) { return "t0k", nil }, lim, ok)
+	get := func(remote, url string, auth string) int {
+		r := httptest.NewRequest("GET", url, nil)
+		r.RemoteAddr = remote
+		if auth != "" {
+			r.Header.Set("Authorization", "Bearer "+auth)
 		}
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
-		if w.Code != c.want {
-			t.Errorf("case %d (%v from %s): %d, want %d", i, c.env, c.remote, w.Code, c.want)
+		return w.Code
+	}
+	for i, c := range []struct {
+		remote, url, auth string
+		want              int
+	}{
+		{"10.0.0.5:5000", "/metrics?token=t0k", "", 200},
+		{"127.0.0.1:5000", "/metrics", "", 404},   // no exception for localhost
+		{"10.0.0.6:5000", "/metrics", "t0k", 404}, // the URL only
+		{"10.0.0.6:5000", "/metrics?token=nope", "", 404},
+	} {
+		if got := get(c.remote, c.url, c.auth); got != c.want {
+			t.Errorf("case %d (%s %s): %d, want %d", i, c.remote, c.url, got, c.want)
 		}
+	}
+	// A third failure blocks the address: then even the token is a 404.
+	get("10.0.0.6:5000", "/metrics?token=x", "")
+	if got := get("10.0.0.6:5000", "/metrics?token=t0k", ""); got != 404 {
+		t.Errorf("blocked address: %d", got)
+	}
+	if got := get("10.0.0.5:5000", "/metrics?token=t0k", ""); got != 200 {
+		t.Errorf("another address: %d", got)
+	}
+	// No token (cannot be read): nobody.
+	h = metricsAuth(func() (string, error) { return "", nil }, core.NewLimiter(3, time.Minute, time.Minute), ok)
+	if got := get("10.0.0.5:5000", "/metrics?token=", ""); got != 404 {
+		t.Errorf("empty token: %d", got)
 	}
 }
 
 func TestUserMetricsFormat(t *testing.T) {
 	var b strings.Builder
-	writeUserMetrics(&b, []core.UserStat{{Username: `a"b`, Protocol: "openvpn", Connections: 2, BytesIn: 5, BytesOut: 7}}, nil)
+	writeUserMetrics(&b, []core.UserStat{{Username: `a"b`, Protocol: "openvpn", Connections: 2, BytesIn: 5, BytesOut: 7}})
 	out := b.String()
 	for _, want := range []string{
 		`vpngw_user_connections_total{user="a\"b",protocol="openvpn"} 2`,

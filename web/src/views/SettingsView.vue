@@ -142,6 +142,14 @@ async function exportEnv(secrets: boolean) {
     : null
   await act(ask, () => download(`/api/settings/export${secrets ? '?secrets=1' : ''}`, 'vpngw.env'))
 }
+
+// The URL Prometheus reads the metrics from: the token is in it.
+const metricsURL = ref('')
+async function showMetricsURL() {
+  await act(null, async () => {
+    metricsURL.value = (await gateway.metricsURL()).url
+  })
+}
 </script>
 
 <template>
@@ -216,6 +224,19 @@ async function exportEnv(secrets: boolean) {
             </tr>
           </tbody>
         </table>
+      </section>
+
+      <section class="card mt-4 p-4">
+        <h3 class="mb-1 text-sm font-semibold">Metrics</h3>
+        <p class="mb-3 text-sm text-slate-500">
+          Prometheus reads <span class="font-mono">/metrics</span> with the token in the URL (in a scrape config: <span class="font-mono">params: {token: [...]}</span>);
+          any other request gets 404 and counts towards the block of its address. The token is generated unless
+          <span class="font-mono">METRICS_TOKEN</span> sets it. A proxy in front of the portal may log URLs, token included.
+        </p>
+        <div class="flex flex-wrap items-center gap-2">
+          <button v-if="!metricsURL" type="button" class="btn-secondary" @click="showMetricsURL">Show the URL</button>
+          <input v-else class="input min-w-0 flex-1 font-mono" readonly :value="metricsURL" @focus="($event.target as HTMLInputElement).select()" />
+        </div>
       </section>
 
       <section class="card mt-4 p-4">

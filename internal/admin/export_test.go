@@ -50,6 +50,30 @@ func TestExportEnv(t *testing.T) {
 	}
 }
 
+// The generated metrics token: in the URL the panel shows after a recent
+// sign-in, the same in the export with secrets, not without.
+func TestMetricsURL(t *testing.T) {
+	s := withMesh(t)
+	code, body := s.send("GET", "/api/settings/metrics", "", nil)
+	tok, err := s.Core.MetricsToken()
+	if code != http.StatusOK || err != nil || len(tok) < 20 || !strings.Contains(body, "/metrics?token="+tok) || !strings.Contains(body, `"generated":true`) {
+		t.Fatalf("metrics URL: %d %s (%v)", code, body, err)
+	}
+	if again, _ := s.Core.MetricsToken(); again != tok {
+		t.Fatal("the generated token is not kept")
+	}
+	if _, body := s.send("GET", "/api/settings/export", "", nil); strings.Contains(body, tok) || !strings.Contains(body, "# METRICS_TOKEN: generated") {
+		t.Fatalf("export without secrets:\n%s", body)
+	}
+	if _, body := s.send("GET", "/api/settings/export?secrets=1", "", nil); !strings.Contains(body, "METRICS_TOKEN="+tok) {
+		t.Fatalf("export with secrets:\n%s", body)
+	}
+	old := testSignedIn(t, 24*time.Hour)
+	if code, _ := old.send("GET", "/api/settings/metrics", "", nil); code != http.StatusUnauthorized {
+		t.Fatalf("without a recent sign-in: %d", code)
+	}
+}
+
 func TestEnvQuote(t *testing.T) {
 	for in, want := range map[string]string{
 		"":                "",

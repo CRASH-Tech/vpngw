@@ -7,6 +7,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -40,6 +41,24 @@ func (a *Admin) registerGatewayAPI() {
 	m.HandleFunc("DELETE /api/configs/{name}", a.api(a.apiConfigReset))
 	m.HandleFunc("POST /api/configs/{name}/rebase", a.api(a.apiConfigRebase))
 	m.HandleFunc("GET /api/settings/export", a.api(a.apiExportEnv))
+	m.HandleFunc("GET /api/settings/metrics", a.api(a.apiMetricsURL))
+}
+
+// apiMetricsURL answers the URL Prometheus reads the metrics from, token
+// included: a secret, so only after a recent sign-in, and journalled.
+func (a *Admin) apiMetricsURL(w http.ResponseWriter, r *http.Request) {
+	if sess := a.CurrentSession(r); sess == nil || !sess.FreshAdmin(config.AdminMaxAuthAge) {
+		writeJSONStatus(w, http.StatusUnauthorized, apiErr{Error: "the metrics URL needs a recent sign-in", Login: "/login?prompt=login", Reauth: true})
+		return
+	}
+	tok, err := a.Core.MetricsToken()
+	if err != nil {
+		apiError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	_, src := a.Cfg.Resolve("METRICS_TOKEN")
+	a.Core.Audit("warn", "admin.settings", a.actor(r), "", "", portal.ClientIP(r), "viewed the metrics URL")
+	writeJSON(w, map[string]any{"url": a.Cfg.PortalURL() + "/metrics?token=" + url.QueryEscape(tok), "generated": src == config.SourceDefault})
 }
 
 // --- services ---
@@ -347,6 +366,8 @@ func (a *Admin) autoValue(key string) (string, bool) {
 		return a.Cfg.SiteName() + ": the first label of VPN_HOSTNAME", true
 	case "MASTER_KEY":
 		return "generated in " + config.DataDir + "/master.key", true
+	case "METRICS_TOKEN":
+		return "generated and kept in the database; Advanced → Metrics shows the URL", true
 	}
 	return "", false
 }

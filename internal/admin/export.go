@@ -63,6 +63,13 @@ func (a *Admin) exportEnv(secrets bool) string {
 			} else if k, err := a.Hooks.Tunnels.NodeKey(); err == nil {
 				line = "TUNNEL_PRIVATE_KEY=" + envQuote(k) + "   # generated: keeps the node's identity"
 			}
+		case src == config.SourceDefault && d.Key == "METRICS_TOKEN" && a.Core != nil:
+			// The generated token: Prometheus is configured with it.
+			if !secrets {
+				line = "# METRICS_TOKEN: generated (a secret, left out)"
+			} else if t, err := a.Core.MetricsToken(); err == nil {
+				line = "METRICS_TOKEN=" + envQuote(t) + "   # generated: Prometheus reads /metrics with it"
+			}
 		case src == config.SourceDefault:
 			if auto, ok := a.autoValue(d.Key); ok && d.Kind != config.Secret {
 				line = "# " + d.Key + ": automatic (" + auto + ")"

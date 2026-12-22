@@ -128,6 +128,27 @@ service:
 
 With MetalLB: `metallb.io/loadBalancerIPs` for a fixed address.
 
+## Metrics
+
+`/metrics` wants its token in the URL (see the main README). With the
+Prometheus Operator, a ServiceMonitor on the `-portal` Service (plain HTTP
+inside the cluster, so no Ingress logs the token):
+
+```yaml
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata: {name: vpngw, namespace: vpngw}
+spec:
+  selector: {matchLabels: {app.kubernetes.io/name: vpngw}}
+  endpoints:
+    - port: http
+      path: /metrics
+      params: {token: ["<the token>"]}
+```
+
+The token is the generated one (*Settings → Advanced → Metrics*), or set it
+in `secrets.values` as `METRICS_TOKEN`.
+
 ## Checks
 
 `make chart` lints the chart and renders it with each file in `ci/`.

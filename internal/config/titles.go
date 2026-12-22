@@ -55,8 +55,8 @@ var titles = map[string]string{
 	"TLS_CERT_FILE": "Certificate file", "TLS_KEY_FILE": "Key file", "ACME_ENABLED": "Let's Encrypt",
 	"ACME_EMAIL": "Let's Encrypt email",
 
-	"MASTER_KEY":               "Master key",
-	"METRICS_ALLOWED_NETWORKS": "Metrics networks", "TRUSTED_PROXIES": "Trusted proxies", "METRICS_TOKEN": "Metrics token",
+	"MASTER_KEY":      "Master key",
+	"TRUSTED_PROXIES": "Trusted proxies", "METRICS_TOKEN": "Metrics token",
 }
 
 // Title is the setting's name for people; the key when it has none.
