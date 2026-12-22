@@ -9,6 +9,7 @@ import { session } from '@/api/session'
 import { act } from '@/lib/actions'
 import { ago, bytes, duration, ms, pct, when } from '@/lib/format'
 import { usePoll } from '@/lib/live'
+import { readJoin } from '@/lib/join'
 
 // Links: this node's neighbours with the live state of each link; joining
 // the mesh with a join string; refused connections; links by hand.
@@ -38,10 +39,24 @@ const ttls = [
   { value: '24h', label: '1 day' },
   { value: '168h', label: '7 days' },
 ]
-const created = ref<{ join: string; expires: string } | null>(null)
+// Where the new node connects: suggested by the gateway (TUNNEL_PUBLIC_ENDPOINTS
+// or VPN_HOSTNAME), set by the operator (behind a load balancer or NAT only
+// they know it).
+const inviteAddr = ref('')
+const inviteAddrTouched = ref(false)
+watch(
+  () => d.value?.invite_endpoints,
+  (v) => {
+    if (v !== undefined && !inviteAddrTouched.value) inviteAddr.value = v
+  },
+  { immediate: true },
+)
+const created = ref<{ join: string; expires: string; to: string } | null>(null)
 async function invite() {
+  const to = inviteAddr.value.trim()
   await act(null, async () => {
-    created.value = await mesh.invite(ttl.value)
+    const r = await mesh.invite(ttl.value, to)
+    created.value = { ...r, to }
     void links.reload()
   })
 }
@@ -51,10 +66,19 @@ const revokeInvite = (key: string) => act({ title: 'Revoke the join string?', de
   return r
 })
 const joinString = ref('')
+const joinInfo = computed(() => readJoin(joinString.value))
+// The peer's address: the string's, or another one where this node reaches it.
+const joinAddr = ref('')
+watch(
+  () => joinInfo.value?.endpoints.join(', ') ?? '',
+  (v) => (joinAddr.value = v),
+)
 const joining = ref(false)
 async function join() {
   joining.value = true
-  const ok = await act(null, () => mesh.join(joinString.value))
+  const addr = joinAddr.value.trim()
+  const own = joinInfo.value?.endpoints.join(', ') ?? ''
+  const ok = await act(null, () => mesh.join(joinString.value, addr === own ? '' : addr))
   joining.value = false
   if (ok) {
     joinString.value = ''
@@ -210,17 +234,30 @@ const since = (t?: string) => (t ? duration(Date.now() - Date.parse(t)) : '')
         <template v-if="created">
           <p class="mb-2 text-sm text-emerald-700 dark:text-emerald-300">Join string, valid until {{ when(created.expires) }}. It is shown only now.</p>
           <pre id="join-string" class="code mb-2 rounded-md bg-slate-50 p-3 wrap-anywhere whitespace-pre-wrap dark:bg-slate-800/60">{{ created.join }}</pre>
+          <p class="mb-2 text-xs text-slate-500">The new node connects to <span class="font-mono">{{ created.to || d.invite_endpoints }}</span>.</p>
           <div class="flex gap-2">
             <CopyButton :text="created.join" what="Join string" />
             <button type="button" class="btn-secondary !px-2 !py-1 !text-xs" @click="created = null">Done</button>
           </div>
         </template>
         <p v-else-if="!d.can_invite" class="text-sm text-amber-700 dark:text-amber-300">This node cannot invite: {{ d.cannot_invite }}.</p>
-        <form v-else class="flex gap-2" @submit.prevent="invite">
-          <select v-model="ttl" class="input max-w-48" aria-label="Valid for">
-            <option v-for="t in ttls" :key="t.value" :value="t.value">valid for {{ t.label }}</option>
-          </select>
-          <button type="submit" class="btn-primary whitespace-nowrap">Create join string</button>
+        <form v-else class="space-y-2" @submit.prevent="invite">
+          <label class="block text-sm">
+            <span class="mb-1 block font-medium">Address to connect to</span>
+            <input v-model="inviteAddr" required spellcheck="false" autocomplete="off" class="input font-mono" placeholder="host:port" @input="inviteAddrTouched = true" />
+            <span class="mt-1 block text-xs text-slate-500">
+              Where the new node reaches this one: its address as the other side sees it, e.g. the load balancer's or the public one behind NAT. host:port, several separated by commas; tls:// or aead:// for another transport.
+              <template v-if="d.invite_endpoints && inviteAddr.trim() !== d.invite_endpoints">
+                <button type="button" class="underline" @click="(inviteAddr = d.invite_endpoints), (inviteAddrTouched = false)">Use {{ d.invite_endpoints }}</button>
+              </template>
+            </span>
+          </label>
+          <div class="flex gap-2">
+            <select v-model="ttl" class="input max-w-48" aria-label="Valid for">
+              <option v-for="t in ttls" :key="t.value" :value="t.value">valid for {{ t.label }}</option>
+            </select>
+            <button type="submit" class="btn-primary whitespace-nowrap" :disabled="!inviteAddr.trim()">Create join string</button>
+          </div>
         </form>
         <table v-if="d.invites.length" class="data-table mt-3">
           <thead>
@@ -254,7 +291,15 @@ const since = (t?: string) => (t ? duration(Date.now() - Date.parse(t)) : '')
         <p class="mb-3 text-sm text-slate-500">Paste a join string from a node of the mesh (its Links page → Invite a node). This node connects to it and is linked with it; what each side offers is announced in the mesh.</p>
         <form class="space-y-2" @submit.prevent="join">
           <textarea v-model="joinString" rows="3" required spellcheck="false" autocomplete="off" class="input font-mono text-xs" placeholder="vpngw-join:…" aria-label="Join string" />
-          <button type="submit" class="btn-primary" :disabled="joining || !joinString.trim()">{{ joining ? 'Joining…' : 'Join' }}</button>
+          <template v-if="joinInfo">
+            <p class="text-xs text-slate-500">Joins through <b>{{ joinInfo.node }}</b>; the string is valid until {{ when(joinInfo.expires.toISOString()) }}.</p>
+            <label class="block text-sm">
+              <span class="mb-1 block font-medium">Peer address</span>
+              <input v-model="joinAddr" required spellcheck="false" autocomplete="off" class="input font-mono" placeholder="host:port" />
+              <span class="mt-1 block text-xs text-slate-500">Where this node reaches {{ joinInfo.node }}: from the string; change it if {{ joinInfo.node }} is reached here at another address. Kept as the link's address.</span>
+            </label>
+          </template>
+          <button type="submit" class="btn-primary" :disabled="joining || !joinString.trim() || (!!joinInfo && !joinAddr.trim())">{{ joining ? 'Joining…' : 'Join' }}</button>
         </form>
         <p class="mt-2 text-xs text-slate-500">This node joins as <b>{{ d.node }}</b> (NODE_NAME); the name must be free in the mesh.</p>
       </section>

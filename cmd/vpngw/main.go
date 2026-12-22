@@ -122,14 +122,29 @@ func ctlClient() *http.Client {
 	}}
 }
 
-// meshCommand runs vpngw invite [validity] or vpngw join <join string> (the
-// string may also come on stdin) against the running gateway.
+// meshCommand runs vpngw invite [-e address] [validity] or vpngw join
+// [-e address] <join string> (the string may also come on stdin) against the
+// running gateway. -e is where the new node connects (host:port, several
+// separated by commas): for invite the address put into the string, for
+// join instead of the string's.
 func meshCommand(cmd string, args []string) int {
 	form := url.Values{}
+	var eps string
+	for len(args) > 0 && (args[0] == "-e" || strings.HasPrefix(args[0], "-e=")) {
+		if v, ok := strings.CutPrefix(args[0], "-e="); ok {
+			eps, args = v, args[1:]
+		} else if len(args) > 1 {
+			eps, args = args[1], args[2:]
+		} else {
+			args = nil
+			eps = ""
+		}
+	}
+	form.Set("endpoints", eps)
 	switch cmd {
 	case "invite":
 		if len(args) > 1 {
-			fmt.Fprintln(os.Stderr, "usage: vpngw invite [validity, e.g. 1h (default), 30m, 24h]")
+			fmt.Fprintln(os.Stderr, "usage: vpngw invite [-e host:port] [validity, e.g. 1h (default), 30m, 24h]\n  -e: where the new node connects to this one (default TUNNEL_PUBLIC_ENDPOINTS or VPN_HOSTNAME)")
 			return 2
 		}
 		if len(args) == 1 {
@@ -142,7 +157,7 @@ func meshCommand(cmd string, args []string) int {
 			s = string(b)
 		}
 		if strings.TrimSpace(s) == "" {
-			fmt.Fprintln(os.Stderr, "usage: vpngw join <join string from vpngw invite on the other node>")
+			fmt.Fprintln(os.Stderr, "usage: vpngw join [-e host:port] <join string from vpngw invite on the other node>\n  -e: where to connect instead of the string's address")
 			return 2
 		}
 		form.Set("string", s)
@@ -163,7 +178,7 @@ func meshCommand(cmd string, args []string) int {
 	}
 	if cmd == "invite" {
 		fmt.Println(out)
-		fmt.Fprintln(os.Stderr, "valid until "+resp.Header.Get("X-Expires")+", once: give it to the node that is to join (vpngw join, TUNNEL_JOIN or its Tunnels page)")
+		fmt.Fprintln(os.Stderr, "valid until "+resp.Header.Get("X-Expires")+", once: give it to the node that is to join (vpngw join, TUNNEL_JOIN or its Links page)")
 	} else {
 		fmt.Println("linked with " + out)
 	}
@@ -888,7 +903,7 @@ func startCtl(c *core.Core, health *healthHandler, tun *tunnels.Manager) (net.Li
 			}
 			ttl = d
 		}
-		s, exp, err := tun.Invite(ttl, "vpngw invite")
+		s, exp, err := tun.Invite(ttl, "vpngw invite", r.FormValue("endpoints"))
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
@@ -900,7 +915,7 @@ func startCtl(c *core.Core, health *healthHandler, tun *tunnels.Manager) (net.Li
 	mux.HandleFunc("POST /mesh/join", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
 		defer cancel()
-		name, err := tun.Join(ctx, r.FormValue("string"))
+		name, err := tun.Join(ctx, r.FormValue("string"), r.FormValue("endpoints"))
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusConflict)
 			return

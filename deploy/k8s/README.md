@@ -49,7 +49,8 @@ those addresses to the node the pod runs on. The node's ports 443/tcp,
 
 Keys, the overlay address, OpenVPN's CA and the daemons' configs are made by
 the gateway itself and kept in `/data`; mesh links are added in the panel
-(*Mesh → Links*, join strings) or declared with `TUNNEL_JOIN` /
+(*Mesh → Links*, join strings: the address to connect to is the
+LoadBalancer Service's, not the Ingress's) or declared with `TUNNEL_JOIN` /
 `TUNNEL_PEER_*`. *Settings → Advanced → Export* gives the values set in the
 panel as a `.env`, ready for the ConfigMap and the Secret.
 

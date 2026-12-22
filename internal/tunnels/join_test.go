@@ -19,8 +19,22 @@ func TestCanInvite(t *testing.T) {
 	if why := newManager(t, "TUNNEL_LISTEN", "off").CanInvite(); !strings.Contains(why, "TUNNEL_LISTEN is off") {
 		t.Errorf("with TUNNEL_LISTEN=off: %q", why)
 	}
-	if why := newManager(t, "TUNNEL_LISTEN", "0.0.0.0:444", "VPN_HOSTNAME", "", "PORTAL_HOSTNAME", "").CanInvite(); !strings.Contains(why, "TUNNEL_PUBLIC_ENDPOINTS") {
+	// Without a known address the node still invites: the address is given
+	// with the invitation.
+	bare := newManager(t, "NODE_NAME", "gw", "TUNNEL_LISTEN", "0.0.0.0:444", "VPN_HOSTNAME", "", "PORTAL_HOSTNAME", "")
+	if why := bare.CanInvite(); why != "" {
 		t.Errorf("without a public name: %q", why)
+	}
+	if s := bare.InviteEndpoints(); s != "" {
+		t.Errorf("suggested %q without a public name", s)
+	}
+	if _, _, err := bare.Invite(time.Hour, "admin", ""); err == nil || !strings.Contains(err.Error(), "give the address") {
+		t.Errorf("an invitation without an address: %v", err)
+	}
+	for _, bad := range []string{"0.0.0.0:444", ":444", "lb.example.com", "ftp://lb.example.com:444"} {
+		if _, _, err := bare.Invite(time.Hour, "admin", bad); err == nil || !strings.Contains(err.Error(), "address to connect to") {
+			t.Errorf("address %q: %v", bad, err)
+		}
 	}
 	if why := newManager(t, "TUNNEL_LISTEN", "0.0.0.0:444").CanInvite(); why != "" {
 		t.Errorf("with TUNNEL_LISTEN: %q", why)
@@ -35,7 +49,7 @@ func TestInviteAndAnswer(t *testing.T) {
 		return []mesh.NodeStatus{{Name: "gw", Self: true, Key: m.PublicKey(), Addr: netip.MustParseAddr("10.255.250.1")},
 			{Name: "dc1", Key: pub(t), Iface: "gp-dc1", Addr: netip.MustParseAddr("10.255.1.1")}}
 	}
-	s, exp, err := m.Invite(30*time.Minute, "admin")
+	s, exp, err := m.Invite(30*time.Minute, "admin", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +63,7 @@ func TestInviteAndAnswer(t *testing.T) {
 	if inv.Name != "gw" || inv.Key.String() != m.PublicKey() || len(inv.Endpoints) != 2 || inv.Endpoints[1].String() != "tls://gw2.example.com:8444" {
 		t.Fatalf("invitation %+v", inv)
 	}
-	if _, _, err := m.Invite(8*24*time.Hour, "admin"); err == nil {
+	if _, _, err := m.Invite(8*24*time.Hour, "admin", ""); err == nil {
 		t.Error("an invitation for 8 days")
 	}
 	jk := inv.JoinKey.Public()
@@ -104,7 +118,7 @@ func TestInviteAndAnswer(t *testing.T) {
 	}
 
 	// Revoked and expired invitations are refused with the reason.
-	s2, _, _ := m.Invite(time.Hour, "admin")
+	s2, _, _ := m.Invite(time.Hour, "admin", "")
 	inv2, _ := mesh.ParseInvitation(s2)
 	if err := m.RevokeInvite(inv2.JoinKey.Public().String()); err != nil {
 		t.Fatal(err)
@@ -115,7 +129,7 @@ func TestInviteAndAnswer(t *testing.T) {
 	if a := m.answerJoin(inv2.JoinKey.Public(), mesh.JoinRequest{Key: pub(t), Name: "x"}, mesh.ProtocolVersion); a == nil || !strings.Contains(a.Error, "revoked") {
 		t.Errorf("revoked: %+v", a)
 	}
-	s3, _, _ := m.Invite(time.Second, "admin")
+	s3, _, _ := m.Invite(time.Second, "admin", "")
 	inv3, _ := mesh.ParseInvitation(s3)
 	time.Sleep(1100 * time.Millisecond)
 	if a := m.answerJoin(inv3.JoinKey.Public(), mesh.JoinRequest{Key: pub(t), Name: "x"}, mesh.ProtocolVersion); a == nil || !strings.Contains(a.Error, "expired") {
@@ -130,13 +144,45 @@ func TestInviteAndAnswer(t *testing.T) {
 	}
 }
 
-func TestJoinChecks(t *testing.T) {
-	gw := newManager(t, "NODE_NAME", "gw", "TUNNEL_LISTEN", "0.0.0.0:444")
-	s, _, err := gw.Invite(time.Hour, "admin")
+func TestInviteEndpoints(t *testing.T) {
+	m := newManager(t, "NODE_NAME", "gw", "TUNNEL_LISTEN", "0.0.0.0:444", "VPN_HOSTNAME", "gw.example.com")
+	if s := m.InviteEndpoints(); s != "udp://gw.example.com:444" {
+		t.Errorf("suggested %q", s)
+	}
+	// Behind a load balancer: the operator gives its address.
+	s, _, err := m.Invite(time.Hour, "admin", "10.172.161.20:444, tls://lb.example.com:8444")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := gw.Join(context.Background(), s); err == nil || !strings.Contains(err.Error(), "this node's own") {
+	inv, _ := mesh.ParseInvitation(s)
+	if got := endpointList(inv.Endpoints); got != "udp://10.172.161.20:444, tls://lb.example.com:8444" {
+		t.Errorf("join string carries %q", got)
+	}
+	s, _, _ = m.Invite(time.Hour, "admin", "")
+	if inv, _ = mesh.ParseInvitation(s); endpointList(inv.Endpoints) != "udp://gw.example.com:444" {
+		t.Errorf("default %v", inv.Endpoints)
+	}
+
+	// The joining node connects where it is told instead of the string's
+	// address.
+	site := newManager(t, "NODE_NAME", "site")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := site.Join(ctx, s, "tls://127.0.0.1:1"); err == nil || !strings.Contains(err.Error(), "tls://127.0.0.1:1") || strings.Contains(err.Error(), "gw.example.com") {
+		t.Errorf("join with another address: %v", err)
+	}
+	if _, err := site.Join(ctx, s, "0.0.0.0:444"); err == nil || !strings.Contains(err.Error(), "address to connect to") {
+		t.Errorf("join with a bad address: %v", err)
+	}
+}
+
+func TestJoinChecks(t *testing.T) {
+	gw := newManager(t, "NODE_NAME", "gw", "TUNNEL_LISTEN", "0.0.0.0:444")
+	s, _, err := gw.Invite(time.Hour, "admin", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gw.Join(context.Background(), s, ""); err == nil || !strings.Contains(err.Error(), "this node's own") {
 		t.Errorf("own string: %v", err)
 	}
 	site := newManager(t, "NODE_NAME", "site")
@@ -144,17 +190,17 @@ func TestJoinChecks(t *testing.T) {
 		t.Fatal(err)
 	}
 	var linked *AlreadyLinked
-	if _, err := site.Join(context.Background(), s); !errors.As(err, &linked) || linked.Name != "gw" {
+	if _, err := site.Join(context.Background(), s, ""); !errors.As(err, &linked) || linked.Name != "gw" {
 		t.Errorf("linked already: %v", err)
 	}
 	other := newManager(t, "NODE_NAME", "other")
 	if err := other.Save(Peer{Name: "GW", PublicKey: pub(t), Endpoint: "elsewhere.example.com:444"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := other.Join(context.Background(), s); err == nil || !strings.Contains(err.Error(), "link named GW exists") {
+	if _, err := other.Join(context.Background(), s, ""); err == nil || !strings.Contains(err.Error(), "link named GW exists") {
 		t.Errorf("name taken here: %v", err)
 	}
-	if _, err := other.Join(context.Background(), "vpngw-join:xyz"); err == nil || !strings.Contains(err.Error(), "damaged") {
+	if _, err := other.Join(context.Background(), "vpngw-join:xyz", ""); err == nil || !strings.Contains(err.Error(), "damaged") {
 		t.Errorf("damaged string: %v", err)
 	}
 }

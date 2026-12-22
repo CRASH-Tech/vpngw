@@ -112,7 +112,7 @@ func TestJoinMovesAddress(t *testing.T) {
 		return []mesh.NodeStatus{{Name: "gw", Self: true, Key: m.PublicKey(), Addr: netip.MustParseAddr("10.255.250.1")},
 			{Name: "dc1", Key: pub(t), Iface: "gp-dc1", Addr: taken}}
 	}
-	s, _, err := m.Invite(time.Hour, "admin")
+	s, _, err := m.Invite(time.Hour, "admin", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func TestJoinMovesAddress(t *testing.T) {
 		t.Fatalf("answer %+v", a)
 	}
 	free := mesh.JoinRequest{Key: pub(t), Name: "site2", Address: "10.255.3.3", AddrAuto: true}
-	s2, _, _ := m.Invite(time.Hour, "admin")
+	s2, _, _ := m.Invite(time.Hour, "admin", "")
 	inv2, _ := mesh.ParseInvitation(s2)
 	if a := m.answerJoin(inv2.JoinKey.Public(), free, mesh.ProtocolVersion); a == nil || a.Error != "" || a.Address != "" {
 		t.Fatalf("a free address moved: %+v", a)

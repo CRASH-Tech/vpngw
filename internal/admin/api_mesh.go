@@ -582,6 +582,7 @@ type apiLinks struct {
 	Invites          []apiInvite       `json:"invites"`
 	CanInvite        bool              `json:"can_invite"`
 	CannotInvite     string            `json:"cannot_invite,omitempty"` // why not
+	InviteEndpoints  string            `json:"invite_endpoints"`        // suggested address for new nodes ("" none)
 	JoinError        string            `json:"join_error,omitempty"`
 	Listens          bool              `json:"listens"` // neighbours can connect to it
 	Transports       []string          `json:"transports"`
@@ -638,6 +639,7 @@ func (a *Admin) linksState() apiLinks {
 	}
 	why := t.CanInvite()
 	out.CanInvite, out.CannotInvite = why == "", why
+	out.InviteEndpoints = t.InviteEndpoints()
 	for _, iv := range t.Invites() {
 		out.Invites = append(out.Invites, apiInvite{Key: iv.JoinKey, State: iv.State, CreatedAt: iv.CreatedAt, CreatedBy: iv.CreatedBy,
 			ExpiresAt: iv.ExpiresAt, UsedAt: iv.UsedAt, UsedBy: iv.UsedByName})
@@ -751,7 +753,8 @@ func (a *Admin) apiRemoteConfig(w http.ResponseWriter, r *http.Request) {
 
 func (a *Admin) apiInvite(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		TTL string `json:"ttl"` // a Go duration; default an hour
+		TTL       string `json:"ttl"`       // a Go duration; default an hour
+		Endpoints string `json:"endpoints"` // where the new node connects; default InviteEndpoints
 	}
 	if !readBody(w, r, &in) {
 		return
@@ -760,7 +763,7 @@ func (a *Admin) apiInvite(w http.ResponseWriter, r *http.Request) {
 	if err != nil || ttl <= 0 || ttl > 30*24*time.Hour {
 		ttl = tunnels.DefaultInviteTTL
 	}
-	s, exp, err := a.Hooks.Tunnels.Invite(ttl, a.actor(r))
+	s, exp, err := a.Hooks.Tunnels.Invite(ttl, a.actor(r), in.Endpoints)
 	if err != nil {
 		apiError(w, http.StatusUnprocessableEntity, "no invitation: "+err.Error())
 		return
@@ -781,14 +784,15 @@ func (a *Admin) apiRevokeInvite(w http.ResponseWriter, r *http.Request) {
 
 func (a *Admin) apiJoin(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Join string `json:"join"`
+		Join      string `json:"join"`
+		Endpoints string `json:"endpoints"` // where to connect instead of the string's addresses
 	}
 	if !readBody(w, r, &in) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
 	defer cancel()
-	name, err := a.Hooks.Tunnels.Join(ctx, strings.TrimSpace(in.Join))
+	name, err := a.Hooks.Tunnels.Join(ctx, strings.TrimSpace(in.Join), in.Endpoints)
 	if err != nil {
 		apiError(w, http.StatusUnprocessableEntity, "not joined: "+err.Error())
 		return

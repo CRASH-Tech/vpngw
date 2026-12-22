@@ -87,7 +87,9 @@ means upgrading every node.
 ## Joining
 
 On node A (*Mesh → Links → Invite a node*, reached by *Add node* on
-Nodes, Links and Map, or `vpngw invite [ttl]`):
+Nodes, Links and Map, or `vpngw invite [-e host:port] [ttl]`), with the
+address B connects to — given by the operator, filled in with
+`TUNNEL_PUBLIC_ENDPOINTS` or `VPN_HOSTNAME` and the listen ports when set:
 A creates a one-time join key pair, valid for one hour by default (at most
 a week), keeps its public half as a pending invitation and prints:
 
@@ -95,7 +97,8 @@ a week), keeps its public half as a pending invitation and prints:
 vpngw-join:<base64url of {v, name, endpoints, A's public key, join private key, expires}>
 ```
 
-On node B: paste it into *Mesh → Links → Join a mesh*, run `vpngw join <string>`
+On node B: paste it into *Mesh → Links → Join a mesh* (the peer address
+from the string can be changed there), run `vpngw join [-e host:port] <string>`
 or start B with `TUNNEL_JOIN=<string>` (nodes without OIDC have no portal
 users but still have the panel).
 

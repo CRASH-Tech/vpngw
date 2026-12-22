@@ -213,8 +213,11 @@ Requirements:
   variables to the environment, and a Service named like a setting
   (`openvpn` → `OPENVPN_PORT=udp://…`) sets it; the gateway then refuses to
   start and names the Service.
-- The neighbours reach the gateway at `VPN_HOSTNAME` (the load balancer's
-  address in DNS) or at `TUNNEL_PUBLIC_ENDPOINTS` set to that address. A link
+- The neighbours reach the gateway at the load balancer's address, not the
+  Ingress's (the tunnel is UDP, or TCP that nginx does not pass): give it as
+  the address to connect to when inviting a node (filled in with
+  `TUNNEL_PUBLIC_ENDPOINTS`, or `VPN_HOSTNAME` when it names the load
+  balancer in DNS). A link
   the gateway opens itself leaves through the node's masquerading: the
   neighbour sees the node's address, which is fine.
 

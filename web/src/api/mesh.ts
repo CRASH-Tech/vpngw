@@ -360,6 +360,7 @@ export interface Links {
   invites: Invite[]
   can_invite: boolean
   cannot_invite?: string
+  invite_endpoints: string // suggested address for new nodes, '' none known
   join_error?: string
   listens: boolean
   transports: string[]
@@ -454,9 +455,9 @@ export const mesh = {
   deleteLink: (name: string) => api.del<Message>(`/api/mesh/links/${q(name)}`),
   toggleLink: (name: string) => api.post<Message>(`/api/mesh/links/${q(name)}/toggle`),
   remote: (name: string) => api.get<{ name: string; config: string }>(`/api/mesh/links/${q(name)}/remote`),
-  invite: (ttl: string) => api.post<{ join: string; expires: string }>('/api/mesh/invites', { ttl }),
+  invite: (ttl: string, endpoints: string) => api.post<{ join: string; expires: string }>('/api/mesh/invites', { ttl, endpoints }),
   revokeInvite: (key: string) => api.del<Message>(`/api/mesh/invites/${q(key)}`),
-  join: (join: string) => api.post<Message>('/api/mesh/join', { join }),
+  join: (join: string, endpoints: string) => api.post<Message>('/api/mesh/join', { join, endpoints }),
 
   networks: (nat = false) => api.get<Networks>(`/api/mesh/networks${nat ? '?nat=1' : ''}`),
   setPolicy: (policy: string) => api.put<Message>('/api/mesh/policy', { policy }),

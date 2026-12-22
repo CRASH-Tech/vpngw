@@ -249,25 +249,32 @@ networks: balance, pin, deny, failover and failback).
 ## Joining
 
 A node that accepts links (every node does, on `0.0.0.0:444` by default:
-`TUNNEL_LISTEN`; reachable at `TUNNEL_PUBLIC_ENDPOINTS` or `VPN_HOSTNAME`)
-invites another one with a
-**join string**; nothing else is copied between the two:
+`TUNNEL_LISTEN`) invites another one with a **join string**; nothing else
+is copied between the two:
 
 1. On the inviting node: *Mesh → Links → Invite a node* (the *Add node*
-   button on Nodes, Links and Map leads there; valid for an
-   hour, a day or a week), or on its host `docker exec vpngw vpngw invite
-   [24h]`. The string is shown once.
+   button on Nodes, Links and Map leads there), or on its host
+   `docker exec vpngw vpngw invite [-e host:port] [24h]`. Give the
+   **address to connect to**: where the new node reaches this one, as the
+   other side sees it — the load balancer's address in Kubernetes, the
+   public one behind NAT. It is filled in with `TUNNEL_PUBLIC_ENDPOINTS`, or
+   `VPN_HOSTNAME` with the `TUNNEL_LISTEN` ports, when that is set; change
+   it as needed (host:port, several separated by commas, `tls://` or
+   `aead://` for another transport). Valid for an hour, a day or a week;
+   the string is shown once.
 2. On the new node: paste it into *Mesh → Links → Join a mesh*, or run
-   `vpngw join '<string>'`, or start it with `TUNNEL_JOIN=<string>`
-   (a node without any other tunnel settings joins this way; the variable
-   is harmless to keep: a node linked with the string's node already
-   ignores it).
+   `vpngw join [-e host:port] '<string>'`, or start it with
+   `TUNNEL_JOIN=<string>` (a node without any other tunnel settings joins
+   this way; the variable is harmless to keep: a node linked with the
+   string's node already ignores it). The panel shows the string's node and
+   its **peer address**; change it (or give `-e`) when this node reaches
+   that node at another address. It is kept as the link's address.
 
 The new node connects to the inviting one with the string's one-time key;
 in that handshake it tells its name, public key and overlay address, and
 gets a fresh PSK for the link. The inviting node stores it as a neighbour
-that connects to it, the new node stores the inviting one with the string's
-addresses; then they link like any neighbours, and what each offers is
+that connects to it, the new node stores the inviting one with the peer address
+(the string's, or the one given); then they link like any neighbours, and what each offers is
 announced in the mesh.
 
 - The string is a secret until used: whoever has it can join the mesh. It
@@ -344,7 +351,7 @@ TUNNEL_PSK=...                    # default PSK
 TUNNEL_TRANSPORT=udp              # udp | aead | tls, for addresses written without one
 TUNNEL_MTU=1320                   # see "MTU" below
 TUNNEL_LISTEN=0.0.0.0:444         # default; where neighbours connect to us; several: 0.0.0.0:444, tls://0.0.0.0:8444; off: connect out only
-TUNNEL_PUBLIC_ENDPOINTS=...       # optional: how others reach us (default: VPN_HOSTNAME with the TUNNEL_LISTEN ports); in join strings
+TUNNEL_PUBLIC_ENDPOINTS=...       # optional: how others reach us (default: VPN_HOSTNAME with the TUNNEL_LISTEN ports); suggested for join strings
 TUNNEL_JOIN=vpngw-join:...        # optional: join the mesh through another node on start (see "Joining")
 TUNNEL_ADDRESS=                   # optional: overlay address (default 10.255.x.y from the key, kept, moved on a clash)
 TUNNEL_DEAD_AFTER=5s              # a link answering no probe this long is dropped and dialled again

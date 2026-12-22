@@ -41,7 +41,8 @@ type Invite struct {
 }
 
 // CanInvite says why this node cannot invite others ("" if it can): the
-// new node connects to it, so it must accept links at a known address.
+// new node connects to it, so it must accept links. Where it connects is
+// given with each invitation (InviteEndpoints suggests it).
 func (m *Manager) CanInvite() string {
 	if !mesh.ValidPeerName(m.SiteName()) {
 		return "this node's name " + m.SiteName() + " is not valid: set NODE_NAME"
@@ -52,21 +53,58 @@ func (m *Manager) CanInvite() string {
 	if st := m.Status(); st.Running && len(st.Info.Listen) == 0 && len(st.Info.ListenFailed) > 0 {
 		return "this node does not accept links: " + st.Info.ListenFailed[0]
 	}
-	eps := m.PublicEndpoints()
-	if len(eps) == 0 {
-		return "set TUNNEL_PUBLIC_ENDPOINTS: how other nodes reach this one"
-	}
-	for _, e := range eps {
-		if host, _, _ := net.SplitHostPort(e.Addr); host == "" || host == "0.0.0.0" {
-			return "set TUNNEL_PUBLIC_ENDPOINTS (or VPN_HOSTNAME): how other nodes reach this one"
-		}
-	}
 	return ""
 }
 
+// InviteEndpoints suggests where a new node connects to this one:
+// TUNNEL_PUBLIC_ENDPOINTS, or VPN_HOSTNAME with the TUNNEL_LISTEN ports;
+// "" when that is no usable address. The operator may give another one
+// (behind a load balancer or NAT only they know it).
+func (m *Manager) InviteEndpoints() string {
+	eps := m.PublicEndpoints()
+	if checkReach(eps) != nil {
+		return ""
+	}
+	return endpointList(eps)
+}
+
+// ReachEndpoints parses addresses a node is to be reached at, as typed:
+// host:port, several separated by commas; udp://, aead:// or tls:// for
+// the transport (default TUNNEL_TRANSPORT).
+func (m *Manager) ReachEndpoints(s string) ([]mesh.Endpoint, error) {
+	eps, err := mesh.ParseEndpoints(s, m.Cfg.Str("TUNNEL_TRANSPORT"))
+	if err != nil {
+		return nil, err
+	}
+	return eps, checkReach(eps)
+}
+
+func checkReach(eps []mesh.Endpoint) error {
+	if len(eps) == 0 {
+		return errors.New("no address to connect to: give host:port")
+	}
+	for _, e := range eps {
+		host, _, _ := net.SplitHostPort(e.Addr)
+		if a, err := netip.ParseAddr(host); host == "" || err == nil && a.IsUnspecified() {
+			return fmt.Errorf("%s: not an address to connect to", e)
+		}
+	}
+	return nil
+}
+
+func endpointList(eps []mesh.Endpoint) string {
+	s := make([]string, len(eps))
+	for i, e := range eps {
+		s[i] = e.String()
+	}
+	return strings.Join(s, ", ")
+}
+
 // Invite creates an invitation valid for ttl and returns its join string.
-// The string is shown once: only the public half of its key is kept.
-func (m *Manager) Invite(ttl time.Duration, by string) (string, time.Time, error) {
+// The new node connects to endpoints (see ReachEndpoints; "" for
+// InviteEndpoints). The string is shown once: only the public half of its
+// key is kept.
+func (m *Manager) Invite(ttl time.Duration, by, endpoints string) (string, time.Time, error) {
 	if why := m.CanInvite(); why != "" {
 		return "", time.Time{}, errors.New(why)
 	}
@@ -75,6 +113,15 @@ func (m *Manager) Invite(ttl time.Duration, by string) (string, time.Time, error
 	}
 	if ttl > MaxInviteTTL {
 		return "", time.Time{}, fmt.Errorf("an invitation is valid for at most %s", MaxInviteTTL)
+	}
+	if strings.TrimSpace(endpoints) == "" {
+		if endpoints = m.InviteEndpoints(); endpoints == "" {
+			return "", time.Time{}, errors.New("give the address the new node connects to (host:port): this node knows none (TUNNEL_PUBLIC_ENDPOINTS, VPN_HOSTNAME)")
+		}
+	}
+	eps, err := m.ReachEndpoints(endpoints)
+	if err != nil {
+		return "", time.Time{}, fmt.Errorf("address to connect to: %v", err)
 	}
 	k, err := m.privateKey()
 	if err != nil {
@@ -85,12 +132,12 @@ func (m *Manager) Invite(ttl time.Duration, by string) (string, time.Time, error
 		return "", time.Time{}, err
 	}
 	now := time.Now()
-	inv := mesh.Invitation{Name: m.SiteName(), Key: k.Public(), Endpoints: m.PublicEndpoints(), JoinKey: jk,
+	inv := mesh.Invitation{Name: m.SiteName(), Key: k.Public(), Endpoints: eps, JoinKey: jk,
 		Expires: now.Add(ttl).Truncate(time.Second)}
 	if err := m.Store.AddTunnelInvite(&store.TunnelInvite{JoinKey: jk.Public().String(), CreatedAt: now, ExpiresAt: inv.Expires, CreatedBy: by}); err != nil {
 		return "", time.Time{}, err
 	}
-	slog.Info("mesh invitation created", "by", by, "expires", inv.Expires.UTC().Format(time.RFC3339), "join_key", jk.Public().String())
+	slog.Info("mesh invitation created", "by", by, "expires", inv.Expires.UTC().Format(time.RFC3339), "join_key", jk.Public().String(), "connect_to", endpointList(eps))
 	return inv.String(), inv.Expires, nil
 }
 
@@ -249,11 +296,18 @@ func (m *Manager) checkJoiner(p Peer) error {
 
 // Join links this node with the node of a join string: it connects with
 // the string's key, gets the PSK of the link and stores the node as a
-// neighbour to connect to. It returns the neighbour's name.
-func (m *Manager) Join(ctx context.Context, s string) (string, error) {
+// neighbour to connect to. endpoints, if given, replace the string's
+// addresses of that node (see ReachEndpoints). It returns the neighbour's
+// name.
+func (m *Manager) Join(ctx context.Context, s, endpoints string) (string, error) {
 	inv, err := mesh.ParseInvitation(s)
 	if err != nil {
 		return "", err
+	}
+	if strings.TrimSpace(endpoints) != "" {
+		if inv.Endpoints, err = m.ReachEndpoints(endpoints); err != nil {
+			return "", fmt.Errorf("address to connect to: %v", err)
+		}
 	}
 	m.joinMu.Lock()
 	defer m.joinMu.Unlock()
@@ -288,11 +342,7 @@ func (m *Manager) Join(ctx context.Context, s string) (string, error) {
 	if ans.Name != "" && mesh.ValidPeerName(ans.Name) {
 		peerName = ans.Name
 	}
-	eps := make([]string, len(inv.Endpoints))
-	for i, e := range inv.Endpoints {
-		eps[i] = e.String()
-	}
-	p := Peer{Name: peerName, PublicKey: inv.Key.String(), Endpoint: strings.Join(eps, ", "), PSK: ans.PSK, Source: "admin"}
+	p := Peer{Name: peerName, PublicKey: inv.Key.String(), Endpoint: endpointList(inv.Endpoints), PSK: ans.PSK, Source: "admin"}
 	if err := m.Validate(p); err != nil {
 		return "", fmt.Errorf("%s admitted this node, but the link cannot be stored here: %v", peerName, err)
 	}
@@ -336,7 +386,7 @@ func (m *Manager) joinFromEnv(ctx context.Context) {
 	}
 	backoff := 5 * time.Second
 	for ctx.Err() == nil {
-		name, err := m.Join(ctx, s)
+		name, err := m.Join(ctx, s, "")
 		var linked *AlreadyLinked
 		var refused *mesh.JoinRefused
 		switch {
