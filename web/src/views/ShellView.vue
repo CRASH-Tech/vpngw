@@ -123,12 +123,20 @@ const activeClass = '!bg-slate-200/70 !text-slate-900 dark:!bg-slate-800 dark:!t
         <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-sky-100 text-xs font-semibold text-sky-900 dark:bg-sky-900 dark:text-sky-100">{{ initials }}</span>
         <span class="min-w-0 flex-1">
           <span class="block truncate text-sm font-medium" :title="session.info?.username">{{ session.info?.username }}</span>
-          <span class="flex gap-3 text-xs text-slate-500">
-            <button type="button" class="hover:underline" @click="theme = theme === 'dark' ? 'light' : 'dark'">{{ theme === 'dark' ? 'Light' : 'Dark' }} theme</button>
+          <span class="flex flex-wrap gap-x-3 text-xs whitespace-nowrap text-slate-500">
             <RouterLink v-if="session.info?.vpn" :to="{ name: 'portal' }" class="hover:underline">My VPN</RouterLink>
             <button type="button" class="hover:underline" @click="signOut">Sign out</button>
           </span>
         </span>
+        <button
+          type="button"
+          class="shrink-0 rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+          :title="theme === 'dark' ? 'Light theme' : 'Dark theme'"
+          :aria-label="theme === 'dark' ? 'Light theme' : 'Dark theme'"
+          @click="theme = theme === 'dark' ? 'light' : 'dark'"
+        >
+          <Icon :name="theme === 'dark' ? 'sun' : 'moon'" />
+        </button>
       </div>
       <p class="mt-2 truncate px-2 font-mono text-[11px] text-slate-400 dark:text-slate-500">vpngw {{ session.info?.version }}</p>
     </nav>
