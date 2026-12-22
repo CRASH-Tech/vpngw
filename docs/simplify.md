@@ -114,11 +114,13 @@ TUNNEL_EXPORTS=10.4.0.0/16 backup, 10.221.0.0/24 transit via vpn-test3,vpn-test4
   editor of *Mesh → Networks*. `test/e2e/sites.sh` checks the new
   behaviour.
 
-### S6 — Automatic MTU
+### S6 — Automatic MTU (done)
 
 - Remove `TUNNEL_MTU`: the MTU of each link's interface follows its
   measured path MTU (udp); a node accepts packets up to the largest size
   whatever its own MTU. Stream transports (aead, tls) use a fixed MTU.
+  Done: every node offers 1320 (`mesh.DefaultMTU`, 1372 bytes on the wire
+  over udp); the path MTU search lowers it per link, as before.
 - Checked on the lab: the Kubernetes node (which needed 1260 by hand),
   large packets with DF set, a download through the tunnel. Should the
   measurement not hold, a constant 1260 instead.

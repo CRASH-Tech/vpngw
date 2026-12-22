@@ -324,7 +324,7 @@ func (m *Manager) Join(ctx context.Context, s, endpoints string) (string, error)
 	addr, auto := m.NodeAddress()
 	ans, err := mesh.Join(ctx, inv, mesh.JoinOptions{
 		Request: mesh.JoinRequest{Key: k.Public().String(), Name: name, Address: addr.Addr().String(), AddrAuto: auto},
-		MTU:     m.Cfg.Int("TUNNEL_MTU"), FwMark: fwMark,
+		FwMark:  fwMark,
 	})
 	if err != nil {
 		return "", err

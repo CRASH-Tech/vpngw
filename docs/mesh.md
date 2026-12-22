@@ -85,8 +85,8 @@ means upgrading every node.
   (ICMP), no answer (wrong key, firewall on the path or at the site), protocol
   version mismatch, handshake rejected.
 - **MTU** is negotiated in the handshake (minimum of both) and, over `udp`,
-  checked with probes of increasing size; the link uses what passes.
-  `TUNNEL_MTU` becomes an upper bound.
+  checked with probes of increasing size; the link uses what passes, at
+  most 1320 bytes (nothing to set).
 
 ## Joining
 

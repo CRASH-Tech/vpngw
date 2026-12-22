@@ -32,8 +32,9 @@ cleanup() {
   for n in wan lan-a lan-b net-x net-y net-z; do docker network rm $P-$n >/dev/null 2>&1; done
 }
 cleanup
-# The path between the sites is narrower (MTU 1300) than TUNNEL_MTU + 52
-# (1312): the tunnel's outer packets must be fragmented, not lost.
+# The path between the sites is narrower (MTU 1300) than the tunnel's full
+# packets (MTU 1320 + 52): its outer packets must be fragmented, not lost.
+# Nobody sets the MTU: each node finds it by itself.
 docker network create --subnet 172.31.240.0/24 -o com.docker.network.driver.mtu=1300 $P-wan >/dev/null
 # LANs without an address on the host: only the site nodes route into them.
 docker network create --subnet 10.66.0.0/23 -o com.docker.network.bridge.inhibit_ipv4=true $P-lan-a >/dev/null
@@ -58,7 +59,7 @@ node() { # name ip lan lan-ip env... (lan "-": none)
   docker create --rm --name $P-$name --network $P-wan --ip $ip --cap-add NET_ADMIN --device /dev/net/tun \
     --sysctl net.ipv4.ip_forward=1 --sysctl net.ipv4.conf.all.rp_filter=2 \
     -e PORTAL_HOSTNAME=$name.example.com -e EMERGENCY_USER=admin -e EMERGENCY_PASS=admin-pass \
-    -e TUNNEL_MTU=1260 "$@" vpngw:latest >/dev/null
+    "$@" vpngw:latest >/dev/null
   [ "$lan" = - ] || docker network connect --ip $lanip $P-$lan $P-$name
   docker start $P-$name >/dev/null
 }
@@ -126,8 +127,8 @@ check "site A counted the refused connection" "docker exec $P-a nft list counter
 check "host of site A reaches 10.77.0.10 behind site B (listener to connector)" "docker exec $P-target ping -c3 -W3 10.77.0.10 >/dev/null"
 check "site B returned the replies into the tunnel they came from" "docker exec $P-b ip route show table all | grep -q 'default dev gp-sitea table 155'"
 check "host of site B reaches site A's internet via its transit via" "docker exec $P-host-b ping -c3 -W3 10.88.0.10 >/dev/null"
-check "MTU: 1260-byte packets pass B->A" "docker exec $P-host-b ping -c2 -W3 -M do -s 1232 10.66.0.10 >/dev/null"
-check "MTU: larger packets get fragmentation-needed (mtu 1260)" "docker exec $P-host-b ping -c3 -W3 -M do -s 1300 10.66.0.10 2>&1 | grep -qE 'mtu ?=? ?1260|Message too long'"
+check "MTU: 1320-byte packets pass B->A" "docker exec $P-host-b ping -c2 -W3 -M do -s 1292 10.66.0.10 >/dev/null"
+check "MTU: larger packets get fragmentation-needed (mtu 1320)" "docker exec $P-host-b ping -c3 -W3 -M do -s 1360 10.66.0.10 2>&1 | grep -qE 'mtu ?=? ?1320|Message too long'"
 check "MTU: 10 MB over TCP from site A to site B's host" "[ \"\$(docker exec $P-host-b curl -s -m 60 -o /dev/null -w '%{size_download}' http://10.66.0.10:8080/10M)\" = 10000000 ]"
 check "MTU: 10 MB over TCP from site B to site A's host" "[ \"\$(docker exec $P-target curl -s -m 60 -o /dev/null -w '%{size_download}' http://10.77.0.10:8080/10M)\" = 10000000 ]"
 check "site B node itself does not use the tunnel" "! docker exec $P-b ping -c1 -W2 10.66.0.10 >/dev/null"
@@ -187,7 +188,7 @@ bare() { # name ip env...
   name=$1 ip=$2; shift 2
   docker run -d --rm --name $P-$name --network $P-wan --ip $ip --cap-add NET_ADMIN --device /dev/net/tun \
     -e PORTAL_HOSTNAME=$name.example.com -e EMERGENCY_USER=admin -e EMERGENCY_PASS=admin-pass \
-    -e TUNNEL_MTU=1260 "$@" vpngw:latest >/dev/null
+    "$@" vpngw:latest >/dev/null
 }
 JOIN=$(docker exec $P-a vpngw invite 10m 2>/dev/null)
 check "A printed a join string" "echo '$JOIN' | grep -q '^vpngw-join:'"

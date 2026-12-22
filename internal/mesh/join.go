@@ -143,7 +143,7 @@ func Join(ctx context.Context, inv Invitation, o JoinOptions) (*JoinAnswer, erro
 		o.Wait = 5 * time.Second
 	}
 	if o.MTU <= 0 {
-		o.MTU = 1320
+		o.MTU = DefaultMTU
 	}
 	if time.Now().After(inv.Expires) {
 		return nil, &JoinRefused{Node: inv.Name, Text: fmt.Sprintf("the join string expired %s", inv.Expires.UTC().Format(time.RFC3339))}

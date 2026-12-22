@@ -42,7 +42,7 @@ same compose file (`COMPOSE_PROFILES` in `.env`):
 client (the same Authentik application for all of them), the emergency
 administrator, the `LAB_*` values and `COMPOSE_PROFILES`. The certificate (`*.rhost.io`) is the
 uploaded one in `data/tls/`. Everything about the mesh is set in each
-panel: *Settings → Mesh* (`TUNNEL_EXPORTS`, `TUNNEL_MTU=1260`; every node
+panel: *Settings → Mesh* (`TUNNEL_EXPORTS`; every node
 listens on the default `0.0.0.0:444`), links with join strings (*Mesh → Links*); every node
 links with all the others.
 
@@ -65,8 +65,8 @@ stay on the host):
 ```sh
 . deploy/lab/api.sh 10.171.161.202                 # vpn-test3
 labapi GET /api/settings                           # every setting, its origin and problems
-labapi PUT /api/settings '{"set":{"TUNNEL_MTU":"1260"}}'
-labapi PUT /api/settings '{"reset":["TUNNEL_MTU"]}'
+labapi PUT /api/settings '{"set":{"LOG_LEVEL":"debug"}}'
+labapi PUT /api/settings '{"reset":["LOG_LEVEL"]}'
 labapi POST /api/restart                           # when a change waits for a gateway restart
 labapi GET /api/mesh/links
 labapi POST /api/mesh/invites '{"ttl":"1h"}'       # {"join": "vpngw-join:…"}: paste on the other node
@@ -101,7 +101,7 @@ the repository's root, not committed), from the chart with
 | VPN (load balancer, pool `int`) | 10.172.161.20, name `vpn-k8s.rhost.io` (no DNS: pin it in the client) |
 | Portal and panel (Ingress) | `https://portal-k8s.rhost.io` at 10.172.161.17 |
 | Node, state | `bgp-161-worker-1`, `/var/lib/vpngw` on the node |
-| Set in its panel | `TUNNEL_PUBLIC_ENDPOINTS=10.172.161.20:444`, `TUNNEL_MTU=1260`, `VPN_POOLS=10.241.0.0/20`, `TUNNEL_EXPORTS=10.171.161.210/32`, `ROUTED_SOURCES=10.240.0.0/20` |
+| Set in its panel | `TUNNEL_PUBLIC_ENDPOINTS=10.172.161.20:444`, `VPN_POOLS=10.241.0.0/20`, `TUNNEL_EXPORTS=10.171.161.210/32`, `ROUTED_SOURCES=10.240.0.0/20` |
 
 vpn-test3 and vpn-test4 list its pool in `ROUTED_SOURCES`. With
 `hostNetwork` it serves a LAN host on the lab network: `k8s-lan-host`

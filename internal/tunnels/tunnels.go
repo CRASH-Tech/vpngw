@@ -655,7 +655,6 @@ func (m *Manager) nodeConfig() (mesh.Config, error) {
 		Public:       public,
 		Sources:      m.Sources(),
 		AutoLinks:    true,
-		MTU:          m.Cfg.Int("TUNNEL_MTU"),
 		FwMark:       fwMark,
 		Listen:       listen,
 		ListenSoft:   m.listenDefault(),
@@ -990,7 +989,6 @@ func (m *Manager) RemoteConfig(p Peer) string {
 	if p.Transport != "" {
 		line(pre+"TRANSPORT", p.Transport, "")
 	}
-	line("TUNNEL_MTU", strconv.Itoa(m.Cfg.Int("TUNNEL_MTU")), "")
 	b.WriteString("# what the site offers to the mesh: TUNNEL_EXPORTS (its networks; 0.0.0.0/0 = internet exit)\n")
 	return b.String()
 }

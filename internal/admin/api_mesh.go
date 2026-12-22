@@ -317,7 +317,7 @@ func (a *Admin) meshSelf() apiSelf {
 	s := apiSelf{Name: t.SiteName(), Key: st.PublicKey, KeyFrom: "generated", Running: st.Running, Since: st.Since, Error: st.Error,
 		JoinError: st.JoinError, Address: addr.String(), AddressAuto: auto, Listen: []string{}, ListenSetting: a.Cfg.Str("TUNNEL_LISTEN"),
 		ListenFailed: orEmpty(st.Info.ListenFailed),
-		Public:       []string{}, MTU: a.Cfg.Int("TUNNEL_MTU"), Transport: a.Cfg.Str("TUNNEL_TRANSPORT"), Transit: st.Info.Transit,
+		Public:       []string{}, MTU: mesh.DefaultMTU, Transport: a.Cfg.Str("TUNNEL_TRANSPORT"), Transit: st.Info.Transit,
 		Dropped: st.Info.Dropped, Exports: prefixStrings(t.Exports()), ExportsFrom: a.origin("TUNNEL_EXPORTS"),
 		ExportsText: config.FormatExports(a.Cfg.Exports()), Routed: prefixStrings(a.Cfg.RoutedSources()), RoutedFrom: a.origin("ROUTED_SOURCES"),
 		LANRoutes: []apiLANRoute{}, SourceRoutes: []apiSourceRoute{}, RoutedProblems: orEmpty(t.RoutedProblems()),

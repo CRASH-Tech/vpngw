@@ -411,8 +411,8 @@ def main():
         c.stop()
     # MTU: largest packets fit, larger ones get "fragmentation needed" back
     # (path MTU discovery) instead of vanishing, bulk TCP completes; through
-    # a site's tunnel (TUNNEL_MTU) on every protocol.
-    mtu = int(sh("docker exec vpngw cat /sys/class/net/gp-fakedc/mtu", check=False).stdout.strip() or "1260")
+    # a site's tunnel on every protocol.
+    mtu = int(sh("docker exec vpngw cat /sys/class/net/gp-fakedc/mtu", check=False).stdout.strip() or "1320")
     for proto in ("openvpn", "anyconnect", "ikev2"):
         c = Client("mtu-" + proto)
         ip = connect(c, proto, ADMIN, APASS)

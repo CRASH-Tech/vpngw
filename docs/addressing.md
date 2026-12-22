@@ -205,9 +205,8 @@ Requirements:
 - `NET_ADMIN`, `/dev/net/tun` (host path device), `net.ipv4.ip_forward=1` in
   the pod (an unsafe sysctl: allow it in the kubelet or run privileged), the
   kernel's nftables, NAT, XFRM and TUN modules on the node.
-- The pod network's MTU: when the CNI gives the pod a smaller interface MTU
-  than the hosts', lower `TUNNEL_MTU` accordingly (OpenVPN clients get MTU
-  1420). With
+- The pod network's MTU: nothing to set for the mesh (its links measure the
+  path, see [tunnels.md](tunnels.md#mtu)); OpenVPN clients get MTU 1420. With
   `externalTrafficPolicy: Local` the VPN traffic does not cross the overlay
   between nodes.
 - `enableServiceLinks: false`: otherwise every Service of the namespace adds

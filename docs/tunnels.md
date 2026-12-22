@@ -379,7 +379,6 @@ GEOIP_DB=                         # optional: an mmdb file or https URL for coun
 TUNNEL_EXPORTS="10.20.0.0/16, 10.4.0.0/16 backup, 192.168.10.0/24 transit via lat, 0.0.0.0/0"   # behind this host; marks: backup, transit [via nodes]; 0.0.0.0/0 = internet exit
 TUNNEL_PRIVATE_KEY=...            # optional; generated and kept encrypted when empty
 TUNNEL_TRANSPORT=udp              # udp | aead | tls, for addresses written without one
-TUNNEL_MTU=1320                   # see "MTU" below
 TUNNEL_LISTEN=0.0.0.0:444         # default; where neighbours connect to us; several: 0.0.0.0:444, tls://0.0.0.0:8444; off: connect out only
 TUNNEL_PUBLIC_ENDPOINTS=...       # optional: how others reach us (default: VPN_HOSTNAME with the TUNNEL_LISTEN ports); suggested for join strings
 TUNNEL_JOIN=vpngw-join:...        # optional: join the mesh through another node on start (see "Joining")
@@ -505,12 +504,13 @@ Metrics (`/metrics`): `vpngw_mesh_link_up`, `vpngw_mesh_link_degraded`,
 
 ## MTU
 
-With the `udp` transport a tunnel packet is the inner packet plus 52 bytes
-(IP, UDP, counter, tag), and random padding fills it up to the MTU.
-`TUNNEL_MTU` is the largest inner packet; the two sides tell each other
-theirs in the handshake and the tunnel uses the smaller one (the site's
-interface `gp-*` gets it). Symptoms of a too large MTU: ping works, TCP
-downloads stall.
+Nothing to set. A link carries inner packets of up to 1320 bytes; with the
+`udp` transport a tunnel packet is the inner packet plus 52 bytes (IP, UDP,
+counter, tag), 1372 bytes in all, and random padding fills it up to the MTU.
+Over `udp` each link measures what its path carries and goes below 1320 when
+needed (below); `aead` and `tls` links keep 1320, the stream below them
+splits it. The interface `gp-*` of a node gets the smallest MTU on the path
+to it (10 bytes less when it is reached through other nodes).
 
 What happens with packets of each size:
 
@@ -528,9 +528,9 @@ What happens with packets of each size:
   carries N-byte packets"). The size is confirmed every minute and a larger
   one looked for every ten. It is kept per neighbour: after a restart the
   link starts with it and only confirms it (*Mesh → Links* shows *path MTU
-  N (found)*). Nothing to set by hand; `TUNNEL_MTU` stays the ceiling.
+  N (found)*). It never goes above 1320.
 
-`make e2e` and `make e2e-sites` check this: 1260-byte packets pass, larger
+`make e2e` and `make e2e-sites` check this: 1320-byte packets pass, larger
 ones are signalled, 10 MB TCP transfers complete, also over a path narrower
 than the tunnel and over one that drops fragments.
 

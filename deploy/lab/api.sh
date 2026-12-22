@@ -4,7 +4,7 @@
 # never printed). Source it, then call labapi:
 #   . deploy/lab/api.sh 10.171.161.202        # vpn-test3
 #   labapi GET /api/settings
-#   labapi PUT /api/settings '{"set":{"TUNNEL_MTU":"1260"},"reset":["LOG_LEVEL"]}'
+#   labapi PUT /api/settings '{"set":{"LOG_LEVEL":"debug"}}'
 #   . deploy/lab/api.sh k8s                   # vpn-k8s on the test cluster,
 #                                             # through its Ingress
 # LAB_HOSTNAME overrides the name the portal is reached by (default: the

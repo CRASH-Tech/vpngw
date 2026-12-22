@@ -45,7 +45,6 @@ var titles = map[string]string{
 
 	"TUNNEL_PRIVATE_KEY": "Node key", "TUNNEL_ADDRESS": "Overlay address", "TUNNEL_EXPORTS": "Exported networks", "ROUTED_SOURCES": "Routed sources", "TUNNEL_LISTEN": "Listen addresses",
 	"TUNNEL_PUBLIC_ENDPOINTS": "Public addresses", "TUNNEL_TRANSPORT": "Default transport", "TUNNEL_JOIN": "Join string",
-	"TUNNEL_MTU":             "Link MTU",
 	"TUNNEL_TRANSIT_DOMAINS": "Domains of transit hosts", "TUNNEL_TRANSIT_DOMAINS_GATEWAY": "Exit for those domains",
 	"TUNNEL_TRANSIT_DOMAINS_DNS": "DNS for those domains",
 

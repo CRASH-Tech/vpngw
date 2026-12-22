@@ -150,7 +150,7 @@ type Config struct {
 	// does too, by itself (the record says so). The owner
 	// stores and configures those links.
 	AutoLinks bool
-	MTU       int
+	MTU       int        // largest inner packet offered to neighbours; 0 = DefaultMTU
 	FwMark    int        // SO_MARK of the tunnels' own sockets
 	Listen    []Endpoint // where sites may connect; empty = we only connect out
 	// ListenSoft: a listener that cannot be opened (the port is taken) is
@@ -187,7 +187,16 @@ type Config struct {
 	OpenDevice func(name string, addr netip.Prefix, mtu int) (Device, error)
 }
 
+// DefaultMTU is the largest inner packet a link carries: 1372 bytes on the
+// wire over udp, which fits most paths without fragments. Over udp each link
+// measures what its path carries (probes of increasing size) and goes below
+// it when needed; aead and tls links use it as it is.
+const DefaultMTU = 1320
+
 func (c *Config) setDefaults() {
+	if c.MTU == 0 {
+		c.MTU = DefaultMTU
+	}
 	if c.ProbeInterval <= 0 {
 		c.ProbeInterval = time.Second
 	}
