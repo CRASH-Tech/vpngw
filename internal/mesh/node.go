@@ -29,7 +29,7 @@ type Node struct {
 
 	expMu   sync.Mutex
 	exports []netip.Prefix
-	acl     []string
+	backup  []netip.Prefix
 	public  []string
 	sources Sources
 
@@ -82,7 +82,7 @@ func New(cfg Config, peers []PeerConfig) (*Node, error) {
 		return nil, err
 	}
 	n := &Node{cfg: cfg, tunIP: cfg.Address.Addr().As4(), db: newLSDB(), kickc: make(chan struct{}, 1),
-		exports: slices.Clone(cfg.Exports), acl: slices.Clone(cfg.ACL), public: slices.Clone(cfg.Public),
+		exports: slices.Clone(cfg.Exports), backup: slices.Clone(cfg.Backup), public: slices.Clone(cfg.Public),
 		sources: cloneSources(cfg.Sources)}
 	n.remotes.Store(emptyRemotes)
 	set, _, err := n.buildSet(peers)

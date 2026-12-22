@@ -12,20 +12,20 @@ import (
 )
 
 func traceManager(t *testing.T, kv ...string) *Manager {
-	m := newManager(t, append([]string{"TUNNEL_EXPORTS", "10.1.0.0/16 0.0.0.0/0", "TUNNEL_POLICY", "10.90.0.0/24 failover SITE2 SITE1; * deny SITE5",
-		"TUNNEL_TRANSIT_SOURCES", "10.50.0.0/24"}, kv...)...)
+	m := newManager(t, append([]string{"TUNNEL_EXPORTS", "10.1.0.0/16 10.50.0.0/24 transit 0.0.0.0/0", "TUNNEL_POLICY", "10.90.0.0/24 failover SITE2 SITE1; * deny SITE5"},
+		kv...)...)
 	m.nodes = func() []mesh.NodeStatus {
 		return []mesh.NodeStatus{
-			{Name: "vpn", Key: m.PublicKey(), Self: true, Reachable: true, AllowsUs: true, Exports: []netip.Prefix{pfx("10.1.0.0/16"), pfx("0.0.0.0/0")}},
-			{Name: "SITE1", Key: "k1", Iface: "gp-site1", Reachable: true, Hops: 1, Path: []string{"SITE1"}, AllowsUs: true, Exit: true,
+			{Name: "vpn", Key: m.PublicKey(), Self: true, Reachable: true, Exports: []netip.Prefix{pfx("10.1.0.0/16"), pfx("0.0.0.0/0")}},
+			{Name: "SITE1", Key: "k1", Iface: "gp-site1", Reachable: true, Hops: 1, Path: []string{"SITE1"}, Exit: true,
 				Exports: []netip.Prefix{pfx("10.201.0.0/24"), pfx("10.90.0.0/24"), pfx("0.0.0.0/0")}},
-			{Name: "SITE2", Key: "k2", Iface: "gp-site2", Reachable: true, Hops: 2, Path: []string{"SITE1", "SITE2"}, AllowsUs: true,
+			{Name: "SITE2", Key: "k2", Iface: "gp-site2", Reachable: true, Hops: 2, Path: []string{"SITE1", "SITE2"},
 				Exports: []netip.Prefix{pfx("10.90.0.0/24")}},
-			{Name: "SITE3", Key: "k3", Iface: "gp-site3", Reachable: true, Hops: 1, Path: []string{"SITE3"}, AllowsUs: true,
+			{Name: "SITE3", Key: "k3", Iface: "gp-site3", Reachable: true, Hops: 1, Path: []string{"SITE3"},
 				Exports: []netip.Prefix{pfx("10.77.0.0/16")}},
-			{Name: "SITE4", Key: "k4", Iface: "gp-site4", Reachable: true, Hops: 1, Path: []string{"SITE4"}, AllowsUs: true,
+			{Name: "SITE4", Key: "k4", Iface: "gp-site4", Reachable: true, Hops: 1, Path: []string{"SITE4"},
 				Exports: []netip.Prefix{pfx("10.77.0.0/16")}},
-			{Name: "SITE5", Key: "k5", Iface: "gp-site5", Reachable: true, Hops: 1, Path: []string{"SITE5"}, AllowsUs: true,
+			{Name: "SITE5", Key: "k5", Iface: "gp-site5", Reachable: true, Hops: 1, Path: []string{"SITE5"},
 				Exports: []netip.Prefix{pfx("10.77.0.0/16")}},
 		}
 	}
@@ -190,9 +190,8 @@ func TestDeliver(t *testing.T) {
 	if d, _ := m.localDeliver(deliverQuery{Dst: "192.168.1.1", From: "vpn"}); !d.Accepts {
 		t.Errorf("its own clients: %+v", d)
 	}
-	m = traceManager(t, "TUNNEL_EXPORT_ACL", "SITE2")
-	if d, _ := m.localDeliver(deliverQuery{Dst: "10.1.2.3", From: "SITE1"}); d.Accepts || !strings.Contains(d.Reason, "ACL") {
-		t.Errorf("ACL: %+v", d)
+	if d, _ := m.localDeliver(deliverQuery{Dst: "10.1.2.3", From: "SITE1"}); !d.Accepts {
+		t.Errorf("another node: %+v", d)
 	}
 }
 

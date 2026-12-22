@@ -88,19 +88,15 @@ var Defs = []Def{
 
 	{Key: "TUNNEL_PRIVATE_KEY", Kind: Secret, Group: "Tunnels", Restart: true, Help: "Node key. Empty: generated and stored."},
 	{Key: "TUNNEL_ADDRESS", Group: "Tunnels", Restart: true, Help: "This node's overlay address, unique in the mesh: clients' traffic reaches other nodes from it. Empty: 10.255.x.y derived from the node key once and kept; it moves by itself when another node has it. Set by hand it never moves."},
-	{Key: "TUNNEL_EXPORTS", Group: "Tunnels", Help: "Networks this node offers to the mesh (its LANs); 0.0.0.0/0 makes it an internet exit. Other nodes route them here."},
-	{Key: "TUNNEL_EXPORT_ACL", Group: "Tunnels", Help: "Nodes (names or public keys) that may use TUNNEL_EXPORTS. Empty: every node of the mesh."},
+	{Key: "TUNNEL_EXPORTS", Group: "Tunnels", Help: "Networks behind this host, offered to the mesh; 0.0.0.0/0 makes it an internet exit. Marks after a network: backup (others use this node for it only while no node offers it without the mark), transit (its hosts use this node as gateway into the mesh), transit via a,b (and leave for the internet through those nodes). E.g. 10.4.0.0/16 backup, 10.221.0.0/24 transit via lat, 0.0.0.0/0."},
 	{Key: "ROUTED_SOURCES", Group: "Tunnels", Help: "Sources that reach this node's networks with their own addresses (no NAT): other nodes' VPN pools or routed hosts, this node's own pools. The LAN routes them back to this node. Everything else, and the internet always, is translated."},
 	{Key: "TUNNEL_LISTEN", Default: DefaultTunnelListen, Group: "Tunnels", Restart: true, Help: "Accept other nodes on host:port, several allowed: 0.0.0.0:444, tls://0.0.0.0:8444. off: connect out only (this node cannot invite)."},
 	{Key: "TUNNEL_PUBLIC_ENDPOINTS", Group: "Tunnels", Help: "How other sites reach this node, for their settings: host:port, tls://host2:port. Empty: VPN_HOSTNAME with the TUNNEL_LISTEN ports."},
 	{Key: "TUNNEL_TRANSPORT", Default: "udp", Group: "Tunnels", Restart: true, Help: "udp, aead or tls: for addresses written without one."},
 	{Key: "TUNNEL_JOIN", Kind: Secret, Group: "Tunnels", Restart: true, Help: "Join string from another node (its Tunnels page → Invite, or vpngw invite there): on start this node links with that node, once. Harmless to keep after."},
 	{Key: "TUNNEL_MTU", Default: "1320", Kind: Int, Group: "Tunnels", Restart: true, Help: "Path MTU minus 52 (udp), same on both sides."},
-	{Key: "TUNNEL_TRANSIT_SOURCES", Group: "Tunnels", Help: "Local networks that use this node as gateway to the sites."},
-	{Key: "TUNNEL_LOCAL_NETWORKS", Group: "Tunnels", Help: "This site's own networks besides ALLOW and TRANSIT_SOURCES: always via the host's routes, also with vpnGateway."},
-	{Key: "TUNNEL_TRANSIT_GATEWAY", Group: "Tunnels", Help: "Internet exit node for TUNNEL_TRANSIT_SOURCES; several (lat,nl) spread the hosts over them. Empty: TUNNEL_POLICY for 0.0.0.0/0, else the host's default gateway."},
-	{Key: "TUNNEL_TRANSIT_DOMAINS", Group: "Tunnels", Help: "Domains TUNNEL_TRANSIT_SOURCES reach through TUNNEL_TRANSIT_DOMAINS_GATEWAY; their DNS server is the first address of VPN_DOMAIN_POOL."},
-	{Key: "TUNNEL_TRANSIT_DOMAINS_GATEWAY", Group: "Tunnels", Help: "Exit site for TUNNEL_TRANSIT_DOMAINS. Empty: TUNNEL_TRANSIT_GATEWAY."},
+	{Key: "TUNNEL_TRANSIT_DOMAINS", Group: "Tunnels", Help: "Domains the transit hosts (TUNNEL_EXPORTS ... transit) reach through TUNNEL_TRANSIT_DOMAINS_GATEWAY; their DNS server is the first address of VPN_DOMAIN_POOL."},
+	{Key: "TUNNEL_TRANSIT_DOMAINS_GATEWAY", Group: "Tunnels", Help: "Exit node for TUNNEL_TRANSIT_DOMAINS. Empty: the via of the transit networks (TUNNEL_EXPORTS), else this host."},
 	{Key: "TUNNEL_TRANSIT_DOMAINS_DNS", Group: "Tunnels", Help: "DNS servers that resolve TUNNEL_TRANSIT_DOMAINS, queried through their exit. Empty: this host's resolvers."},
 	{Key: "TUNNEL_POLICY", Group: "Tunnels", Help: "Exit rules for networks several nodes offer, separated by ';': 0.0.0.0/0 balance lat nl; 192.168.1.0/24 pin office-a; 10.20.0.0/16 failover dc1 dc2; * deny test-site. Groups override them with vpnPolicy."},
 	{Key: "TUNNEL_FAILBACK_HOLD", Default: "5m", Kind: Duration, Group: "Tunnels", Help: "A node that was down takes its clients back only after it has been up this long."},
@@ -299,7 +295,11 @@ func Validate(d *Def, v string) error {
 		_, err := ParsePools(v)
 		return err
 	}
-	if d.Key == "TUNNEL_TRANSIT_SOURCES" || d.Key == "TUNNEL_LOCAL_NETWORKS" || d.Key == "ROUTED_SOURCES" || d.Key == "TRUSTED_PROXIES" {
+	if d.Key == "TUNNEL_EXPORTS" {
+		_, err := ParseExports(v)
+		return err
+	}
+	if d.Key == "ROUTED_SOURCES" || d.Key == "TRUSTED_PROXIES" {
 		for _, item := range SplitList(v) {
 			if p, err := netip.ParsePrefix(item); err != nil || !p.Addr().Is4() {
 				return fmt.Errorf("%q: need IPv4 CIDRs", item)
@@ -351,7 +351,7 @@ func Validate(d *Def, v string) error {
 				return errors.New("host:port, e.g. 0.0.0.0:444, or off")
 			}
 		}
-	case "TUNNEL_TRANSIT_GATEWAY", "TUNNEL_TRANSIT_DOMAINS_GATEWAY":
+	case "TUNNEL_TRANSIT_DOMAINS_GATEWAY":
 		return policy.ValidGatewayList(v)
 	case "TUNNEL_POLICY":
 		_, err := policy.ParseRules(v)
@@ -756,7 +756,7 @@ func (c *Config) SiteName() string {
 	return n
 }
 
-// IsSelf reports whether a gateway name (vpnGateway, TUNNEL_TRANSIT_GATEWAY)
+// IsSelf reports whether a gateway name (vpnGateway, transit via)
 // is this node: its traffic then leaves through the host's default route.
 func (c *Config) IsSelf(gw string) bool { return gw != "" && strings.EqualFold(gw, c.SiteName()) }
 
@@ -848,9 +848,6 @@ func (c *Config) Endpoints() []Endpoint {
 	return out
 }
 
-// TransitSources returns TUNNEL_TRANSIT_SOURCES.
-func (c *Config) TransitSources() []netip.Prefix { return c.prefixes("TUNNEL_TRANSIT_SOURCES") }
-
 // ValidateSetting checks a value of a known setting.
 func ValidateSetting(key, value string) error {
 	d, ok := defIndex[key]
@@ -878,9 +875,6 @@ func HTTPListenAddr(v string) (string, error) {
 	}
 	return v, nil
 }
-
-// LocalNetworks returns TUNNEL_LOCAL_NETWORKS.
-func (c *Config) LocalNetworks() []netip.Prefix { return c.prefixes("TUNNEL_LOCAL_NETWORKS") }
 
 func (c *Config) prefixes(key string) []netip.Prefix {
 	var out []netip.Prefix
@@ -918,12 +912,12 @@ func (c *Config) TransitDomains() []string {
 }
 
 // TransitDomainsGateway is the exit of TUNNEL_TRANSIT_DOMAINS: its own
-// setting, else TUNNEL_TRANSIT_GATEWAY; "" means the host's routes (also
-// when it names this node).
+// setting, else the via of the transit networks; "" means the host's routes
+// (also when it names this node).
 func (c *Config) TransitDomainsGateway() string {
 	gw := c.Str("TUNNEL_TRANSIT_DOMAINS_GATEWAY")
 	if gw == "" {
-		gw = c.Str("TUNNEL_TRANSIT_GATEWAY")
+		gw = c.TransitGateway()
 	}
 	if c.IsSelf(gw) {
 		return ""

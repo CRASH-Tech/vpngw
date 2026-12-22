@@ -93,16 +93,17 @@ func TestPeers(t *testing.T) {
 
 // Routes, exits and allowances come from the mesh's nodes.
 func TestRoutingFromNodes(t *testing.T) {
-	m := newManager(t, "TUNNEL_EXPORTS", "10.1.0.0/16 0.0.0.0/0", "TUNNEL_EXPORT_ACL", "SITE1 SITE3")
+	m := newManager(t, "TUNNEL_EXPORTS", "10.1.0.0/16 0.0.0.0/0")
 	m.nodes = func() []mesh.NodeStatus {
 		return []mesh.NodeStatus{
 			{Name: "vpn", Self: true, Exports: []netip.Prefix{pfx("10.1.0.0/16"), pfx("0.0.0.0/0")}},
-			{Name: "SITE1", Iface: "gp-site1", Reachable: true, Cost: 30, AllowsUs: true, Exit: true, Addr: netip.MustParseAddr("10.255.7.1"),
+			{Name: "SITE1", Iface: "gp-site1", Reachable: true, Cost: 30, Exit: true, Addr: netip.MustParseAddr("10.255.7.1"),
 				Exports: []netip.Prefix{pfx("10.201.0.0/24"), pfx("10.200.0.0/24"), pfx("0.0.0.0/0")}},
-			{Name: "SITE2", Iface: "gp-site2", Reachable: true, Cost: 20, AllowsUs: true,
+			{Name: "SITE2", Iface: "gp-site2", Reachable: true, Cost: 20,
 				Exports: []netip.Prefix{pfx("10.202.0.0/24"), pfx("10.200.0.0/24"), pfx("10.1.0.0/16")}},
-			{Name: "SITE3", Iface: "gp-site3", Reachable: false, AllowsUs: true, Exports: []netip.Prefix{pfx("10.203.0.0/24")}},
-			{Name: "SITE4", Iface: "gp-site4", Reachable: true, AllowsUs: false, Exit: true, Exports: []netip.Prefix{pfx("10.204.0.0/24")}},
+			{Name: "SITE3", Iface: "gp-site3", Reachable: false, Exports: []netip.Prefix{pfx("10.203.0.0/24")}},
+			{Name: "SITE4", Iface: "gp-site4", Reachable: true, Exit: true, Exports: []netip.Prefix{pfx("10.204.0.0/24"), pfx("10.200.0.0/24"), pfx("0.0.0.0/0")},
+				Backup: []netip.Prefix{pfx("10.200.0.0/24")}},
 		}
 	}
 	got := map[string]string{}
@@ -129,29 +130,31 @@ func TestRoutingFromNodes(t *testing.T) {
 		"10.201.0.0/24": "SITE1/gp-site1/SITE1",
 		"10.202.0.0/24": "SITE2/gp-site2/SITE2",
 		"10.203.0.0/24": "SITE3//SITE3/drop", // unreachable: dropped, never elsewhere
+		"10.204.0.0/24": "SITE4/gp-site4/SITE4",
 	}
 	for k, v := range want {
 		if got[k] != v {
 			t.Errorf("route %s = %q, want %q", k, got[k], v)
 		}
 	}
-	// Two nodes with the same network: clients are balanced over them.
+	// Two nodes with the same network: clients are balanced over them; the
+	// backup comes last.
 	seen := map[string]bool{}
 	for i := 0; i < 40; i++ {
 		for _, h := range pl.Plan(strings.Repeat("u", i+1), nil) {
 			if h.Prefix == pfx("10.200.0.0/24") {
 				seen[h.Node] = true
+				if len(h.Order) != 3 || h.Order[2] != "SITE4" {
+					t.Fatalf("10.200.0.0/24 order %v: the backup last", h.Order)
+				}
 			}
 		}
 	}
 	if !seen["SITE1"] || !seen["SITE2"] || len(seen) != 2 {
 		t.Fatalf("10.200.0.0/24 balanced over SITE1 and SITE2: %v", seen)
 	}
-	if _, ok := got["10.204.0.0/24"]; ok {
-		t.Fatal("SITE4 does not admit us")
-	}
-	if e := m.Exits(); len(e) != 1 || e[0] != "SITE1" {
-		t.Fatalf("exits %v (SITE4 does not admit us)", e)
+	if e := m.Exits(); len(e) != 2 || e[0] != "SITE1" || e[1] != "SITE4" {
+		t.Fatalf("exits %v", e)
 	}
 	if f, ok := m.Find("gp-site1"); !ok || f.Name != "SITE1" || !f.Exit || !f.Reachable {
 		t.Fatalf("find by interface: %+v", f)
@@ -162,18 +165,18 @@ func TestRoutingFromNodes(t *testing.T) {
 	if _, ok := m.Find("vpn"); ok {
 		t.Fatal("this node is not a gateway target")
 	}
-	// Our exports, for the nodes our ACL admits; the exit gives the
-	// internet, not the private networks we did not export.
+	// Our exports, for every node; the exit gives the internet, not the
+	// private networks we did not export.
 	allow := map[string]bool{}
 	for _, a := range m.Allowances() {
 		allow[a.Dev+" "+a.Prefix.String()] = true
 	}
-	for _, want := range []string{"gp-site1 10.1.0.0/16", "gp-site1 8.0.0.0/7", "gp-site1 11.0.0.0/8", "gp-site1 192.0.0.0/9", "gp-site3 10.1.0.0/16"} {
+	for _, want := range []string{"gp-site1 10.1.0.0/16", "gp-site1 8.0.0.0/7", "gp-site1 11.0.0.0/8", "gp-site1 192.0.0.0/9", "gp-site3 10.1.0.0/16", "gp-site2 10.1.0.0/16"} {
 		if !allow[want] {
 			t.Errorf("allowances lack %s: %v", want, allow)
 		}
 	}
-	for _, not := range []string{"gp-site2 10.1.0.0/16", "gp-site1 0.0.0.0/0", "gp-site1 10.0.0.0/8", "gp-site1 192.168.0.0/16", "gp-site1 172.16.0.0/12"} {
+	for _, not := range []string{"gp-site1 0.0.0.0/0", "gp-site1 10.0.0.0/8", "gp-site1 192.168.0.0/16", "gp-site1 172.16.0.0/12"} {
 		if allow[not] {
 			t.Errorf("allowances have %s", not)
 		}
@@ -349,8 +352,8 @@ func TestFailbackHold(t *testing.T) {
 	m.nodes = func() []mesh.NodeStatus {
 		return []mesh.NodeStatus{
 			{Name: "vpn", Self: true},
-			{Name: "dc1", Iface: "gp-dc1", Reachable: dc1, AllowsUs: true, Exports: []netip.Prefix{pfx("10.20.0.0/16")}},
-			{Name: "dc2", Iface: "gp-dc2", Reachable: true, AllowsUs: true, Exports: []netip.Prefix{pfx("10.20.0.0/16")}},
+			{Name: "dc1", Iface: "gp-dc1", Reachable: dc1, Exports: []netip.Prefix{pfx("10.20.0.0/16")}},
+			{Name: "dc2", Iface: "gp-dc2", Reachable: true, Exports: []netip.Prefix{pfx("10.20.0.0/16")}},
 		}
 	}
 	exit := func() string {

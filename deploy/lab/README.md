@@ -27,8 +27,8 @@ same compose file (`COMPOSE_PROFILES` in `.env`):
   the answer tells which site a client was sent to (balance, failover,
   pin, deny). Both offer it to the mesh (*Mesh → Nodes → this node → Settings → Offered to the mesh*).
 - **branch** (vpn-test2): `10.221.0.0/24`, hosts that use the gateway as
-  their router (`TUNNEL_TRANSIT_SOURCES=10.221.0.0/24`,
-  `TUNNEL_TRANSIT_GATEWAY=vpn-test3,vpn-test4` in *Settings*): `branch-host`
+  their router (`10.221.0.0/24 transit via vpn-test3,vpn-test4` in its
+  `TUNNEL_EXPORTS`, *Offered to the mesh*): `branch-host`
   (curl) at `10.221.0.10`. More hosts, each in its own firewall bucket:
   `sudo docker run --rm --network vpngw_branch --ip 10.221.0.11 curlimages/curl -s 10.210.0.10`.
   The internet goes through the mesh: the lab's router does not know the

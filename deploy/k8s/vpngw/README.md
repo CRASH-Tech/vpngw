@@ -111,7 +111,7 @@ unchanged to a site outside the cluster (that site lists them in its
 
 Set `hostNetwork: true` when this gateway is the destination of routed
 sources (`ROUTED_SOURCES`) or the gateway of routed hosts
-(`TUNNEL_TRANSIT_SOURCES`): the LAN router then sends those addresses to the
+(a `transit` network of `TUNNEL_EXPORTS`): the LAN router then sends those addresses to the
 node the pod runs on (pin it with `nodeSelector`). The node's ports 80/tcp, 443/tcp,
 443/udp, 500, 4500, OpenVPN's (1194/udp by default), 444 and 8080 must be free.
 

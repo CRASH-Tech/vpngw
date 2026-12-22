@@ -35,7 +35,7 @@ with standalone goproxy nodes — every node runs vpngw.
    VPN    │                                                      │
  clients ─┤ ingress node ══ link ══ transit node ══ link ══ exit node ── network / internet
           │   policy picks            forwards by               delivers
-          │   the exit node           destination node          (export ACL)
+          │   the exit node           destination node          (its exports)
 ```
 
 - A **node** is one vpngw. Its identity is its public key; its name
@@ -43,8 +43,10 @@ with standalone goproxy nodes — every node runs vpngw.
 - A **link** is an encrypted tunnel between two nodes (today's peer, without
   networks). Links are created by join strings.
 - An **export** is a network a node offers to the mesh: its LANs, or
-  `0.0.0.0/0` (it is an internet exit). Exports carry an ACL: which nodes may
-  use them.
+  `0.0.0.0/0` (it is an internet exit). An export may be a `backup` (used
+  by others only while no node offers it without the mark) or `transit`
+  (its hosts use this node as gateway, `via` their internet exits). Who of
+  the users reaches it is the IdP's call.
 - The **ingress node** (where a VPN client or routed host is) chooses the
   **exit node** for each destination by policy. Transit nodes do not look at
   IP destinations: they forward by destination node. Overlapping networks at
@@ -167,8 +169,8 @@ signed: the mesh is one trust domain, and only configured keys form links
 
 - name, version, overlay address, whether it accepts links (endpoints);
 - its links: neighbour, state, RTT, loss, throughput;
-- its exports (networks; `0.0.0.0/0` = internet exit) and one ACL for all of
-  them (all nodes, or listed nodes);
+- its exports (networks; `0.0.0.0/0` = internet exit), those it offers as a
+  backup (`b`), its transit networks (`ts`);
 - summary: number of sessions, pools (for conflict warnings);
 - its admin panel (`w`, `https://PORTAL_HOSTNAME:port/admin/`), so the panels
   of the other nodes link to it.
@@ -202,9 +204,9 @@ answer. Every node's overlay address is routed into its interface. Traffic
 leaving the ingress node is masqueraded to its overlay address, as with
 `NAT=true` today; the exit node identifies the source node by it.
 
-**Export ACL.** The exit node accepts traffic for an export only from nodes
-its ACL allows (default: every node of the mesh). The mesh is one trust
-domain: a joined node is our infrastructure. `0.0.0.0/0` is the internet:
+**Exports.** The exit node accepts traffic for its exports from every node
+of the mesh: the mesh is one trust domain, a joined node is our
+infrastructure, and which users reach a network is the IdP's call. `0.0.0.0/0` is the internet:
 private networks of an exit are reachable only where exported explicitly.
 
 A network exported by several nodes is chosen per client by policy (below).
@@ -212,8 +214,8 @@ A network exported by several nodes is chosen per client by policy (below).
 ## Policy: choosing the exit
 
 Candidates for a destination are the nodes exporting a network that contains
-it (longest prefix first), reachable now, whose ACL admits us. Policy then
-filters and orders them.
+it (longest prefix first, backups after the others), reachable now. Policy
+then filters and orders them.
 
 ### Gateway rules (*Mesh → Networks*, or `TUNNEL_POLICY`)
 
@@ -281,7 +283,7 @@ Done:
   sessions (each node puts its count in its record, refreshed with the
   records); the address it is seen from and its endpoint's name; then a row
   per range behind it: the networks only it offers (selectable), its VPN
-  clients' pools, its routed hosts (`TUNNEL_TRANSIT_SOURCES`), the internet
+  clients' pools, its transit hosts, the internet
   exit, each with a dot for what it is for this node. Positions are dragged
   and saved on this node (kv `mesh/positions`); unplaced nodes go on an
   ellipse. Ctrl + wheel (or a pinch) and the buttons zoom, dragging the
@@ -376,7 +378,7 @@ Done:
   destination and the client) where the traffic of one client to one
   destination goes. Clients: a VPN login of that node (the users with a
   password and the emergency admin, with the profile their sessions get),
-  a host it routes (TUNNEL_TRANSIT_SOURCES; its key is its firewall
+  a host it routes (a transit network; its key is its firewall
   bucket: `HostBucket` computes the kernel's `jhash` of the address, checked
   against a kernel), or none (gateway rules only). Destinations: an address,
   a network (its first address) or a name the node resolves; a name of the
@@ -390,7 +392,7 @@ Done:
   hold, down, bypassed), denied nodes, the path to each, and the decision in
   words. Without a particular client a balance names every exit that takes
   some clients. The asking node then asks every exit in use (query
-  `deliver`) whether its exports and ACL take the traffic from the ingress
+  `deliver`) whether its exports take the traffic from the ingress
   node and how its host routes it (`ip route show table main match`).
   Without a destination the answer is every way of the client, as for a
   user's paths. Query `subjects` lists a node's logins and routed networks.
@@ -412,8 +414,7 @@ Panel and environment stay equivalent, the environment fixed:
 ```sh
 TUNNEL_LISTEN=0.0.0.0:444                      # the default
 TUNNEL_PUBLIC_ENDPOINTS=gw1.example.com:444,gw1-isp2.example.com:444   # how others reach us
-TUNNEL_EXPORTS=10.6.0.0/16 0.0.0.0/0          # what we offer to the mesh
-TUNNEL_EXPORT_ACL=*                            # or node names
+TUNNEL_EXPORTS="10.6.0.0/16, 10.4.0.0/16 backup, 10.221.0.0/24 transit via lat, 0.0.0.0/0"   # what we offer to the mesh
 TUNNEL_JOIN=vpngw-join:...                     # join on first start
 TUNNEL_POLICY="0.0.0.0/0 balance lat nl; 192.168.1.0/24 pin office-a"
 TUNNEL_FAILBACK_HOLD=5m

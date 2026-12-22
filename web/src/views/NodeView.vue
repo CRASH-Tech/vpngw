@@ -39,8 +39,7 @@ async function loadSelf() {
   try {
     self.value = await mesh.self()
     selfError.value = ''
-    form.value = { exports: self.value.exports.join(' '), acl: self.value.acl.join(' '), routed: self.value.routed.join(' ') }
-    transit.value = self.value.transit_gateway ? self.value.transit_gateway.split(',').map((s) => s.trim()) : []
+    form.value = { exports: self.value.exports_text, routed: self.value.routed.join(' ') }
   } catch (err) {
     selfError.value = err instanceof Error ? err.message : String(err)
   }
@@ -79,13 +78,9 @@ const arrivalText: Record<string, string> = {
 const originText = (o: Origin) => (o === 'env' ? 'set in the environment' : o === 'admin' ? 'set in the panel' : 'default')
 
 // --- settings of this node ---
-const form = ref({ exports: '', acl: '', routed: '' })
-const transit = ref<string[]>([])
+const form = ref({ exports: '', routed: '' })
 const saveExports = async () => {
-  if (await act(null, () => mesh.setExports(form.value.exports, form.value.acl, form.value.routed))) void loadSelf()
-}
-const saveTransit = async () => {
-  if (await act(null, () => mesh.setTransitGateway(transit.value))) void loadSelf()
+  if (await act(null, () => mesh.setExports(form.value.exports, form.value.routed))) void loadSelf()
 }
 // A new key: first what it means for each neighbour, then the change.
 const keyPlan = ref<KeyChange[] | null>(null)
@@ -179,8 +174,10 @@ const panelLink = (x: MeshNode) => x.panel && !x.self ? `${x.panel.replace(/\/$/
             <div v-for="p in n.public" :key="p">{{ p }}</div>
             <span v-if="!n.public.length" class="font-sans text-slate-500">only by the links it makes</span>
           </dd>
-          <dt class="text-slate-500">Offers to</dt>
-          <dd>{{ n.acl.length ? n.acl.join(', ') : 'every node' }}<span v-if="!n.self && !n.allows_us" class="text-amber-700 dark:text-amber-300"> — not to this node</span></dd>
+          <template v-if="n.backup.length">
+            <dt class="text-slate-500">Backup for</dt>
+            <dd class="font-mono text-xs">{{ n.backup.join(', ') }}</dd>
+          </template>
           <dt class="text-slate-500">VPN pools in use</dt>
           <dd class="font-mono text-xs">{{ n.pools.join(', ') || '—' }}</dd>
           <dt class="text-slate-500">Routed hosts</dt>
@@ -359,13 +356,14 @@ const panelLink = (x: MeshNode) => x.panel && !x.self ? `${x.panel.replace(/\/$/
           <form class="space-y-3" @submit.prevent="saveExports">
             <label class="field">
               <span class="font-medium">Networks of this node</span>
-              <input v-model="form.exports" class="input font-mono" placeholder="10.1.0.0/16 0.0.0.0/0" :disabled="self.exports_from === 'env'" />
-              <span class="text-xs text-slate-500">Other nodes route these here; 0.0.0.0/0 makes this node an internet exit. TUNNEL_EXPORTS · {{ originText(self.exports_from) }}</span>
-            </label>
-            <label class="field">
-              <span class="font-medium">For nodes</span>
-              <input v-model="form.acl" class="input" placeholder="every node of the mesh" :disabled="self.acl_from === 'env'" />
-              <span class="text-xs text-slate-500">Names or public keys; empty: every node. TUNNEL_EXPORT_ACL · {{ originText(self.acl_from) }}</span>
+              <input v-model="form.exports" class="input font-mono" placeholder="10.1.0.0/16, 10.4.0.0/16 backup, 10.221.0.0/24 transit via lat, 0.0.0.0/0" :disabled="self.exports_from === 'env'" />
+              <span class="text-xs text-slate-500">
+                Networks behind this host; other nodes route them here, and 0.0.0.0/0 makes this node an internet exit. After a network:
+                <span class="font-mono">backup</span> (others use this node for it only while no node offers it without the mark),
+                <span class="font-mono">transit</span> (its hosts use this node as gateway into the mesh),
+                <span class="font-mono">transit via a,b</span> (and reach the internet through those nodes).
+                Who of the VPN users reaches a network is the IdP's call. TUNNEL_EXPORTS · {{ originText(self.exports_from) }}
+              </span>
             </label>
             <label class="field">
               <span class="font-medium">Routed sources (no NAT)</span>
@@ -382,28 +380,23 @@ const panelLink = (x: MeshNode) => x.panel && !x.self ? `${x.panel.replace(/\/$/
             </div>
             <p v-for="r in self.source_routes" :key="r.prefix" class="font-mono text-xs text-slate-500">{{ r.prefix }} → {{ r.dev }} (node {{ r.node }})</p>
             <p v-for="p in self.routed_problems" :key="p" class="rounded-md bg-amber-50 p-2 text-xs text-amber-800 dark:bg-amber-900/30 dark:text-amber-200">{{ p }}</p>
-            <button type="submit" class="btn-primary" :disabled="self.exports_from === 'env' && self.acl_from === 'env' && self.routed_from === 'env'">Apply</button>
+            <button type="submit" class="btn-primary" :disabled="self.exports_from === 'env' && self.routed_from === 'env'">Apply</button>
           </form>
         </section>
 
         <div class="space-y-4">
           <section class="card p-4">
-            <h2 class="mb-1 text-sm font-semibold">Internet for routed hosts</h2>
+            <h2 class="mb-1 text-sm font-semibold">Internet for transit hosts</h2>
             <p class="mb-3 text-sm text-slate-500">
               <template v-if="self.transit_sources.length">
-                <span class="font-mono text-xs">{{ self.transit_sources.join(', ') }}</span> reach the internet via the nodes chosen here (balanced), or the host's default gateway.
+                <span class="font-mono text-xs">{{ self.transit_sources.join(', ') }}</span> reach the internet
+                {{ self.transit_gateway ? `via ${self.transit_gateway.split(',').join(', ')} (balanced)` : "via the host's default gateway" }}:
+                <span class="font-mono">transit via</span> in the networks of this node.
               </template>
-              <template v-else>No hosts route through this node (TUNNEL_TRANSIT_SOURCES).</template>
+              <template v-else>No hosts route through this node: mark a network <span class="font-mono">transit</span> in the networks of this node.</template>
             </p>
-            <form class="space-y-2" @submit.prevent="saveTransit">
-              <label v-for="x in self.exit_nodes" :key="x" class="flex items-center gap-2 text-sm">
-                <input v-model="transit" type="checkbox" :value="x" :disabled="self.transit_gateway_from === 'env'" /> {{ x }}
-              </label>
-              <p v-if="!self.exit_nodes.length" class="text-sm text-slate-500">No node of the mesh is an internet exit for this one.</p>
-              <p v-if="self.transit_gateway_info?.missing" class="rounded-md bg-red-50 p-2 text-xs text-red-800 dark:bg-red-900/30 dark:text-red-200">{{ self.transit_gateway_info.desc }}</p>
-              <p class="text-xs text-slate-500">None chosen: the host's default gateway. TUNNEL_TRANSIT_GATEWAY · {{ originText(self.transit_gateway_from) }}</p>
-              <button type="submit" class="btn-primary" :disabled="self.transit_gateway_from === 'env'">Apply</button>
-            </form>
+            <p v-if="self.transit_gateway_info?.missing" class="rounded-md bg-red-50 p-2 text-xs text-red-800 dark:bg-red-900/30 dark:text-red-200">{{ self.transit_gateway_info.desc }}</p>
+            <p v-if="self.transit_sources.length && self.exit_nodes.length" class="text-xs text-slate-500">Internet exits for this node: {{ self.exit_nodes.join(', ') }}.</p>
             <p v-if="self.transit_domains" class="mt-3 text-sm">
               Sites <span v-for="d in self.transit_domains.include" :key="d" class="chip mr-1">{{ d }}</span>
               <template v-if="self.transit_domains.except?.length">

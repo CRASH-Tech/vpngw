@@ -319,7 +319,6 @@ const upCount = computed(() => m.value?.nodes.filter((n) => n.self || n.reachabl
           <span v-else class="font-mono text-xs">internet</span>
           <StateChip :state="roleInfo[e.role]?.state" :title="e.rule ? `rule: ${e.rule}` : undefined">{{ roleInfo[e.role]?.text ?? e.role }}</StateChip>
         </div>
-        <p v-if="!selNode.allows_us" class="mt-2 text-xs text-slate-500">Its TUNNEL_EXPORT_ACL does not name this node.</p>
         <template v-if="selNode.pools?.length || selNode.transit?.length || selNode.routed?.length">
           <h3 class="mt-4 mb-1 font-medium">Behind it</h3>
           <dl class="grid grid-cols-[8rem_1fr] gap-x-3 gap-y-1.5">

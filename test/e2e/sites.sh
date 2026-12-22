@@ -5,7 +5,7 @@
 #            where site.test lives) and is an internet exit; its LAN
 #            10.66.0.0/23 also has 10.66.1.10, which it does not export
 #   site B — exports 10.77.0.0/24 and is the gateway of its hosts there: they
-#            reach A's networks and A's internet (TUNNEL_TRANSIT_GATEWAY),
+#            reach A's networks and A's internet (transit via SITEA),
 #            and site.test through the domain proxy
 #   site C — a node in between with links to A and B
 # A and C both offer 10.89.0.0/24 and 10.90.0.0/24 (a server with
@@ -67,13 +67,13 @@ node() { # name ip lan lan-ip env... (lan "-": none)
 # Site A: B and C connect to it; it offers its network, its "internet" and
 # the internet; its hosts reach B's network.
 node a 172.31.240.10 lan-a 10.66.0.2 \
-  -e NODE_NAME=SITEA -e TUNNEL_PRIVATE_KEY=$KEY_A -e TUNNEL_LISTEN=0.0.0.0:444 -e TUNNEL_PUBLIC_ENDPOINTS=172.31.240.10:444 -e TUNNEL_TRANSIT_SOURCES=10.66.0.0/24 \
-  -e "TUNNEL_EXPORTS=10.66.0.0/24 10.88.0.0/24 0.0.0.0/0 10.89.0.0/24 10.90.0.0/24" \
+  -e NODE_NAME=SITEA -e TUNNEL_PRIVATE_KEY=$KEY_A -e TUNNEL_LISTEN=0.0.0.0:444 -e TUNNEL_PUBLIC_ENDPOINTS=172.31.240.10:444 \
+  -e "TUNNEL_EXPORTS=10.66.0.0/24 transit, 10.88.0.0/24, 0.0.0.0/0, 10.89.0.0/24, 10.90.0.0/24" \
   -e TUNNEL_PEER_SITEB_PUBLIC_KEY=$PUB_B -e TUNNEL_PEER_SITEC_PUBLIC_KEY=$PUB_C
 # Site B: gateway for its hosts; links to A (first address dead) and C.
 node b 172.31.240.20 lan-b 10.77.0.2 \
-  -e NODE_NAME=SITEB -e TUNNEL_PRIVATE_KEY=$KEY_B -e TUNNEL_TRANSIT_SOURCES=10.77.0.0/24 -e TUNNEL_TRANSIT_GATEWAY=SITEA \
-  -e TUNNEL_EXPORTS=10.77.0.0/24 \
+  -e NODE_NAME=SITEB -e TUNNEL_PRIVATE_KEY=$KEY_B \
+  -e "TUNNEL_EXPORTS=10.77.0.0/24 transit via SITEA" \
   -e TUNNEL_PEER_SITEA_PUBLIC_KEY=$PUB_A -e "TUNNEL_PEER_SITEA_ENDPOINT=172.31.240.99:444, 172.31.240.10:444" \
   -e TUNNEL_PEER_SITEC_PUBLIC_KEY=$PUB_C -e TUNNEL_PEER_SITEC_ENDPOINT=172.31.240.30:444 \
   -e "TUNNEL_TRANSIT_DOMAINS=site.test !private.site.test" -e TUNNEL_TRANSIT_DOMAINS_GATEWAY=SITEA -e TUNNEL_TRANSIT_DOMAINS_DNS=10.88.0.10 \
@@ -129,7 +129,7 @@ check "10.66.1.10 (private, not exported by the exit A) stays closed" "! docker 
 check "site A counted the refused connection" "docker exec $P-a nft list counter inet vpngw tunnel_in_dropped | grep -E 'packets [1-9]' >/dev/null"
 check "host of site A reaches 10.77.0.10 behind site B (listener to connector)" "docker exec $P-target ping -c3 -W3 10.77.0.10 >/dev/null"
 check "site B returned the replies into the tunnel they came from" "docker exec $P-b ip route show table all | grep -q 'default dev gp-sitea table 155'"
-check "host of site B reaches site A's internet via TUNNEL_TRANSIT_GATEWAY" "docker exec $P-host-b ping -c3 -W3 10.88.0.10 >/dev/null"
+check "host of site B reaches site A's internet via its transit via" "docker exec $P-host-b ping -c3 -W3 10.88.0.10 >/dev/null"
 check "MTU: 1260-byte packets pass B->A" "docker exec $P-host-b ping -c2 -W3 -M do -s 1232 10.66.0.10 >/dev/null"
 check "MTU: larger packets get fragmentation-needed (mtu 1260)" "docker exec $P-host-b ping -c3 -W3 -M do -s 1300 10.66.0.10 2>&1 | grep -qE 'mtu ?=? ?1260|Message too long'"
 check "MTU: 10 MB over TCP from site A to site B's host" "[ \"\$(docker exec $P-host-b curl -s -m 60 -o /dev/null -w '%{size_download}' http://10.66.0.10:8080/10M)\" = 10000000 ]"

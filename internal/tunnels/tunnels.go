@@ -147,7 +147,7 @@ var peerFields = []string{"PUBLIC_KEY", "ENDPOINT", "TRANSPORT", "DISABLED", "KE
 var removedFields = map[string]string{
 	"SUBNETS": "each site announces its networks itself (TUNNEL_EXPORTS on that site)",
 	"EXIT":    "an internet exit exports 0.0.0.0/0 (TUNNEL_EXPORTS on that site)",
-	"ALLOW":   "this node exports its networks to the mesh (TUNNEL_EXPORTS here, TUNNEL_EXPORT_ACL for who may use them)",
+	"ALLOW":   "this node exports its networks to the mesh (TUNNEL_EXPORTS here; who of the users reaches them is the IdP's call)",
 	"ADDRESS": "every node has its own overlay address (TUNNEL_ADDRESS on that node)",
 	"NAT":     "traffic always reaches other nodes with this node's overlay address",
 	"PSK":     "every link's PSK is derived from the two node keys",
@@ -285,21 +285,21 @@ func CheckEnv(cfg *config.Config, pools []netip.Prefix) []string {
 	return problems
 }
 
-// ParseExports parses TUNNEL_EXPORTS: IPv4 networks; 0.0.0.0/0 makes this
-// node an internet exit. VPN pools cannot be exported.
-func ParseExports(s string, pools []netip.Prefix) ([]netip.Prefix, error) {
-	ps, err := parsePrefixes(s)
+// ParseExports parses TUNNEL_EXPORTS (see config.ParseExports). VPN pools
+// cannot be exported.
+func ParseExports(s string, pools []netip.Prefix) ([]config.Export, error) {
+	es, err := config.ParseExports(s)
 	if err != nil {
 		return nil, err
 	}
-	for _, p := range ps {
+	for _, e := range es {
 		for _, pool := range pools {
-			if p.Bits() > 0 && p.Overlaps(pool) {
-				return nil, fmt.Errorf("%s overlaps the VPN pool %s", p, pool)
+			if e.Prefix.Bits() > 0 && e.Prefix.Overlaps(pool) {
+				return nil, fmt.Errorf("%s overlaps the VPN pool %s", e.Prefix, pool)
 			}
 		}
 	}
-	return ps, nil
+	return es, nil
 }
 
 func parsePrefixes(s string) ([]netip.Prefix, error) {
@@ -325,26 +325,22 @@ func parseAddress(v string) (netip.Addr, error) {
 
 // Exports returns what this node offers to the mesh (TUNNEL_EXPORTS).
 func (m *Manager) Exports() []netip.Prefix {
-	ps, _ := parsePrefixes(m.Cfg.Str("TUNNEL_EXPORTS"))
-	return ps
+	var out []netip.Prefix
+	for _, e := range m.Cfg.Exports() {
+		out = append(out, e.Prefix)
+	}
+	return out
 }
 
-// ACL returns the nodes that may use the exports (TUNNEL_EXPORT_ACL;
-// empty = all).
-func (m *Manager) ACL() []string { return config.SplitList(m.Cfg.Str("TUNNEL_EXPORT_ACL")) }
-
-// aclAllows reports whether this node's ACL admits a node.
-func (m *Manager) aclAllows(name, key string) bool {
-	acl := m.ACL()
-	if len(acl) == 0 {
-		return true
-	}
-	for _, a := range acl {
-		if a == "*" || strings.EqualFold(a, name) || a == key {
-			return true
+// Backup returns the exports marked backup.
+func (m *Manager) Backup() []netip.Prefix {
+	var out []netip.Prefix
+	for _, e := range m.Cfg.Exports() {
+		if e.Backup {
+			out = append(out, e.Prefix)
 		}
 	}
-	return false
+	return out
 }
 
 // Peers returns all neighbours: the environment's first, then the admin's.
@@ -392,7 +388,7 @@ func (m *Manager) Nodes() []mesh.NodeStatus {
 }
 
 // Find returns the node with this name or interface name
-// (case-insensitive), as used in vpnGateway and TUNNEL_TRANSIT_GATEWAY.
+// (case-insensitive), as used in vpnGateway and transit via.
 // A node known but unreachable is found: its traffic is then dropped, not
 // sent elsewhere.
 func (m *Manager) Find(name string) (*Target, bool) {
@@ -401,7 +397,7 @@ func (m *Manager) Find(name string) (*Target, bool) {
 			continue
 		}
 		if strings.EqualFold(s.Name, name) || strings.EqualFold(s.Iface, name) {
-			return &Target{Name: s.Name, Dev: s.Iface, Exit: s.Exit && s.AllowsUs, Reachable: s.Reachable}, true
+			return &Target{Name: s.Name, Dev: s.Iface, Exit: s.Exit, Reachable: s.Reachable}, true
 		}
 	}
 	return nil, false
@@ -411,7 +407,7 @@ func (m *Manager) Find(name string) (*Target, bool) {
 func (m *Manager) Exits() []string {
 	var out []string
 	for _, s := range m.Nodes() {
-		if !s.Self && s.Exit && s.AllowsUs {
+		if !s.Self && s.Exit {
 			out = append(out, s.Name)
 		}
 	}
@@ -442,7 +438,7 @@ func reachable(exports []netip.Prefix) []netip.Prefix {
 
 // Allowances returns what other nodes may reach through this one: the
 // exports (an exit: the internet, not this node's private networks), for
-// every node the ACL admits.
+// every node.
 func (m *Manager) Allowances() []Allowance {
 	exports := reachable(m.Exports())
 	if len(exports) == 0 {
@@ -450,7 +446,7 @@ func (m *Manager) Allowances() []Allowance {
 	}
 	var out []Allowance
 	for _, s := range m.Nodes() {
-		if s.Self || s.Iface == "" || !m.aclAllows(s.Name, s.Key) {
+		if s.Self || s.Iface == "" {
 			continue
 		}
 		for _, p := range exports {
@@ -656,7 +652,7 @@ func (m *Manager) nodeConfig() (mesh.Config, error) {
 		AddressFixed: m.addressFixed(),
 		PrevKey:      m.prevKey(),
 		Exports:      m.Exports(),
-		ACL:          m.ACL(),
+		Backup:       m.Backup(),
 		Public:       public,
 		Sources:      m.Sources(),
 		AutoLinks:    true,
@@ -714,9 +710,8 @@ func warnRPFilter() {
 }
 
 // Run keeps the node running until ctx ends: it starts when neighbours
-// exist, restarts after failures and on Restart. Changes of TUNNEL_EXPORTS,
-// TUNNEL_EXPORT_ACL, TUNNEL_TRANSIT_SOURCES and ROUTED_SOURCES apply at
-// once.
+// exist, restarts after failures and on Restart. Changes of TUNNEL_EXPORTS
+// and ROUTED_SOURCES apply at once.
 func (m *Manager) Run(ctx context.Context) {
 	m.mu.Lock()
 	m.kick = make(chan struct{}, 1)
@@ -726,9 +721,10 @@ func (m *Manager) Run(ctx context.Context) {
 	m.Cfg.OnChange(func(keys []string) {
 		for _, k := range keys {
 			switch k {
-			case "TUNNEL_EXPORTS", "TUNNEL_EXPORT_ACL":
+			case "TUNNEL_EXPORTS":
 				m.applyExports()
-			case "TUNNEL_TRANSIT_SOURCES", "ROUTED_SOURCES":
+				m.ApplySources() // transit networks
+			case "ROUTED_SOURCES":
 				m.ApplySources()
 			}
 		}
@@ -767,13 +763,13 @@ func (m *Manager) Run(ctx context.Context) {
 	}
 }
 
-// applyExports gives the running node the current exports and ACL.
+// applyExports gives the running node the current exports.
 func (m *Manager) applyExports() {
 	m.mu.Lock()
 	n := m.node
 	m.mu.Unlock()
 	if n != nil {
-		n.SetExports(m.Exports(), m.ACL())
+		n.SetExports(m.Exports(), m.Backup())
 	}
 	if m.OnChange != nil {
 		go m.OnChange()

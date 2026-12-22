@@ -58,7 +58,7 @@ application generates it, starts the servers and reloads them.
   ocserv, OpenVPN and strongSwan are not started. The admin panel is on
   `PORTAL_PORT` (8443) for the local administrator (`EMERGENCY_USER`/`EMERGENCY_PASS`);
   ports 443 and 80 stay free (80 is used only with `ACME_ENABLED=true`).
-  Forwarded traffic from `TUNNEL_TRANSIT_SOURCES` is routed into the tunnels;
+  Forwarded traffic from `transit` networks is routed into the tunnels;
   the host's own traffic is not; what other nodes offer comes from them.
   Minimal configuration:
 
@@ -67,8 +67,7 @@ application generates it, starts the servers and reloads them.
       PORTAL_HOSTNAME: gw.example.com
       EMERGENCY_USER: admin
       EMERGENCY_PASS: change-me
-      TUNNEL_TRANSIT_SOURCES: 192.168.10.0/24
-      TUNNEL_EXPORTS: 192.168.10.0/24          # offered to the mesh
+      TUNNEL_EXPORTS: 192.168.10.0/24 transit  # offered to the mesh; its hosts use this node
       TUNNEL_JOIN: vpngw-join:...              # from `vpngw invite` on a node of the mesh
 ```
 
@@ -166,15 +165,12 @@ Defaults:
 | `METRICS_TOKEN` | generated | token for `/metrics`, in the URL (see [Metrics](#metrics)) |
 | `PORTAL_HTTP_LISTEN` | | plain HTTP portal (e.g. `:8080`) for a proxy that terminates TLS, such as a Kubernetes Ingress; the portal's address is then `https://PORTAL_HOSTNAME` |
 | `TRUSTED_PROXIES` | | proxies in front of the portal (the Ingress controller's addresses): from them the client address is taken from `X-Forwarded-For` (the rightmost address that is no trusted proxy), for blocks, the journal and sessions |
-| `TUNNEL_EXPORTS`, `TUNNEL_EXPORT_ACL` | | networks this node offers to the mesh (`0.0.0.0/0` = internet exit), and for which nodes |
+| `TUNNEL_EXPORTS` | | networks behind this host, offered to the mesh (`0.0.0.0/0` = internet exit); after a network `backup` (used by others only while no node offers it without the mark), `transit` (its hosts use this node as gateway into the mesh), `transit via a,b` (and leave for the internet through those nodes), see [docs/tunnels.md](docs/tunnels.md) |
 | `TUNNEL_*`, `TUNNEL_PEER_<NAME>_*` | | the mesh node and its links, see [docs/tunnels.md](docs/tunnels.md) |
-| `TUNNEL_TRANSIT_SOURCES` | | source networks whose forwarded traffic is routed into the tunnels |
 | `ROUTED_SOURCES` | | sources (VPN pools, routed hosts of any node) that reach this node's networks with their own addresses; the LAN routes them back here, see [docs/tunnels.md](docs/tunnels.md#routed-sources-no-nat) |
-| `TUNNEL_LOCAL_NETWORKS` | | this site's networks besides `ALLOW` and `TUNNEL_TRANSIT_SOURCES`: always via the host's routes, also with `vpnGateway` |
-| `TUNNEL_TRANSIT_GATEWAY` | | internet exit node for those networks, several balanced (empty: `TUNNEL_POLICY`, else the host's default gateway) |
 | `TUNNEL_POLICY` / `TUNNEL_FAILBACK_HOLD` | / `5m` | exit rules for networks several nodes offer (pin, failover, balance, deny; groups override them with `vpnPolicy`), and how long a returning node waits before taking its clients back, see [docs/tunnels.md](docs/tunnels.md) |
 | `VPN_DOMAIN_POOL` | `198.18.0.0/16` | addresses for `vpnDomains` names (domain proxy, see [docs/authentik.md](docs/authentik.md)); the first one is the gateway's DNS server for such logins |
-| `TUNNEL_TRANSIT_DOMAINS` / `_GATEWAY` / `_DNS` | | domain proxy for `TUNNEL_TRANSIT_SOURCES`, see [docs/tunnels.md](docs/tunnels.md) |
+| `TUNNEL_TRANSIT_DOMAINS` / `_GATEWAY` / `_DNS` | | domain proxy for the transit hosts, see [docs/tunnels.md](docs/tunnels.md) |
 | `LOG_LEVEL` | `info` | |
 
 The full list with descriptions is in the admin panel and in

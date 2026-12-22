@@ -78,7 +78,6 @@ const nets = (n: MeshNode) => n.exports.filter((e) => !isDefault(e.prefix))
               <span v-for="e in nets(n)" :key="e.prefix" class="chip font-mono">{{ e.prefix }}</span>
               <span v-if="!n.exports.length" class="text-slate-500">—</span>
             </div>
-            <p v-if="!n.self && n.exports.length && !n.allows_us" class="mt-1 text-xs text-amber-700 dark:text-amber-300">not offered to this node</p>
           </td>
           <td class="text-right">{{ n.sessions }}</td>
           <td>

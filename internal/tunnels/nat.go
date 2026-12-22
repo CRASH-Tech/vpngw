@@ -289,7 +289,7 @@ func (m *Manager) deliverSource(src netip.Prefix, dst netip.Addr, from string, l
 	case public:
 		why = "the internet is always translated by the node that sends it out"
 	case !local:
-		why = fmt.Sprintf("%s is not one of %s's own networks (exports, TUNNEL_LOCAL_NETWORKS)", dst, self)
+		why = fmt.Sprintf("%s is not one of %s's own networks (TUNNEL_EXPORTS)", dst, self)
 	default:
 		why = fmt.Sprintf("not in ROUTED_SOURCES of %s", self)
 	}
@@ -559,13 +559,8 @@ func (m *Manager) localNAT(q natQuery) NATInfo {
 	if info.Problems == nil {
 		info.Problems = []string{}
 	}
-	key := ""
-	if n, ok := m.nodeByName(q.From); ok {
-		key = n.Key
-	}
-	own := strings.EqualFold(q.From, self)
 	for _, e := range m.Exports() {
-		x := NATExport{Prefix: e.String(), Sources: []SourceDelivery{}, Accepts: own || m.aclAllows(q.From, key)}
+		x := NATExport{Prefix: e.String(), Sources: []SourceDelivery{}, Accepts: true}
 		probe := exportProbe(e)
 		if m.HostSource != nil {
 			dev, addr := m.HostSource(probe)
@@ -638,7 +633,7 @@ func (m *Manager) NAT(ctx context.Context) []NATInfo {
 }
 
 // ownSources are this node's clients and routed hosts: its pools in use and
-// TUNNEL_TRANSIT_SOURCES.
+// the transit networks (TUNNEL_EXPORTS ... transit).
 func (m *Manager) ownSources() []Source {
 	src := m.Sources()
 	var out []Source

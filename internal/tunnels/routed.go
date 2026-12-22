@@ -27,7 +27,7 @@ func (m *Manager) Sources() mesh.Sources {
 }
 
 // ApplySources gives the running node the current sources (after the pools
-// in use, TUNNEL_TRANSIT_SOURCES or ROUTED_SOURCES changed) and brings
+// in use, the transit networks or ROUTED_SOURCES changed) and brings
 // routing in line.
 func (m *Manager) ApplySources() {
 	m.mu.Lock()
@@ -207,7 +207,7 @@ func (m *Manager) LANRoutes(hostSource func(netip.Addr) (string, netip.Addr)) []
 	if len(listed) == 0 || hostSource == nil {
 		return nil
 	}
-	nets := append(m.Cfg.LocalNetworks(), m.LocalNetworks()...)
+	nets := m.LocalNetworks()
 	byVia := map[netip.Addr]*LANRoute{}
 	var order []netip.Addr
 	for _, n := range nets {

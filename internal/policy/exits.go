@@ -180,7 +180,10 @@ type Candidate struct {
 	// destination: nodes exporting the more specific network come first
 	// when no rule orders them.
 	Spec int
-	Up   bool
+	// Backup: the node offers the network as a backup: after the others
+	// of the same Spec.
+	Backup bool
+	Up     bool
 	// Settled: up long enough to take clients back after it was down
 	// (failback hold). A node never seen down is settled once up.
 	Settled bool
@@ -257,12 +260,18 @@ func Decide(dst netip.Prefix, cands []Candidate, group, gateway []Rule, key stri
 			}
 		}
 	default:
-		// The nodes exporting the most specific network, balanced; then
-		// the less specific ones.
-		sort.SliceStable(allowed, func(i, j int) bool { return allowed[i].Spec > allowed[j].Spec })
+		// The nodes exporting the most specific network, balanced, those
+		// offering it as a backup after the others; then the less
+		// specific ones.
+		sort.SliceStable(allowed, func(i, j int) bool {
+			if allowed[i].Spec != allowed[j].Spec {
+				return allowed[i].Spec > allowed[j].Spec
+			}
+			return !allowed[i].Backup && allowed[j].Backup
+		})
 		for i := 0; i < len(allowed); {
 			j := i
-			for j < len(allowed) && allowed[j].Spec == allowed[i].Spec {
+			for j < len(allowed) && allowed[j].Spec == allowed[i].Spec && allowed[j].Backup == allowed[i].Backup {
 				j++
 			}
 			// This node first: its own networks stay here.

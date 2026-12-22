@@ -6,7 +6,7 @@
 # Profiles (COMPOSE_PROFILES in .env) add test networks some sites have:
 #   dc      a network several sites offer (LAB_DC_SUBNET), with a whoami
 #           host at LAB_DC_HOST answering "<site>-dc": which site answered
-#   branch  hosts the site routes (TUNNEL_TRANSIT_SOURCES = LAB_BRANCH_SUBNET):
+#   branch  hosts the site routes (TUNNEL_EXPORTS: LAB_BRANCH_SUBNET transit):
 #           a client at LAB_BRANCH_HOST whose traffic goes through the gateway
 services:
   vpngw:

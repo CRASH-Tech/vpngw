@@ -52,7 +52,7 @@ interface went with it.
   silent fallback to another pool:
   - `vpnPool` is not an IPv4 range from /8 to /29;
   - the group pool overlaps the site pools, this site's networks
-    (`TUNNEL_LOCAL_NETWORKS`, `TUNNEL_TRANSIT_SOURCES`, exports),
+    (`TUNNEL_EXPORTS`, transit networks included),
     `VPN_DOMAIN_POOL`, or another group's different range in use (`/24` vs
     `/25` of it);
   - the pool is full ("address pool exhausted: …").
@@ -121,7 +121,7 @@ ROUTED_SOURCES="10.241.0.0/16 10.221.0.0/24"   # on the node whose LAN routes th
 ### Data plane
 
 1. Every node announces in its record its pools (site and group pools in use),
-   its `TUNNEL_TRANSIT_SOURCES` and its `ROUTED_SOURCES`.
+   its transit networks and its `ROUTED_SOURCES`.
 2. Source node: the userspace NAT towards a node is skipped for sources that
    node lists.
 3. Destination node: the `gp-*` masquerade is skipped for listed sources.
@@ -226,7 +226,7 @@ Not possible in the pod network, because the CNI translates everything
 leaving the pod and the pod's address is not stable:
 
 - a **destination** for routed sources (`ROUTED_SOURCES`);
-- routed hosts (`TUNNEL_TRANSIT_SOURCES`): LAN hosts cannot use a pod as
+- transit hosts (`TUNNEL_EXPORTS ... transit`): LAN hosts cannot use a pod as
   their gateway.
 
 For those the pod runs with `hostNetwork: true`: the node's network namespace,

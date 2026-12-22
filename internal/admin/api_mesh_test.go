@@ -108,19 +108,21 @@ func TestMeshSettings(t *testing.T) {
 		t.Fatalf("bad exports: %d %s", code, body)
 	}
 	routed := "10.240.0.0/20"
-	if code, body := s.send("PUT", "/api/mesh/self/exports", s.csrf, map[string]any{"exports": "10.1.0.0/16, 0.0.0.0/0", "acl": "dc1", "routed": routed}); code != http.StatusOK {
+	if code, body := s.send("PUT", "/api/mesh/self/exports", s.csrf, map[string]any{"exports": "10.1.0.0/16 backup 10.50.0.0/24 transit via dc9  0.0.0.0/0", "routed": routed}); code != http.StatusOK {
 		t.Fatalf("exports: %d %s", code, body)
 	}
-	if s.Cfg.Str("TUNNEL_EXPORTS") != "10.1.0.0/16 0.0.0.0/0" || s.Cfg.Str("TUNNEL_EXPORT_ACL") != "dc1" || s.Cfg.Str("ROUTED_SOURCES") != routed {
-		t.Fatalf("settings: %q %q %q", s.Cfg.Str("TUNNEL_EXPORTS"), s.Cfg.Str("TUNNEL_EXPORT_ACL"), s.Cfg.Str("ROUTED_SOURCES"))
+	const want = "10.1.0.0/16 backup, 10.50.0.0/24 transit via dc9, 0.0.0.0/0"
+	if s.Cfg.Str("TUNNEL_EXPORTS") != want || s.Cfg.Str("ROUTED_SOURCES") != routed {
+		t.Fatalf("settings: %q %q", s.Cfg.Str("TUNNEL_EXPORTS"), s.Cfg.Str("ROUTED_SOURCES"))
 	}
 	var self apiSelf
 	s.do("GET", "/api/mesh/self", "", &self)
-	if self.ExportsFrom != "admin" || len(self.Exports) != 2 || self.Routed[0] != routed {
+	if self.ExportsFrom != "admin" || len(self.Exports) != 3 || self.ExportsText != want || self.Routed[0] != routed ||
+		self.TransitGateway != "dc9" || len(self.TransitSources) != 1 || self.TransitSources[0] != "10.50.0.0/24" {
 		t.Fatalf("self after: %+v", self)
 	}
-	if code, body := s.send("PUT", "/api/mesh/self/transit-gateway", s.csrf, map[string]any{"gateway": []string{"nowhere"}}); code != http.StatusUnprocessableEntity {
-		t.Fatalf("a gateway that is no exit: %d %s", code, body)
+	if code, body := s.send("PUT", "/api/mesh/self/exports", s.csrf, map[string]any{"exports": "10.1.0.0/16 via dc1"}); code != http.StatusUnprocessableEntity {
+		t.Fatalf("via without transit: %d %s", code, body)
 	}
 	if code, body := s.send("PUT", "/api/mesh/policy", s.csrf, map[string]string{"policy": "10.0.0.0/8 sideways dc1"}); code != http.StatusUnprocessableEntity {
 		t.Fatalf("a bad rule: %d %s", code, body)

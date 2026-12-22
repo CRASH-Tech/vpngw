@@ -335,20 +335,18 @@ func run() error {
 		ClientToClient: cfg.Bool("CLIENT_TO_CLIENT"),
 		Planner:        func() firewall.Planner { return newExitPlanner(tun.Planner()) },
 		TransitSources: cfg.TransitSources,
-		// This site's own networks: TUNNEL_LOCAL_NETWORKS, the hosts routed
-		// through it and what it exports to the mesh.
-		LocalNetworks: func() []netip.Prefix {
-			return append(append(cfg.LocalNetworks(), cfg.TransitSources()...), tun.LocalNetworks()...)
-		},
-		// Routed hosts: TUNNEL_TRANSIT_GATEWAY for the internet, else the
-		// gateway rules; their domain proxy connections may have an exit of
-		// their own.
-		TransitPolicy: func() string { return gatewayPolicy(cfg.Str("TUNNEL_TRANSIT_GATEWAY")) },
+		// This site's own networks: what it exports to the mesh, transit
+		// networks included.
+		LocalNetworks: tun.LocalNetworks,
+		// Transit hosts: their via for the internet, else the gateway
+		// rules; their domain proxy connections may have an exit of their
+		// own.
+		TransitPolicy: func() string { return gatewayPolicy(cfg.TransitGateway()) },
 		TransitDomainsPolicy: func() string {
 			if gw := cfg.Str("TUNNEL_TRANSIT_DOMAINS_GATEWAY"); gw != "" {
 				return gatewayPolicy(gw)
 			}
-			return gatewayPolicy(cfg.Str("TUNNEL_TRANSIT_GATEWAY"))
+			return gatewayPolicy(cfg.TransitGateway())
 		},
 		Allowances: func() []firewall.Allowance {
 			var out []firewall.Allowance
@@ -554,7 +552,7 @@ func run() error {
 					mark, exit := fw.SessionMark(ip)
 					return dnsproxy.Policy{Domains: profileDomains(p), Upstream: p.Upstream, Gateway: exit, Mark: mark}, true
 				}
-				// Hosts routed through this node (TUNNEL_TRANSIT_SOURCES).
+				// Hosts routed through this node (transit networks).
 				for _, src := range cfg.TransitSources() {
 					if src.Contains(ip) {
 						mark, exit := fw.TransitDomainsMark(ip)
@@ -663,14 +661,13 @@ func run() error {
 			case "TUNNEL_TRANSIT_DOMAINS":
 				transitSet.Store(nil)
 				continue
-			case "TUNNEL_EXPORTS", "TUNNEL_EXPORT_ACL", "TUNNEL_TRANSIT_DOMAINS_DNS":
+			case "TUNNEL_TRANSIT_DOMAINS_DNS":
+				continue // read per lookup
+			case "TUNNEL_EXPORTS", "TUNNEL_TRANSIT_DOMAINS_GATEWAY", "TUNNEL_POLICY", "TUNNEL_FAILBACK_HOLD", "ROUTED_SOURCES":
 				// Applied without restarting the node (the tunnels manager
-				// gives the running node its exports; the DNS is read per
-				// lookup): a restart drops every link, and the other nodes
-				// then hold their clients off this one for the failback hold.
-				continue
-			case "TUNNEL_TRANSIT_SOURCES", "TUNNEL_TRANSIT_GATEWAY", "TUNNEL_LOCAL_NETWORKS", "TUNNEL_TRANSIT_DOMAINS_GATEWAY",
-				"TUNNEL_POLICY", "TUNNEL_FAILBACK_HOLD", "ROUTED_SOURCES":
+				// gives the running node its exports and transit networks):
+				// a restart drops every link, and the other nodes then hold
+				// their clients off this one for the failback hold.
 				fw.Reconcile()
 				continue
 			case "CLIENT_TO_CLIENT":
@@ -860,22 +857,12 @@ func serveTLS(s *http.Server, l net.Listener) {
 func prefixes(cfg *config.Config) []netipPrefix { return cfg.Pools().Ranges() }
 
 // poolConflict says why an IdP group's pool cannot be used on this node:
-// it overlaps one of this site's networks (TUNNEL_LOCAL_NETWORKS, routed
-// hosts, exports) or the domain pool. The site's pools and other groups'
+// it overlaps one of this site's networks (TUNNEL_EXPORTS) or the domain
+// pool. The site's pools and other groups'
 // are checked by IPAM.
 func poolConflict(cfg *config.Config, tun *tunnels.Manager, p netip.Prefix) error {
 	if dp, _ := cfg.DomainPool(); dp.IsValid() && dp.Overlaps(p) {
 		return fmt.Errorf("overlaps VPN_DOMAIN_POOL %s", dp)
-	}
-	for _, n := range cfg.LocalNetworks() {
-		if n.Overlaps(p) {
-			return fmt.Errorf("overlaps %s, a network of this site (TUNNEL_LOCAL_NETWORKS)", n)
-		}
-	}
-	for _, n := range cfg.TransitSources() {
-		if n.Overlaps(p) {
-			return fmt.Errorf("overlaps %s, hosts routed through this site (TUNNEL_TRANSIT_SOURCES)", n)
-		}
 	}
 	for _, n := range tun.LocalNetworks() {
 		if n.Overlaps(p) {

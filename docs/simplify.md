@@ -80,7 +80,7 @@ commit and push to master.
 - Chart README: a ServiceMonitor example passes the token as a parameter; README notes
   that proxies in front may log URLs.
 
-### S4 — One list: `TUNNEL_EXPORTS` with marks
+### S4 — One list: `TUNNEL_EXPORTS` with marks (done)
 
 ```
 TUNNEL_EXPORTS=10.4.0.0/16 backup, 10.221.0.0/24 transit via vpn-test3,vpn-test4, 0.0.0.0/0
@@ -97,7 +97,8 @@ TUNNEL_EXPORTS=10.4.0.0/16 backup, 10.221.0.0/24 transit via vpn-test3,vpn-test4
 - Remove `TUNNEL_LOCAL_NETWORKS`, `TUNNEL_TRANSIT_SOURCES`,
   `TUNNEL_TRANSIT_GATEWAY`, `TUNNEL_EXPORT_ACL`. The domain proxy's
   `TUNNEL_TRANSIT_DOMAINS*` apply to the `transit` networks; its gateway
-  defaults to their `via`.
+  defaults to their `via`. All transit networks of a node take the same
+  `via` (the node routes its transit hosts alike).
 
 ### S5 — Exits without policies
 

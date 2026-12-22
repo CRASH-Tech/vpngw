@@ -26,7 +26,7 @@ import (
 type TraceQuery struct {
 	Dst   string `json:"dst,omitempty"`   // an IPv4 address or a name; "" = every way of the client
 	Login string `json:"login,omitempty"` // a VPN login of the ingress node
-	Host  string `json:"host,omitempty"`  // a host routed through it (TUNNEL_TRANSIT_SOURCES)
+	Host  string `json:"host,omitempty"`  // a host routed through it (a transit network)
 }
 
 // Subject is the client a trace is for.
@@ -55,7 +55,7 @@ type Subject struct {
 type Subjects struct {
 	Node    string   `json:"node"`
 	Logins  []string `json:"logins"`
-	Sources []string `json:"sources"` // TUNNEL_TRANSIT_SOURCES
+	Sources []string `json:"sources"` // the transit networks
 	Groups  []string `json:"groups"`  // IdP groups, traced as "@group"
 }
 
@@ -140,12 +140,9 @@ type deliverQuery struct {
 const resolveTimeout = 2 * time.Second
 
 // localNets are the networks the ingress host always routes itself: its
-// TUNNEL_LOCAL_NETWORKS, the hosts routed through it and its exports (the
-// firewall's steer chain gives them the host's routes, whatever the
-// client's route set).
-func (m *Manager) localNets() []netip.Prefix {
-	return append(append(m.Cfg.LocalNetworks(), m.Cfg.TransitSources()...), m.LocalNetworks()...)
-}
+// exports, transit ones included (the firewall's steer chain gives them the
+// host's routes, whatever the client's route set).
+func (m *Manager) localNets() []netip.Prefix { return m.LocalNetworks() }
 
 // subject finds who q is about.
 func (m *Manager) subject(q TraceQuery) (Subject, error) {
@@ -160,17 +157,17 @@ func (m *Manager) subject(q TraceQuery) (Subject, error) {
 			in = in || s.Contains(a)
 		}
 		if !in {
-			return Subject{}, fmt.Errorf("%s is in no network of TUNNEL_TRANSIT_SOURCES here", a)
+			return Subject{}, fmt.Errorf("%s is in no transit network here (TUNNEL_EXPORTS ... transit)", a)
 		}
-		s := Subject{Label: "routed host " + a.String(), Allow: nil, Domains: m.Cfg.TransitDomains(), RulesFrom: "TUNNEL_TRANSIT_GATEWAY",
+		s := Subject{Label: "routed host " + a.String(), Allow: nil, Domains: m.Cfg.TransitDomains(), RulesFrom: "TUNNEL_EXPORTS (transit via)",
 			Sources: []Source{{Prefix: netip.PrefixFrom(a, 32), Host: true}}}
-		if gw := m.Cfg.Str("TUNNEL_TRANSIT_GATEWAY"); gw != "" {
+		if gw := m.Cfg.TransitGateway(); gw != "" {
 			if r, err := policy.GatewayRule(gw); err == nil {
 				s.Rules = []policy.Rule{r}
 			}
 		}
 		// As the firewall has them (TransitDomainsPolicy).
-		if gw := m.Cfg.Str("TUNNEL_TRANSIT_DOMAINS_GATEWAY"); gw != "" && gw != m.Cfg.Str("TUNNEL_TRANSIT_GATEWAY") {
+		if gw := m.Cfg.Str("TUNNEL_TRANSIT_DOMAINS_GATEWAY"); gw != "" && gw != m.Cfg.TransitGateway() {
 			if r, err := policy.GatewayRule(gw); err == nil {
 				s.DomainRules, s.DomainRulesSet = []policy.Rule{r}, true
 			}
@@ -659,19 +656,11 @@ func (m *Manager) localDeliver(q deliverQuery) (d Delivery, err error) {
 			}
 		}
 	}
-	key := ""
-	for _, s := range m.Nodes() {
-		if strings.EqualFold(s.Name, q.From) {
-			key = s.Key
-		}
-	}
 	switch {
 	case d.Export == "" && isPrivate(netip.PrefixFrom(dst, 32)) && spec(exports, netip.MustParsePrefix("0.0.0.0/0")) == 0:
 		d.Reason = "its 0.0.0.0/0 is the internet only: private addresses only where it exports them"
 	case d.Export == "":
 		d.Reason = "it offers no network containing " + dst.String()
-	case !m.aclAllows(q.From, key):
-		d.Reason = "its TUNNEL_EXPORT_ACL does not name " + q.From
 	default:
 		d.Accepts = true
 	}

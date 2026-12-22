@@ -5,7 +5,7 @@ import type { MeshSession } from './access'
 // node, links, networks, trace.
 
 // What a network a node offers is for this node (tunnels.MapExport).
-export type ExportRole = 'here' | 'active' | 'balance' | 'backup' | 'down' | 'rule' | 'acl' | 'host'
+export type ExportRole = 'here' | 'active' | 'balance' | 'backup' | 'down' | 'rule' | 'host'
 
 export interface MapExport {
   prefix: string
@@ -25,7 +25,6 @@ export interface MapNode {
   hops?: number
   path?: string[]
   exit?: boolean
-  allows_us: boolean
   sessions: number
   exports?: MapExport[]
   updated?: string
@@ -242,8 +241,7 @@ export interface MeshNode {
   path: string[]
   exports: MapExport[]
   exit?: boolean
-  acl: string[]
-  allows_us: boolean
+  backup: string[] // exports it offers only as a backup
   pools: string[]
   transit: string[]
   routed: string[]
@@ -294,9 +292,8 @@ export interface SelfNode {
   transit: number
   dropped: number
   exports: string[]
+  exports_text: string // TUNNEL_EXPORTS with the marks
   exports_from: Origin
-  acl: string[]
-  acl_from: Origin
   routed: string[]
   routed_from: Origin
   lan_routes: LANRoute[]
@@ -304,8 +301,7 @@ export interface SelfNode {
   routed_problems: string[]
   pools: string[]
   transit_sources: string[]
-  transit_gateway: string
-  transit_gateway_from: Origin
+  transit_gateway: string // the via of the transit networks
   transit_gateway_info?: { desc: string; missing?: boolean }
   exit_nodes: string[]
   transit_domains?: { include: string[]; except?: string[]; via: string; dns?: string }
@@ -459,8 +455,7 @@ export const mesh = {
 
   nodes: () => api.get<MeshNode[]>('/api/mesh/nodes'),
   self: () => api.get<SelfNode>('/api/mesh/self'),
-  setExports: (exports: string, acl: string, routed: string) => api.put<Message>('/api/mesh/self/exports', { exports, acl, routed }),
-  setTransitGateway: (nodes: string[]) => api.put<Message>('/api/mesh/self/transit-gateway', { gateway: nodes }),
+  setExports: (exports: string, routed: string) => api.put<Message>('/api/mesh/self/exports', { exports, routed }),
   checkNewKey: () => api.get<{ neighbours: KeyChange[] }>('/api/mesh/self/new-key'),
   newKey: () => api.post<Message & { key: string; neighbours: KeyChange[] }>('/api/mesh/self/new-key'),
   restart: () => api.post<Message>('/api/mesh/self/restart'),
@@ -498,7 +493,6 @@ export const roleInfo: Record<string, { state: 'ok' | 'warn' | 'bad' | ''; text:
   backup: { state: '', text: 'backup' },
   down: { state: 'bad', text: 'down' },
   rule: { state: '', text: 'left out by a rule' },
-  acl: { state: 'warn', text: 'not offered to this node' },
   host: { state: '', text: "not used: this node's own routes" },
 }
 

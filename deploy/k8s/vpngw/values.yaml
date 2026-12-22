@@ -66,7 +66,7 @@ tls:
 
 # The pod in the node's network namespace, like Docker's host mode: for a
 # gateway that is the destination of routed sources (ROUTED_SOURCES) or the
-# gateway of routed hosts (TUNNEL_TRANSIT_SOURCES). The node's ports 80,
+# gateway of transit hosts (TUNNEL_EXPORTS ... transit). The node's ports 80,
 # 443, 500, 4500, OpenVPN's (1194/udp by default), 444 and 8080 must be free.
 hostNetwork: false
 

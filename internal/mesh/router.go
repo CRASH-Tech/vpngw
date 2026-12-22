@@ -110,23 +110,23 @@ func (n *Node) ownLinks(now time.Time) ([]edge, []RecordLink) {
 func (n *Node) makeRecord(now time.Time, links []RecordLink) selfRecord {
 	n.expMu.Lock()
 	exports := slices.Clone(n.exports)
-	acl := slices.Clone(n.acl)
+	backup := slices.Clone(n.backup)
 	public := slices.Clone(n.public)
 	src := n.sources
 	n.expMu.Unlock()
 	r := Record{Key: n.PublicKey().String(), Name: n.cfg.Name, Seq: now.UnixNano(), Addr: n.cfg.Address.Addr().String(), Fixed: n.cfg.AddressFixed, Prev: n.cfg.PrevKey,
-		Version: n.cfg.Version, Links: links, ACL: acl, Public: public, Panel: n.cfg.Panel,
+		Version: n.cfg.Version, Links: links, Backup: prefixStrings(backup), Public: public, Panel: n.cfg.Panel,
 		Exports: prefixStrings(exports), Pools: prefixStrings(src.Pools), Transit: prefixStrings(src.Transit), Routed: prefixStrings(src.Routed), Auto: n.cfg.AutoLinks}
 	if ses := n.sessions.Load(); ses > 0 {
 		r.Stats = &RecordSummary{Sessions: int(ses)}
 	}
-	// What changes routing elsewhere: which links, exports, ACL, sources.
+	// What changes routing elsewhere: which links, exports, sources.
 	// RTT and counters go out with the periodic refresh.
 	var sig strings.Builder
 	for _, l := range links {
 		fmt.Fprintf(&sig, "%s/%s/%d;", l.Key, l.State, l.MTU)
 	}
-	fmt.Fprintf(&sig, "|%v|%v|%v|%v|%v|%v", r.Exports, r.ACL, r.Public, r.Pools, r.Transit, r.Routed)
+	fmt.Fprintf(&sig, "|%v|%v|%v|%v|%v|%v", r.Exports, r.Backup, r.Public, r.Pools, r.Transit, r.Routed)
 	raw, _ := json.Marshal(r)
 	return selfRecord{rec: r, raw: raw, sig: sig.String()}
 }
@@ -349,7 +349,7 @@ func (n *Node) routingSig() string {
 	ks := make([]string, 0, len(set.byKey))
 	for k, r := range set.byKey {
 		e, _ := n.db.get(k)
-		ks = append(ks, fmt.Sprintf("%s=%s/%v/%v/%v/%v/%v/%v", r.name, r.iface, r.rt.Load() != nil, e.rec.Exports, e.rec.ACL,
+		ks = append(ks, fmt.Sprintf("%s=%s/%v/%v/%v/%v/%v/%v", r.name, r.iface, r.rt.Load() != nil, e.rec.Exports, e.rec.Backup,
 			e.rec.Pools, e.rec.Transit, e.rec.Routed))
 	}
 	sort.Strings(ks)
@@ -377,11 +377,11 @@ func cloneSources(s Sources) Sources {
 	return Sources{Pools: slices.Clone(s.Pools), Transit: slices.Clone(s.Transit), Routed: slices.Clone(s.Routed)}
 }
 
-// SetExports changes what this node offers to the mesh and who may use it,
-// and floods the new record.
-func (n *Node) SetExports(exports []netip.Prefix, acl []string) {
+// SetExports changes what this node offers to the mesh and which of it is
+// a backup, and floods the new record.
+func (n *Node) SetExports(exports, backup []netip.Prefix) {
 	n.expMu.Lock()
-	n.exports, n.acl = slices.Clone(exports), slices.Clone(acl)
+	n.exports, n.backup = slices.Clone(exports), slices.Clone(backup)
 	n.expMu.Unlock()
 	n.kick()
 }

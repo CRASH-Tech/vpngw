@@ -75,10 +75,9 @@ type NodeStatus struct {
 	Via       string // the neighbour traffic to it goes through
 	MTU       int    // its TUN's MTU
 	Exports   []netip.Prefix
-	Sources   Sources // its pools, routed hosts and the sources it takes untranslated
-	Exit      bool    // exports 0.0.0.0/0
-	ACL       []string
-	AllowsUs  bool // its ACL admits this node
+	Sources   Sources        // its pools, routed hosts and the sources it takes untranslated
+	Exit      bool           // exports 0.0.0.0/0
+	Backup    []netip.Prefix // exports it offers as a backup only
 	Links     []NodeLink
 	Public    []string
 	Panel     string    // its admin panel, as its record tells
@@ -114,7 +113,7 @@ type Info struct {
 	// with the error; Listen holds the others.
 	ListenFailed []string
 	Exports      []netip.Prefix
-	ACL          []string
+	Backup       []netip.Prefix
 	Transit      uint64 // bytes passed on for other nodes
 	Dropped      uint64 // frames without a way on
 }
@@ -122,7 +121,7 @@ type Info struct {
 // Info returns this node's description.
 func (n *Node) Info() Info {
 	n.expMu.Lock()
-	exports, acl := slices.Clone(n.exports), slices.Clone(n.acl)
+	exports, backup := slices.Clone(n.exports), slices.Clone(n.backup)
 	var listen []Endpoint
 	var failed []string
 	for _, ep := range n.cfg.Listen {
@@ -134,7 +133,7 @@ func (n *Node) Info() Info {
 	}
 	n.expMu.Unlock()
 	return Info{Name: n.cfg.Name, PublicKey: n.PublicKey().String(), Address: n.cfg.Address, MTU: n.cfg.MTU,
-		Listen: listen, ListenFailed: failed, Exports: exports, ACL: acl, Transit: n.transit.Load(), Dropped: n.dropped.Load()}
+		Listen: listen, ListenFailed: failed, Exports: exports, Backup: backup, Transit: n.transit.Load(), Dropped: n.dropped.Load()}
 }
 
 // Peers returns the live state of every neighbour.
@@ -174,7 +173,7 @@ func (n *Node) Nodes() []NodeStatus {
 	info := n.Info()
 	_, ownLinks := n.ownLinks(now)
 	self := NodeStatus{Name: n.cfg.Name, Key: info.PublicKey, Addr: n.cfg.Address.Addr(), AddrFixed: n.cfg.AddressFixed, Version: n.cfg.Version, Self: true,
-		Reachable: true, Exports: info.Exports, ACL: info.ACL, AllowsUs: true, Links: linksOf(ownLinks), Sessions: int(n.sessions.Load()),
+		Reachable: true, Exports: info.Exports, Backup: info.Backup, Links: linksOf(ownLinks), Sessions: int(n.sessions.Load()),
 		Panel: n.cfg.Panel, AutoLinks: n.cfg.AutoLinks}
 	n.expMu.Lock()
 	self.Public = slices.Clone(n.public)
@@ -186,7 +185,7 @@ func (n *Node) Nodes() []NodeStatus {
 	var rest []NodeStatus
 	for k, r := range remotes.byKey {
 		ns := NodeStatus{Name: r.name, Key: k.String(), Iface: r.iface, Neighbor: peers.byKey[k] != nil, MTU: int(r.mtu.Load()),
-			RxBytes: r.rx.Load(), TxBytes: r.tx.Load(), AllowsUs: true}
+			RxBytes: r.rx.Load(), TxBytes: r.tx.Load()}
 		if a := r.addr.Load(); a != 0 {
 			ns.Addr = netip.AddrFrom4(ip4(a))
 		}
@@ -201,11 +200,10 @@ func (n *Node) Nodes() []NodeStatus {
 			}
 		}
 		if e, ok := recs[k]; ok {
-			ns.Name, ns.Version, ns.Exports, ns.ACL, ns.Public = e.rec.Name, e.rec.Version, e.rec.exports(), e.rec.ACL, e.rec.Public
+			ns.Name, ns.Version, ns.Exports, ns.Backup, ns.Public = e.rec.Name, e.rec.Version, e.rec.exports(), parsePrefixes(e.rec.Backup), e.rec.Public
 			ns.Panel, ns.AddrFixed = e.rec.Panel, e.rec.Fixed
 			ns.Sources = e.rec.sources()
 			ns.Links, ns.Updated = linksOf(e.rec.Links), e.received
-			ns.AllowsUs = e.rec.allows(n.cfg.Name, n.PublicKey())
 			ns.AutoLinks = e.rec.Auto
 			ns.Exit = hasDefault(ns.Exports)
 			if e.rec.Stats != nil {

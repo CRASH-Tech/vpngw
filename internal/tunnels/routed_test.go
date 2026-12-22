@@ -13,7 +13,7 @@ import (
 // a range two nodes announce, and one nobody announces, are problems.
 func TestRoutedPlan(t *testing.T) {
 	m := newManager(t, "ROUTED_SOURCES", "10.250.0.0/16 10.221.0.0/25 10.242.0.0/20 10.99.0.0/16",
-		"TUNNEL_EXPORTS", "10.210.0.0/24", "TUNNEL_LOCAL_NETWORKS", "10.202.0.0/24")
+		"TUNNEL_EXPORTS", "10.210.0.0/24 10.202.0.0/24")
 	m.nodes = func() []mesh.NodeStatus {
 		return []mesh.NodeStatus{
 			{Name: "vpn-test3", Self: true, Sources: mesh.Sources{Pools: []netip.Prefix{pfx("10.242.0.0/20")}}},
@@ -52,7 +52,7 @@ func TestRoutedPlan(t *testing.T) {
 		}
 		return "", netip.Addr{}
 	})
-	if len(lan) != 2 || lan[0].Via.String() != "10.202.0.1" || lan[1].Dev != "br-dc" || len(lan[1].Sources) != 4 {
+	if len(lan) != 2 || lan[0].Via.String() != "10.210.0.1" || lan[1].Dev != "br-lan" || len(lan[1].Sources) != 4 {
 		t.Errorf("LAN routes: %+v", lan)
 	}
 }

@@ -313,7 +313,8 @@ def main():
             c.stop()
         # This site's own networks keep the host's routes while the internet
         # goes through the exit site (here 1.1.1.1 stands for such a network).
-        a.settings(set={"TUNNEL_LOCAL_NETWORKS": "1.1.1.1/32"})
+        own = a.api("GET", "/api/mesh/self")
+        a.settings(set={"TUNNEL_EXPORTS": ", ".join(x for x in (own["exports_text"], "1.1.1.1/32") if x)})
         c = Client("local-net")
         ip = connect(c, "openvpn", gw_login, password)
         before = fakedc_nat()
@@ -325,7 +326,10 @@ def main():
              "local %s via %s, other %s via %s" % (local, "host" if before == mid else "exit", other, "exit" if mid != after else "host"))
         disconnect(c)
         c.stop()
-        a.settings(reset=["TUNNEL_LOCAL_NETWORKS"])
+        if own["exports_from"] == "admin":
+            a.settings(set={"TUNNEL_EXPORTS": own["exports_text"]})
+        else:
+            a.settings(reset=["TUNNEL_EXPORTS"])
     else:
         step("tunnels: vpnGateway=<peer> (no E2E_GW_GROUP)", None)
     # Domain proxy (vpnDomains): the gateway's DNS gives listed names pool

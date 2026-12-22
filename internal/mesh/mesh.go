@@ -119,7 +119,7 @@ func OpenTUN(name string, addr netip.Prefix, mtu int) (Device, error) {
 // their own addresses.
 type Sources struct {
 	Pools   []netip.Prefix // VPN client ranges in use (site pools, group pools with sessions)
-	Transit []netip.Prefix // hosts routed through it (TUNNEL_TRANSIT_SOURCES)
+	Transit []netip.Prefix // hosts routed through it (TUNNEL_EXPORTS ... transit)
 	// Routed are the sources whose traffic reaches this node's networks
 	// with their own addresses (ROUTED_SOURCES): the LAN routes them back
 	// here. Other nodes skip their NAT towards this node for them.
@@ -143,7 +143,7 @@ type Config struct {
 	// ago); the record names it so the other nodes drop its old record.
 	PrevKey string
 	Exports []netip.Prefix // networks offered to the mesh; 0.0.0.0/0 = internet exit
-	ACL     []string       // nodes (names or keys) that may use them; empty = every node
+	Backup  []netip.Prefix // exports other nodes use only while no node offers them without the mark
 	Public  []string       // how other nodes reach this one (in the record)
 	Sources Sources        // client and host ranges here, and what reaches this node untranslated
 	// AutoLinks: this node links with every other node of the mesh that

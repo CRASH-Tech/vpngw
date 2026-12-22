@@ -283,9 +283,9 @@ func (a *Admin) summary(ctx context.Context) Summary {
 		for _, p := range t.Planner().RuleProblems(t.Rules()) {
 			add("networks", "warning", "Exit rules of this gateway", p)
 		}
-		if gw := a.Cfg.Str("TUNNEL_TRANSIT_GATEWAY"); gw != "" && len(a.Cfg.TransitSources()) > 0 {
+		if gw := a.Cfg.TransitGateway(); gw != "" {
 			if gi := a.gatewayInfo(gw); gi.Missing {
-				add("networks", "error", "Routed hosts have no internet exit", gi.Desc)
+				add("networks", "error", "Transit hosts have no internet exit (TUNNEL_EXPORTS ... transit via)", gi.Desc)
 			}
 		}
 	}

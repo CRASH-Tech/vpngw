@@ -43,12 +43,10 @@ var titles = map[string]string{
 	"ENABLE_ANYCONNECT": "AnyConnect", "ENABLE_OPENVPN": "OpenVPN", "ENABLE_IKEV2": "IKEv2",
 	"OPENVPN_PORT": "OpenVPN port", "OPENVPN_PROTO": "OpenVPN transport",
 
-	"TUNNEL_PRIVATE_KEY": "Node key", "TUNNEL_ADDRESS": "Overlay address", "TUNNEL_EXPORTS": "Exported networks",
-	"TUNNEL_EXPORT_ACL": "Who may use the exports", "ROUTED_SOURCES": "Routed sources", "TUNNEL_LISTEN": "Listen addresses",
+	"TUNNEL_PRIVATE_KEY": "Node key", "TUNNEL_ADDRESS": "Overlay address", "TUNNEL_EXPORTS": "Exported networks", "ROUTED_SOURCES": "Routed sources", "TUNNEL_LISTEN": "Listen addresses",
 	"TUNNEL_PUBLIC_ENDPOINTS": "Public addresses", "TUNNEL_TRANSPORT": "Default transport", "TUNNEL_JOIN": "Join string",
-	"TUNNEL_MTU": "Link MTU", "TUNNEL_TRANSIT_SOURCES": "Routed hosts",
-	"TUNNEL_LOCAL_NETWORKS": "Local networks", "TUNNEL_TRANSIT_GATEWAY": "Internet exit of routed hosts",
-	"TUNNEL_TRANSIT_DOMAINS": "Domains of routed hosts", "TUNNEL_TRANSIT_DOMAINS_GATEWAY": "Exit for those domains",
+	"TUNNEL_MTU":             "Link MTU",
+	"TUNNEL_TRANSIT_DOMAINS": "Domains of transit hosts", "TUNNEL_TRANSIT_DOMAINS_GATEWAY": "Exit for those domains",
 	"TUNNEL_TRANSIT_DOMAINS_DNS": "DNS for those domains", "TUNNEL_POLICY": "Exit rules",
 	"TUNNEL_FAILBACK_HOLD": "Failback hold",
 

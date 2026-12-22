@@ -61,8 +61,8 @@ func (e exitPlanner) Routes(key, pol string) []firewall.Route {
 	return out
 }
 
-// gatewayPolicy turns a gateway setting (TUNNEL_TRANSIT_GATEWAY: a node, or
-// several balanced) into exit rules; "" leaves the gateway rules.
+// gatewayPolicy turns a gateway setting (transit via: a node, or several
+// balanced) into exit rules; "" leaves the gateway rules.
 func gatewayPolicy(gw string) string {
 	if gw == "" {
 		return ""

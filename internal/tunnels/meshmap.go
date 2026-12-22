@@ -42,7 +42,6 @@ type MapNode struct {
 	Hops      int         `json:"hops,omitempty"`
 	Path      []string    `json:"path,omitempty"` // node names on the way, it last
 	Exit      bool        `json:"exit,omitempty"`
-	AllowsUs  bool        `json:"allows_us"`
 	Sessions  int         `json:"sessions"`
 	Exports   []MapExport `json:"exports,omitempty"`
 	Updated   time.Time   `json:"updated,omitempty"` // its record
@@ -66,8 +65,8 @@ type MapNode struct {
 type MapExport struct {
 	Prefix string `json:"prefix"`
 	// Role: here (this node's own), active, balance (shares the clients),
-	// backup, down, rule (the rule leaves it out), acl (its ACL does not
-	// admit this node), host (this node uses its own routes for it).
+	// backup, down, rule (the rule leaves it out), host (this node uses
+	// its own routes for it).
 	Role string `json:"role"`
 	Rule string `json:"rule,omitempty"`
 }
@@ -178,14 +177,14 @@ func (m *Manager) Map() MeshMap {
 		byName[strings.ToLower(s.Name)] = s.Key
 	}
 	if len(nodes) == 0 { // the node does not run: only this one
-		nodes = []mesh.NodeStatus{{Name: m.SiteName(), Key: self, Self: true, Reachable: true, AllowsUs: true, Exports: m.Exports()}}
+		nodes = []mesh.NodeStatus{{Name: m.SiteName(), Key: self, Self: true, Reachable: true, Exports: m.Exports()}}
 		if a, _ := m.NodeAddress(); a.IsValid() {
 			nodes[0].Addr = a.Addr()
 		}
 	}
 	for _, s := range nodes {
 		n := MapNode{Key: s.Key, Name: s.Name, Iface: s.Iface, Version: s.Version, Self: s.Self, Neighbor: s.Neighbor,
-			Reachable: s.Reachable, Hops: s.Hops, Path: s.Path, Exit: s.Exit, AllowsUs: s.AllowsUs, Sessions: s.Sessions,
+			Reachable: s.Reachable, Hops: s.Hops, Path: s.Path, Exit: s.Exit, Sessions: s.Sessions,
 			Updated: s.Updated, Rx: s.RxBytes, Tx: s.TxBytes}
 		if s.Self && m.LocalSessions != nil {
 			n.Sessions = len(m.LocalSessions())
@@ -288,10 +287,6 @@ func exportRole(s mesh.NodeStatus, p netip.Prefix, exits []Exit) MapExport {
 		e.Role = "here"
 		return e
 	}
-	if !s.AllowsUs {
-		e.Role = "acl"
-		return e
-	}
 	var ex *Exit
 	for i := range exits {
 		if exits[i].Prefix == p {
@@ -319,9 +314,12 @@ func exportRole(s mesh.NodeStatus, p netip.Prefix, exits []Exit) MapExport {
 		return e
 	}
 	c := ex.Candidates[idx]
+	earlierUp := slices.ContainsFunc(ex.Candidates[:idx], func(o ExitNode) bool { return o.Up })
 	switch {
 	case !c.Up:
 		e.Role = "down"
+	case slices.Contains(s.Backup, p) && earlierUp:
+		e.Role = "backup" // offered as a backup: others carry it
 	case ex.Mode == "balance" || ex.Mode == "" && len(ex.Candidates) > 1 && !ex.Hop.Host:
 		e.Role = "balance"
 	default:

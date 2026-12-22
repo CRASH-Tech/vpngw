@@ -140,13 +140,14 @@ func TestSetExports(t *testing.T) {
 	b.start(t, []PeerConfig{a.neighbour(false)})
 	a.start(t, []PeerConfig{b.neighbour(true)})
 	waitFor(t, "B knows A", 5*time.Second, func() bool { return nodeStatus(b.Node, "A").Addr.IsValid() })
-	a.SetExports([]netip.Prefix{netip.MustParsePrefix("10.1.0.0/16")}, []string{"C"})
-	waitFor(t, "B sees A's exports", 3*time.Second, func() bool {
+	net := netip.MustParsePrefix("10.1.0.0/16")
+	a.SetExports([]netip.Prefix{net}, []netip.Prefix{net})
+	waitFor(t, "B sees A's exports, a backup", 3*time.Second, func() bool {
 		s := nodeStatus(b.Node, "A")
-		return len(s.Exports) == 1 && !s.AllowsUs // only C may use them
+		return len(s.Exports) == 1 && len(s.Backup) == 1 && s.Backup[0] == net
 	})
-	a.SetExports([]netip.Prefix{netip.MustParsePrefix("10.1.0.0/16")}, nil)
-	waitFor(t, "B allowed", 3*time.Second, func() bool { return nodeStatus(b.Node, "A").AllowsUs })
+	a.SetExports([]netip.Prefix{net}, nil)
+	waitFor(t, "no longer a backup", 3*time.Second, func() bool { return len(nodeStatus(b.Node, "A").Backup) == 0 })
 }
 
 // A node's record tells where it sees its neighbours from.

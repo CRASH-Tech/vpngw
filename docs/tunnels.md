@@ -16,11 +16,23 @@ Where this is heading is in [mesh.md](mesh.md).
   public key and either its addresses (we connect to it; several are tried
   in order, see *Link health*) or nothing (it connects to us; every node
   accepts links on `0.0.0.0:444` unless `TUNNEL_LISTEN` says otherwise).
-- Every node **exports** what it offers to the mesh: `TUNNEL_EXPORTS`, its
-  networks, and `0.0.0.0/0` if it is an internet exit;
-  `TUNNEL_EXPORT_ACL` names the nodes that may use them (empty: all).
+- Every node **exports** what is behind it: `TUNNEL_EXPORTS`, its
+  networks, and `0.0.0.0/0` if it is an internet exit. Who of the VPN users
+  reaches a network is the IdP's call (`vpnRoutes`), not the node's. The
+  one list also says, per network, what else it is:
+
+  ```sh
+  TUNNEL_EXPORTS="10.4.0.0/16 backup, 10.221.0.0/24 transit via lat,nl, 0.0.0.0/0"
+  ```
+
+  `backup` — other nodes use this node for the network only while no node
+  offering it without the mark is reachable; `transit` — the network's
+  hosts use this node as their gateway into the mesh (*Transit traffic*);
+  `transit via a,b` — and reach the internet through those nodes. Every
+  transit network of a node has the same `via`.
 - Every node floods a **record** of itself over its links: its links (with
-  round-trip time, loss, MTU), exports, ACL, overlay address, version.
+  round-trip time, loss, MTU), exports (backups marked), overlay address,
+  version.
   Neighbours compare what they know every 10 s, so a lost message is
   repaired; a node renews its record every 30 s and at once when its links
   or exports change.
@@ -46,8 +58,7 @@ A node that is known but unreachable keeps its interface: traffic only it
 can carry is dropped, not sent through the host's default route. Records of
 nodes unreachable for an hour are forgotten (`RecordTTL`).
 
-**What other nodes reach here** is what this node exports, for the nodes
-its ACL admits: their traffic arrives from their overlay address and leaves
+**What other nodes reach here** is what this node exports: their traffic arrives from their overlay address and leaves
 with this node's address (masquerade), except the sources this node takes
 untranslated (*Routed sources* below); new connections to anything else,
 this host's own services included, are dropped (counter
@@ -57,8 +68,8 @@ only where they are exported explicitly — an exit does not open its LANs.
 
 This node's own networks always leave through the host's routes, also for
 logins whose internet goes through another node: its exports (except
-`0.0.0.0/0`), `TUNNEL_TRANSIT_SOURCES`, and `TUNNEL_LOCAL_NETWORKS` for any
-other network the host reaches through its own routers.
+`0.0.0.0/0`), transit and backup networks included. A network the host
+reaches through its own routers belongs in `TUNNEL_EXPORTS` too.
 
 ## Routed sources (no NAT)
 
@@ -73,11 +84,11 @@ ROUTED_SOURCES="10.241.0.0/16 10.221.0.0/24"   # on the node whose LAN routes th
 ```
 
 - Every node announces in its record its VPN pools in use (site pools,
-  group pools with sessions), its `TUNNEL_TRANSIT_SOURCES` and its
+  group pools with sessions), its transit networks and its
   `ROUTED_SOURCES`. A node sending to another one skips its NAT for the
   sources that node lists; the destination does not masquerade them
-  towards its own networks (its exports except `0.0.0.0/0`,
-  `TUNNEL_TRANSIT_SOURCES`, `TUNNEL_LOCAL_NETWORKS`; counter `routed_kept`).
+  towards its own networks (its exports except `0.0.0.0/0`; counter
+  `routed_kept`).
   The internet is always translated; so is everything not listed.
 - This node's own pools may be listed too: its own clients then reach its
   networks with their addresses. Unlisted, they are translated on every
@@ -99,12 +110,13 @@ ROUTED_SOURCES="10.241.0.0/16 10.221.0.0/24"   # on the node whose LAN routes th
 ## Exits
 
 The **candidates** for a destination are the nodes exporting a network that
-contains it and whose ACL admits this node (an exit's `0.0.0.0/0` contains
-public addresses only). Which one a client uses is decided per client:
+contains it (an exit's `0.0.0.0/0` contains public addresses only). Which one a client uses is decided per client:
 
 - **No rule**: one candidate is used; several are **balanced** — each user
   (each routed host) gets one of them and keeps it while it is up. Nodes
-  exporting a more specific network come first, the others are backups.
+  exporting a more specific network come first, the others are backups;
+  among equals, nodes that mark the network `backup` come after the
+  others.
   The internet without a rule leaves through this host.
 - **Rules of this gateway** (*Mesh → Networks*, or `TUNNEL_POLICY`, rules
   separated by `;` or new lines):
@@ -141,12 +153,12 @@ default route. A changed rule moves clients at once, without reconnecting.
 
 **Balance.** Users are spread by rendezvous hashing of the user name:
 adding or losing a node moves only the clients of that node. Hosts routed
-through this node (`TUNNEL_TRANSIT_SOURCES`) are spread by their address
+through this node (transit networks) are spread by their address
 over 64 buckets.
 
 `vpnGateway` (and a rule for `0.0.0.0/0`) may also name an interface of
-this host or an IPv4 next hop. A `vpnGateway` (or
-`TUNNEL_TRANSIT_GATEWAY`) equal to this node's own name means the host's
+this host or an IPv4 next hop. A `vpnGateway` (or a
+`transit via`) equal to this node's own name means the host's
 default route. Several gateways can therefore share one IdP: a group with
 `vpnGateway: LV-EXIT` leaves through node LV-EXIT from every other gateway,
 and directly on LV-EXIT itself.
@@ -176,18 +188,17 @@ networks).
 ## Transit traffic
 
 Devices that use this host as their gateway (a LAN behind it) can reach the
-networks of other nodes too: list their networks in
-`TUNNEL_TRANSIT_SOURCES` (e.g. `192.168.10.0/24`). Forwarded packets from
+networks of other nodes too: mark their networks `transit` in
+`TUNNEL_EXPORTS` (e.g. `192.168.10.0/24 transit`). Forwarded packets from
 these sources are marked in the `steer` chain (their bucket's route set)
 and follow the exits like VPN clients; the other node sees them as this
 node. Other sources and the host's own traffic keep the host's normal
 routes.
 
 Their remaining traffic (the internet) leaves through the host's default
-gateway, or through a node that is an internet exit: choose it under
-*Mesh → Nodes → this node → Settings → Internet for routed hosts*, or set
-`TUNNEL_TRANSIT_GATEWAY=<node>` (several, `lat,nl`, are balanced; empty:
-the rules for `0.0.0.0/0`). Destinations the host has specific routes
+gateway, or through a node that is an internet exit: `192.168.10.0/24
+transit via lat` (several, `via lat,nl`, are balanced; no `via`: the
+rules for `0.0.0.0/0`). Destinations the host has specific routes
 for (its LANs) stay local; if the chosen node is unreachable, that traffic
 is dropped rather than sent through the host's default gateway.
 With Docker installed, vpngw adds `DOCKER-USER` rules (comment
@@ -198,7 +209,7 @@ does not (domain proxy, like `vpnDomains` for VPN groups):
 
 ```sh
 TUNNEL_TRANSIT_DOMAINS="youtube.com googlevideo.com *.com !google.com"  # names and subdomains; ! excludes
-TUNNEL_TRANSIT_DOMAINS_GATEWAY=lat     # their exit; empty: TUNNEL_TRANSIT_GATEWAY
+TUNNEL_TRANSIT_DOMAINS_GATEWAY=lat     # their exit; empty: the transit networks' via
 TUNNEL_TRANSIT_DOMAINS_DNS=8.8.8.8     # resolves them, queried through the exit
 ```
 
@@ -220,9 +231,9 @@ The same image serves every node; `OIDC_ISSUER` empty means tunnels only.
 - **Site with a network** — exports its LAN (`TUNNEL_EXPORTS=10.6.0.0/16`):
   every node routes it here.
 - **Internet exit** — exports `0.0.0.0/0`; groups choose it with
-  `vpnGateway` or `vpnPolicy`, routed hosts with `TUNNEL_TRANSIT_GATEWAY`,
+  `vpnGateway` or `vpnPolicy`, transit hosts with `transit via`,
   everyone with a rule (`TUNNEL_POLICY`).
-- **Gateway for local hosts** — `TUNNEL_TRANSIT_SOURCES`: hosts of this site
+- **Gateway for local hosts** — a `transit` network: hosts of this site
   reach the networks of other nodes (they route them via this node, or use
   it as their default gateway).
 - **Transit** — a node with links to others passes their traffic on; nothing
@@ -338,7 +349,7 @@ links; a link for its round trip, loss and traffic over the last hour.
 *Show networks* (on by default) draws the networks the nodes offer (the
 internet is the exit badge), tied to their nodes: solid when this node uses
 that node for it, dashed for a backup, dotted when it is not used here (a
-rule, the ACL, this node's own routes). A network offered by several nodes
+rule, this node's own routes). A network offered by several nodes
 is drawn once, between them. Click a network for the way to it, who offers
 it and the rule. *Show users* adds the VPN users of every node, asked from
 each node over the mesh (a node that does not answer is named). Both
@@ -361,7 +372,7 @@ private network nobody offers, a host route that wins over the internet
 exit) or is dropped. Without a particular client a balanced network names
 every exit that takes some clients; a login or a routed host gets its own
 share (a routed host by its firewall bucket). Every exit in use is then
-asked what it does with the traffic: whether its exports and ACL take it
+asked what it does with the traffic: whether its exports take it
 from that node, and where its host sends it. Without a destination the
 trace lists every way of the client, like a user's routes. A user's and a
 network's panel open the trace for them. Every trace also tells with which
@@ -379,8 +390,7 @@ can be changed in *Mesh → Nodes → this node → Settings → Offered to the 
 ```sh
 NODE_NAME=dc1                     # this node's name in the mesh (default: first label of VPN_HOSTNAME)
 GEOIP_DB=                         # optional: an mmdb file or https URL for countries, or off (default: DB-IP's free database, downloaded)
-TUNNEL_EXPORTS="10.20.0.0/16 0.0.0.0/0"   # what this node offers; 0.0.0.0/0 = internet exit
-TUNNEL_EXPORT_ACL=                # nodes that may use it; empty = all
+TUNNEL_EXPORTS="10.20.0.0/16, 10.4.0.0/16 backup, 192.168.10.0/24 transit via lat, 0.0.0.0/0"   # behind this host; marks: backup, transit [via nodes]; 0.0.0.0/0 = internet exit
 TUNNEL_PRIVATE_KEY=...            # optional; generated and kept encrypted when empty
 TUNNEL_TRANSPORT=udp              # udp | aead | tls, for addresses written without one
 TUNNEL_MTU=1320                   # see "MTU" below
@@ -388,7 +398,6 @@ TUNNEL_LISTEN=0.0.0.0:444         # default; where neighbours connect to us; sev
 TUNNEL_PUBLIC_ENDPOINTS=...       # optional: how others reach us (default: VPN_HOSTNAME with the TUNNEL_LISTEN ports); suggested for join strings
 TUNNEL_JOIN=vpngw-join:...        # optional: join the mesh through another node on start (see "Joining")
 TUNNEL_ADDRESS=                   # optional: overlay address (default 10.255.x.y from the key, kept, moved on a clash)
-TUNNEL_TRANSIT_SOURCES=...        # optional: local hosts that use this node as gateway
 ROUTED_SOURCES=...                # optional: sources that reach this node's networks untranslated (see "Routed sources")
 TUNNEL_POLICY="0.0.0.0/0 balance lat nl; 192.168.1.0/24 pin office-a"   # optional: exit rules (see "Exits")
 TUNNEL_FAILBACK_HOLD=5m           # a node back after a failure takes its clients back after this long
@@ -419,7 +428,7 @@ group whose internet should leave through node dc1 gets `vpnGateway: dc1`.
 
 *Mesh → Nodes* lists every node this one knows: path (direct, or hops and
 the neighbour it goes through), cost, overlay address and interface,
-exports (and whether its ACL admits this node), its links with round-trip
+exports (backups marked), its links with round-trip
 times, traffic. *Mesh → Networks* shows where each network leaves.
 
 ## Addresses and NAT

@@ -3,6 +3,7 @@ package tunnels
 import (
 	"net"
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -117,9 +118,6 @@ func (m *Manager) Planner() *Planner {
 		}
 	}
 	for _, s := range p.nodes {
-		if !s.AllowsUs {
-			continue
-		}
 		for _, e := range s.Exports {
 			if e.Bits() > 0 {
 				add(e)
@@ -174,6 +172,24 @@ func spec(exports []netip.Prefix, dst netip.Prefix) int {
 	return best
 }
 
+// specBackup is spec for a node, and whether the export it is for is a
+// backup one (only when no export without the mark is as specific).
+func specBackup(s mesh.NodeStatus, dst netip.Prefix) (int, bool) {
+	var plain, backup []netip.Prefix
+	for _, e := range s.Exports {
+		if slices.Contains(s.Backup, e) {
+			backup = append(backup, e)
+		} else {
+			plain = append(plain, e)
+		}
+	}
+	sp, sb := spec(plain, dst), spec(backup, dst)
+	if sb > sp {
+		return sb, true
+	}
+	return sp, false
+}
+
 func (p *Planner) isSelf(name string) bool { return strings.EqualFold(name, p.self) }
 
 // node finds a node by name or interface.
@@ -191,11 +207,8 @@ func (p *Planner) node(name string) (mesh.NodeStatus, bool) {
 func (p *Planner) candidates(dst netip.Prefix, group []policy.Rule) ([]policy.Candidate, map[string]bool) {
 	var out []policy.Candidate
 	for _, s := range p.nodes {
-		if !s.AllowsUs {
-			continue
-		}
-		if sp := spec(s.Exports, dst); sp >= 0 {
-			out = append(out, policy.Candidate{Name: s.Name, Spec: sp, Up: s.Reachable, Settled: p.settled[strings.ToLower(s.Name)]})
+		if sp, backup := specBackup(s, dst); sp >= 0 {
+			out = append(out, policy.Candidate{Name: s.Name, Spec: sp, Backup: backup, Up: s.Reachable, Settled: p.settled[strings.ToLower(s.Name)]})
 		}
 	}
 	// This node: for the internet and its own networks, or where a rule
@@ -387,7 +400,7 @@ func (p *Planner) RuleProblems(rules []policy.Rule) []string {
 		}
 		offered := false
 		for _, s := range p.nodes {
-			offered = offered || s.AllowsUs && spec(s.Exports, r.Network) >= 0
+			offered = offered || spec(s.Exports, r.Network) >= 0
 		}
 		if !offered && spec(p.own, r.Network) < 0 {
 			out = append(out, r.String()+": no node offers "+r.Network.String()+" to this one")

@@ -18,15 +18,15 @@ import (
 func natLab(t *testing.T, vpnKV, dcRouted []string) (*Manager, *Manager, *Manager) {
 	t.Helper()
 	routed := strings.Join(dcRouted, " ")
-	vpn := newManager(t, append([]string{"NODE_NAME", "vpn", "VPN_POOLS", "10.240.0.0/20", "TUNNEL_EXPORTS", "10.1.0.0/16",
-		"TUNNEL_TRANSIT_SOURCES", "10.50.0.0/24"}, vpnKV...)...)
+	vpn := newManager(t, append([]string{"NODE_NAME", "vpn", "VPN_POOLS", "10.240.0.0/20", "TUNNEL_EXPORTS",
+		"10.1.0.0/16, 10.50.0.0/24 transit"}, vpnKV...)...)
 	dc := newManager(t, "NODE_NAME", "dc", "TUNNEL_ADDRESS", "10.255.250.2", "TUNNEL_EXPORTS", "10.210.0.0/24", "ROUTED_SOURCES", routed)
 	br := newManager(t, "NODE_NAME", "br", "TUNNEL_ADDRESS", "10.255.250.3", "TUNNEL_EXPORTS", "10.201.0.0/24 0.0.0.0/0")
-	vpnRec := mesh.NodeStatus{Name: "vpn", Key: "kvpn", Addr: netip.MustParseAddr("10.255.250.1"), Reachable: true, AllowsUs: true,
+	vpnRec := mesh.NodeStatus{Name: "vpn", Key: "kvpn", Addr: netip.MustParseAddr("10.255.250.1"), Reachable: true,
 		Exports: []netip.Prefix{pfx("10.1.0.0/16")}, Sources: mesh.Sources{Pools: []netip.Prefix{pfx("10.240.0.0/20")}, Transit: []netip.Prefix{pfx("10.50.0.0/24")}}}
-	dcRec := mesh.NodeStatus{Name: "dc", Key: "kdc", Addr: netip.MustParseAddr("10.255.250.2"), Reachable: true, AllowsUs: true, Hops: 1, Path: []string{"dc"},
+	dcRec := mesh.NodeStatus{Name: "dc", Key: "kdc", Addr: netip.MustParseAddr("10.255.250.2"), Reachable: true, Hops: 1, Path: []string{"dc"},
 		Exports: []netip.Prefix{pfx("10.210.0.0/24")}, Sources: mesh.Sources{Routed: dc.Cfg.RoutedSources()}}
-	brRec := mesh.NodeStatus{Name: "br", Key: "kbr", Addr: netip.MustParseAddr("10.255.250.3"), Reachable: true, AllowsUs: true, Hops: 1, Path: []string{"br"}, Exit: true,
+	brRec := mesh.NodeStatus{Name: "br", Key: "kbr", Addr: netip.MustParseAddr("10.255.250.3"), Reachable: true, Hops: 1, Path: []string{"br"}, Exit: true,
 		Exports: []netip.Prefix{pfx("10.201.0.0/24"), pfx("0.0.0.0/0")}}
 	view := func(self string, ifaces map[string]string) func() []mesh.NodeStatus {
 		return func() []mesh.NodeStatus {
@@ -179,15 +179,15 @@ func TestSeenOwnLAN(t *testing.T) {
 }
 
 func TestSeenRoutedHost(t *testing.T) {
-	// To the internet through br (TUNNEL_TRANSIT_GATEWAY): NAT into the
-	// mesh, br masquerades.
-	vpn, _, _ := natLab(t, []string{"TUNNEL_TRANSIT_GATEWAY", "br"}, nil)
+	// To the internet through br (transit via br): NAT into the mesh, br
+	// masquerades.
+	vpn, _, _ := natLab(t, []string{"TUNNEL_EXPORTS", "10.1.0.0/16, 10.50.0.0/24 transit via br"}, nil)
 	tr := natTrace(t, vpn, TraceQuery{Dst: "8.8.8.8", Host: "10.50.0.7"})
 	if got, want := seenLines(tr), "10.50.0.7: overlay@vpn>10.255.250.1 masquerade@br>192.0.2.3 = 192.0.2.3"; got != want {
 		t.Fatalf("seen %q, want %q", got, want)
 	}
 	// Through its own host: vpngw does not translate it.
-	vpn, _, _ = natLab(t, []string{"TUNNEL_TRANSIT_GATEWAY", "vpn"}, nil)
+	vpn, _, _ = natLab(t, []string{"TUNNEL_EXPORTS", "10.1.0.0/16, 10.50.0.0/24 transit via vpn"}, nil)
 	tr = natTrace(t, vpn, TraceQuery{Dst: "8.8.8.8", Host: "10.50.0.7"})
 	if got, want := seenLines(tr), "10.50.0.7: none@vpn>10.50.0.7 = 10.50.0.7"; got != want {
 		t.Fatalf("seen %q, want %q (%s)", got, want, strings.Join(tr.Steps, " "))

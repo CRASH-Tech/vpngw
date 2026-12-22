@@ -3,7 +3,6 @@ package admin
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -46,7 +45,6 @@ func (a *Admin) registerMeshAPI() {
 	m.HandleFunc("GET /api/mesh/nodes", on(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, a.meshNodes()) }))
 	m.HandleFunc("GET /api/mesh/self", on(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, a.meshSelf()) }))
 	m.HandleFunc("PUT /api/mesh/self/exports", on(a.apiSetExports))
-	m.HandleFunc("PUT /api/mesh/self/transit-gateway", on(a.apiSetTransitGateway))
 	m.HandleFunc("GET /api/mesh/self/new-key", on(a.apiCheckNewKey))
 	m.HandleFunc("POST /api/mesh/self/new-key", on(a.apiNewKey))
 	m.HandleFunc("POST /api/mesh/self/restart", on(a.apiRestartNode))
@@ -183,8 +181,7 @@ type apiNode struct {
 	Path      []string            `json:"path"`
 	Exports   []tunnels.MapExport `json:"exports"`
 	Exit      bool                `json:"exit,omitempty"`
-	ACL       []string            `json:"acl"`
-	AllowsUs  bool                `json:"allows_us"`
+	Backup    []string            `json:"backup"` // exports it offers only as a backup
 	Pools     []string            `json:"pools"`   // its VPN client ranges in use
 	Transit   []string            `json:"transit"` // hosts routed through it
 	Routed    []string            `json:"routed"`  // sources its networks see untranslated
@@ -215,8 +212,8 @@ func (a *Admin) meshNodes() []apiNode {
 	st := t.Status()
 	nodes := st.Nodes
 	if len(nodes) == 0 { // the node does not run
-		self := mesh.NodeStatus{Name: t.SiteName(), Key: st.PublicKey, Self: true, Reachable: true, AllowsUs: true, Exports: t.Exports(),
-			ACL: t.ACL(), Sources: t.Sources()}
+		self := mesh.NodeStatus{Name: t.SiteName(), Key: st.PublicKey, Self: true, Reachable: true, Exports: t.Exports(),
+			Backup: t.Backup(), Sources: t.Sources()}
 		if p, _ := t.NodeAddress(); p.IsValid() {
 			self.Addr = p.Addr()
 		}
@@ -226,7 +223,7 @@ func (a *Admin) meshNodes() []apiNode {
 	for _, s := range nodes {
 		n := apiNode{Name: s.Name, Key: s.Key, Iface: s.Iface, MTU: s.MTU, Version: s.Version, Self: s.Self, Neighbor: s.Neighbor,
 			Reachable: s.Reachable, Hops: s.Hops, Cost: s.Cost, Via: s.Via, Path: orEmpty(s.Path), Exports: exports[s.Key], Exit: s.Exit,
-			ACL: orEmpty(s.ACL), AllowsUs: s.AllowsUs, Pools: prefixStrings(s.Sources.Pools), Transit: prefixStrings(s.Sources.Transit),
+			Backup: prefixStrings(s.Backup), Pools: prefixStrings(s.Sources.Pools), Transit: prefixStrings(s.Sources.Transit),
 			Routed: prefixStrings(s.Sources.Routed), Links: []apiNodeLink{}, Public: orEmpty(s.Public), Panel: s.Panel, Updated: s.Updated,
 			Rx: s.RxBytes, Tx: s.TxBytes, Sessions: s.Sessions}
 		if s.Self {
@@ -273,9 +270,8 @@ type apiSelf struct {
 	Transit        uint64           `json:"transit"` // bytes passed on for other nodes
 	Dropped        uint64           `json:"dropped"`
 	Exports        []string         `json:"exports"`
+	ExportsText    string           `json:"exports_text"` // TUNNEL_EXPORTS with the marks
 	ExportsFrom    string           `json:"exports_from"`
-	ACL            []string         `json:"acl"`
-	ACLFrom        string           `json:"acl_from"`
 	Routed         []string         `json:"routed"`
 	RoutedFrom     string           `json:"routed_from"`
 	LANRoutes      []apiLANRoute    `json:"lan_routes"`
@@ -283,8 +279,7 @@ type apiSelf struct {
 	RoutedProblems []string         `json:"routed_problems"`
 	Pools          []string         `json:"pools"`
 	TransitSources []string         `json:"transit_sources"`
-	TransitGateway string           `json:"transit_gateway"`
-	TransitGwFrom  string           `json:"transit_gateway_from"`
+	TransitGateway string           `json:"transit_gateway"` // the via of the transit networks
 	TransitGwInfo  *gatewayInfoJSON `json:"transit_gateway_info,omitempty"`
 	ExitNodes      []string         `json:"exit_nodes"` // nodes this one may use as internet exits
 	TransitDomains *apiTransitNames `json:"transit_domains,omitempty"`
@@ -324,11 +319,11 @@ func (a *Admin) meshSelf() apiSelf {
 		JoinError: st.JoinError, Address: addr.String(), AddressAuto: auto, Listen: []string{}, ListenSetting: a.Cfg.Str("TUNNEL_LISTEN"),
 		ListenFailed: orEmpty(st.Info.ListenFailed),
 		Public:       []string{}, MTU: a.Cfg.Int("TUNNEL_MTU"), Transport: a.Cfg.Str("TUNNEL_TRANSPORT"), Transit: st.Info.Transit,
-		Dropped: st.Info.Dropped, Exports: prefixStrings(t.Exports()), ExportsFrom: a.origin("TUNNEL_EXPORTS"), ACL: orEmpty(t.ACL()),
-		ACLFrom: a.origin("TUNNEL_EXPORT_ACL"), Routed: prefixStrings(a.Cfg.RoutedSources()), RoutedFrom: a.origin("ROUTED_SOURCES"),
+		Dropped: st.Info.Dropped, Exports: prefixStrings(t.Exports()), ExportsFrom: a.origin("TUNNEL_EXPORTS"),
+		ExportsText: config.FormatExports(a.Cfg.Exports()), Routed: prefixStrings(a.Cfg.RoutedSources()), RoutedFrom: a.origin("ROUTED_SOURCES"),
 		LANRoutes: []apiLANRoute{}, SourceRoutes: []apiSourceRoute{}, RoutedProblems: orEmpty(t.RoutedProblems()),
 		Pools: prefixStrings(t.Sources().Pools), TransitSources: prefixStrings(a.Cfg.TransitSources()),
-		TransitGateway: a.Cfg.Str("TUNNEL_TRANSIT_GATEWAY"), TransitGwFrom: a.origin("TUNNEL_TRANSIT_GATEWAY"),
+		TransitGateway: a.Cfg.TransitGateway(),
 		ExitNodes: orEmpty(t.Exits()), Panel: a.Cfg.PortalURL() + "/admin/"}
 	if t.KeyConfigured() {
 		s.KeyFrom = "env"
@@ -365,14 +360,19 @@ func (a *Admin) meshSelf() apiSelf {
 	return s
 }
 
-// setExports saves what this node offers (TUNNEL_EXPORTS), to whom
-// (TUNNEL_EXPORT_ACL) and the routed sources (ROUTED_SOURCES); a value set
-// in the environment is left alone, routed nil too.
-func (a *Admin) setExports(exports, acl string, routed *string, actor string) error {
-	exports = strings.Join(config.SplitList(exports), " ")
-	acl = strings.Join(config.SplitList(acl), " ")
-	if _, err := tunnels.ParseExports(exports, a.pools()); err != nil {
+// setExports saves what this node offers (TUNNEL_EXPORTS, with its marks)
+// and the routed sources (ROUTED_SOURCES); a value set in the environment
+// is left alone, routed nil too.
+func (a *Admin) setExports(exports string, routed *string, actor string) error {
+	es, err := tunnels.ParseExports(exports, a.pools())
+	if err != nil {
 		return fmt.Errorf("networks not saved: %w", err)
+	}
+	exports = config.FormatExports(es)
+	for _, gw := range transitVia(es) {
+		if p, ok := a.Hooks.Tunnels.Find(gw); ok && !p.Exit {
+			return fmt.Errorf("networks not saved: transit via %s: it is no internet exit (it does not export 0.0.0.0/0)", gw)
+		}
 	}
 	changes := map[string]*string{}
 	if routed != nil {
@@ -387,9 +387,6 @@ func (a *Admin) setExports(exports, acl string, routed *string, actor string) er
 	if _, env := a.Cfg.EnvValue("TUNNEL_EXPORTS"); !env {
 		changes["TUNNEL_EXPORTS"] = &exports
 	}
-	if _, env := a.Cfg.EnvValue("TUNNEL_EXPORT_ACL"); !env {
-		changes["TUNNEL_EXPORT_ACL"] = &acl
-	}
 	for k, v := range changes {
 		if err := a.Store.SetSetting(k, v, actor); err != nil {
 			return err
@@ -398,16 +395,25 @@ func (a *Admin) setExports(exports, acl string, routed *string, actor string) er
 	return a.Cfg.Apply(changes)
 }
 
+// transitVia is the via of the transit networks.
+func transitVia(es []config.Export) []string {
+	for _, e := range es {
+		if e.Transit {
+			return e.Via
+		}
+	}
+	return nil
+}
+
 func (a *Admin) apiSetExports(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Exports string  `json:"exports"`
-		ACL     string  `json:"acl"`
 		Routed  *string `json:"routed"`
 	}
 	if !readBody(w, r, &in) {
 		return
 	}
-	if err := a.setExports(in.Exports, in.ACL, in.Routed, a.actor(r)); err != nil {
+	if err := a.setExports(in.Exports, in.Routed, a.actor(r)); err != nil {
 		apiError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
@@ -415,45 +421,8 @@ func (a *Admin) apiSetExports(w http.ResponseWriter, r *http.Request) {
 	if in.Routed != nil {
 		routed = *in.Routed
 	}
-	a.auditMesh(r, "info", fmt.Sprintf("exports %q, for %q, routed sources %q", in.Exports, in.ACL, routed))
+	a.auditMesh(r, "info", fmt.Sprintf("exports %q, routed sources %q", in.Exports, routed))
 	msg(w, "The mesh is told what this node offers.")
-}
-
-// setTransitGateway sets TUNNEL_TRANSIT_GATEWAY: the internet exit of the
-// hosts routed through this node ("" the host's default gateway).
-func (a *Admin) setTransitGateway(gw, actor string) error {
-	if _, env := a.Cfg.EnvValue("TUNNEL_TRANSIT_GATEWAY"); env {
-		return errors.New("TUNNEL_TRANSIT_GATEWAY is set in the environment and cannot be changed here")
-	}
-	for _, n := range config.SplitList(strings.ReplaceAll(gw, ",", " ")) {
-		if p, ok := a.Hooks.Tunnels.Find(n); !ok || !p.Exit {
-			return fmt.Errorf("%s is no internet exit: choose nodes that export 0.0.0.0/0", n)
-		}
-	}
-	if err := a.Store.SetSetting("TUNNEL_TRANSIT_GATEWAY", &gw, actor); err != nil {
-		return err
-	}
-	return a.Cfg.Apply(map[string]*string{"TUNNEL_TRANSIT_GATEWAY": &gw})
-}
-
-func (a *Admin) apiSetTransitGateway(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Gateway []string `json:"gateway"` // nodes, balanced; none: the host's default gateway
-	}
-	if !readBody(w, r, &in) {
-		return
-	}
-	gw := strings.Join(in.Gateway, ",")
-	if err := a.setTransitGateway(gw, a.actor(r)); err != nil {
-		apiError(w, http.StatusUnprocessableEntity, err.Error())
-		return
-	}
-	desc := "the host's default gateway"
-	if gw != "" {
-		desc = strings.Join(in.Gateway, ", ")
-	}
-	a.auditMesh(r, "info", "internet of routed hosts via "+desc)
-	msg(w, "Routed hosts now reach the internet via "+desc+".")
 }
 
 // apiCheckNewKey: what a new node key would mean for each neighbour.

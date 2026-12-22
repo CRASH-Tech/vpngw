@@ -111,13 +111,13 @@ func TestCheckEnv(t *testing.T) {
 		"PATH=/usr/bin", "HOSTNAME=x", // not ours
 		"OPENVPN_PROTO=tcp", "OPENVPN_PORT=444", "LOG_LEVEL=debug", // fine
 		"OPENVPN_PORT=70000", "OPENVPN_PROTO=sctp", "LOG_LEVEL=loud", "ENABLE_IKEV2=yes",
-		"TUNNEL_TRANSPORT=quic", "TUNNEL_LISTEN=444", "TUNNEL_TRANSIT_GATEWAY=bad name", "ROUTED_SOURCES=10.0.0.0/33",
+		"TUNNEL_TRANSPORT=quic", "TUNNEL_LISTEN=444", "TUNNEL_EXPORTS=10.1.0.0/16 transit via bad?name", "ROUTED_SOURCES=10.0.0.0/33",
 		"OIDC_LOGOUT=app",                  // removed
 		"OPENVPN_PROTOCOL=tcp",             // typo
 		"TUNNEL_PEER_X_SUBNETS=10.0.0.0/8", // checked by the tunnels package
 	})
 	want := []string{"OPENVPN_PORT: a port number", "OPENVPN_PROTO: udp or tcp", "LOG_LEVEL: debug, info", "ENABLE_IKEV2: true or false",
-		"TUNNEL_TRANSPORT: udp, aead or tls", "TUNNEL_LISTEN: host:port", "TUNNEL_TRANSIT_GATEWAY:", "ROUTED_SOURCES:",
+		"TUNNEL_TRANSPORT: udp, aead or tls", "TUNNEL_LISTEN: host:port", "TUNNEL_EXPORTS: 10.1.0.0/16: gateway", "ROUTED_SOURCES:",
 		"unknown setting OIDC_LOGOUT", "unknown setting OPENVPN_PROTOCOL (did you mean OPENVPN_PROTO?)"}
 	all := strings.Join(problems, "\n")
 	for _, w := range want {

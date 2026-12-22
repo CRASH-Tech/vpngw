@@ -37,10 +37,10 @@ const map: MeshMap = {
   self: 'ka',
   time: '2026-12-21T12:00:00Z',
   nodes: [
-    { key: 'ka', name: 'a', self: true, reachable: true, allows_us: true, sessions: 2, exports: [{ prefix: '10.1.0.0/24', role: 'here' }] },
-    { key: 'kb', name: 'b', reachable: true, hops: 1, path: ['b'], allows_us: true, sessions: 0, exit: true, exports: [{ prefix: '0.0.0.0/0', role: 'host' }] },
-    { key: 'kc', name: 'c', reachable: true, hops: 1, path: ['c'], allows_us: true, sessions: 0, exports: [{ prefix: '10.210.0.0/24', role: 'balance' }] },
-    { key: 'kd', name: 'd', reachable: true, hops: 2, path: ['c', 'd'], allows_us: true, sessions: 0, exports: [{ prefix: '10.210.0.0/24', role: 'balance' }], pos: { x: 900, y: 500 } },
+    { key: 'ka', name: 'a', self: true, reachable: true, sessions: 2, exports: [{ prefix: '10.1.0.0/24', role: 'here' }] },
+    { key: 'kb', name: 'b', reachable: true, hops: 1, path: ['b'], sessions: 0, exit: true, exports: [{ prefix: '0.0.0.0/0', role: 'host' }] },
+    { key: 'kc', name: 'c', reachable: true, hops: 1, path: ['c'], sessions: 0, exports: [{ prefix: '10.210.0.0/24', role: 'balance' }] },
+    { key: 'kd', name: 'd', reachable: true, hops: 2, path: ['c', 'd'], sessions: 0, exports: [{ prefix: '10.210.0.0/24', role: 'balance' }], pos: { x: 900, y: 500 } },
   ],
   links: [
     { a: 'ka', b: 'kb', state: 'up', rate: 0 },
@@ -92,7 +92,7 @@ describe('the map', () => {
   })
 
   it('cards tell where a node is and what is behind it', () => {
-    const n = { key: 'k', name: 'n', reachable: true, allows_us: true, sessions: 0, seen: '95.165.4.233', public: ['udp://vpn.example.net:444'], pools: ['10.250.0.0/18'], transit: ['10.221.0.0/24'] }
+    const n = { key: 'k', name: 'n', reachable: true, sessions: 0, seen: '95.165.4.233', public: ['udp://vpn.example.net:444'], pools: ['10.250.0.0/18'], transit: ['10.221.0.0/24'] }
     expect(addrLine(n)).toBe('95.165.4.233 · vpn.example.net')
     expect(addrLine({ ...n, public: ['udp://95.165.4.233:444'] })).toBe('95.165.4.233')
     expect(addrLine({ ...n, seen: undefined })).toBe('vpn.example.net')

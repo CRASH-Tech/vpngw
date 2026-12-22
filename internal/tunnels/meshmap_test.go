@@ -18,14 +18,15 @@ func TestMeshMap(t *testing.T) {
 	upd := time.Now()
 	m.nodes = func() []mesh.NodeStatus {
 		return []mesh.NodeStatus{
-			{Name: "vpn", Key: self, Self: true, Reachable: true, AllowsUs: true, Exports: []netip.Prefix{pfx("10.1.0.0/16")}},
-			{Name: "SITE1", Key: k1, Iface: "gp-site1", Reachable: true, Hops: 1, Path: []string{"SITE1"}, AllowsUs: true, Exit: true, Sessions: 4, Updated: upd,
+			{Name: "vpn", Key: self, Self: true, Reachable: true, Exports: []netip.Prefix{pfx("10.1.0.0/16")}},
+			{Name: "SITE1", Key: k1, Iface: "gp-site1", Reachable: true, Hops: 1, Path: []string{"SITE1"}, Exit: true, Sessions: 4, Updated: upd,
 				Exports: []netip.Prefix{pfx("10.201.0.0/24"), pfx("10.90.0.0/24"), pfx("10.91.0.0/24"), pfx("10.200.0.0/24"), pfx("0.0.0.0/0")},
 				Links:   []mesh.NodeLink{{Key: k2, State: "up", RTT: 20 * time.Millisecond, Rx: 1000, Tx: 1000}, {Key: self, State: "up"}}},
-			{Name: "SITE2", Key: k2, Iface: "gp-site2", Reachable: true, Hops: 2, Path: []string{"SITE1", "SITE2"}, AllowsUs: true, Updated: upd,
+			{Name: "SITE2", Key: k2, Iface: "gp-site2", Reachable: true, Hops: 2, Path: []string{"SITE1", "SITE2"}, Updated: upd,
 				Exports: []netip.Prefix{pfx("10.90.0.0/24"), pfx("10.91.0.0/24"), pfx("10.200.0.0/24")},
 				Links:   []mesh.NodeLink{{Key: k1, State: "degraded", RTT: 30 * time.Millisecond}}},
-			{Name: "SITE3", Key: k3, Iface: "gp-site3", Reachable: true, Hops: 2, AllowsUs: false, Exports: []netip.Prefix{pfx("10.203.0.0/24")}},
+			{Name: "SITE3", Key: k3, Iface: "gp-site3", Reachable: true, Hops: 2, Exports: []netip.Prefix{pfx("10.203.0.0/24"), pfx("10.200.0.0/24")},
+				Backup: []netip.Prefix{pfx("10.200.0.0/24")}},
 		}
 	}
 	if err := m.SavePositions(map[string]MapPos{k1: {X: 10, Y: 20}}); err != nil {
@@ -51,7 +52,8 @@ func TestMeshMap(t *testing.T) {
 		"SITE1 10.200.0.0/24": "balance", // two offer it, no rule
 		"SITE2 10.200.0.0/24": "balance",
 		"SITE1 0.0.0.0/0":     "host", // the internet leaves through this host without a rule
-		"SITE3 10.203.0.0/24": "acl",
+		"SITE3 10.203.0.0/24": "active",
+		"SITE3 10.200.0.0/24": "backup", // offered as a backup, after the two
 	}
 	for k, v := range want {
 		if roles[k] != v {
@@ -77,8 +79,8 @@ func TestMeshMap(t *testing.T) {
 	}
 	// Throughput from the counters of successive records.
 	m.nodes = func() []mesh.NodeStatus {
-		ns := []mesh.NodeStatus{{Name: "vpn", Key: self, Self: true, Reachable: true, AllowsUs: true}}
-		return append(ns, mesh.NodeStatus{Name: "SITE1", Key: k1, Reachable: true, AllowsUs: true, Updated: upd.Add(10 * time.Second),
+		ns := []mesh.NodeStatus{{Name: "vpn", Key: self, Self: true, Reachable: true}}
+		return append(ns, mesh.NodeStatus{Name: "SITE1", Key: k1, Reachable: true, Updated: upd.Add(10 * time.Second),
 			Links: []mesh.NodeLink{{Key: k2, State: "up", Rx: 6000, Tx: 6000}}})
 	}
 	for _, l := range m.Map().Links {
@@ -104,15 +106,15 @@ func TestMeshMapDetails(t *testing.T) {
 	}
 	nodes := func(rx, tx uint64, at time.Time) []mesh.NodeStatus {
 		return []mesh.NodeStatus{
-			{Name: "vpn", Key: self, Self: true, Reachable: true, AllowsUs: true,
+			{Name: "vpn", Key: self, Self: true, Reachable: true,
 				Sources: mesh.Sources{Pools: []netip.Prefix{pfx("10.250.0.0/18")}, Transit: []netip.Prefix{pfx("10.221.0.0/24")}}},
 			// SITE1 tells where it sees this node and SITE2 from.
-			{Name: "SITE1", Key: k1, Reachable: true, AllowsUs: true, Updated: at,
+			{Name: "SITE1", Key: k1, Reachable: true, Updated: at,
 				Public: []string{"udp://site1.example.net:444"},
 				Links: []mesh.NodeLink{{Key: self, State: "up", Seen: "10.0.0.5"}, {Key: self, Seen: "81.198.1.1"},
 					{Key: k2, State: "up", Rx: rx, Tx: tx, Seen: "site2.example.net"}},
 				Sources: mesh.Sources{Routed: []netip.Prefix{pfx("10.240.0.0/20")}}},
-			{Name: "SITE2", Key: k2, Reachable: true, AllowsUs: true, Updated: at, Public: []string{"udp://site2.example.net:444"}},
+			{Name: "SITE2", Key: k2, Reachable: true, Updated: at, Public: []string{"udp://site2.example.net:444"}},
 		}
 	}
 	m.nodes = func() []mesh.NodeStatus { return nodes(1000, 2000, upd) }
