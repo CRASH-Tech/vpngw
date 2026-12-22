@@ -187,7 +187,7 @@ const userNets = computed(() => {
   const allow = u.allow ?? []
   return {
     nets: all.filter((p) => allow.some((a) => contains(a, p) || contains(p, a))),
-    other: allow.filter((a) => !all.some((p) => contains(a, p) || contains(p, a))),
+    other: allow.filter((a) => isDefault(a) || !all.some((p) => contains(a, p) || contains(p, a))),
   }
 })
 const upCount = computed(() => m.value?.nodes.filter((n) => n.self || n.reachable).length ?? 0)

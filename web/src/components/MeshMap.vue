@@ -12,6 +12,7 @@ import {
   ROW_H,
   W,
   arrow,
+  boxesMeet,
   bounds,
   cardBox,
   cards,
@@ -89,8 +90,7 @@ const cs = computed(() => cards(props.map, !!props.nets))
 const below = computed(() => Object.fromEntries(Object.entries(cs.value).map(([k, c]) => [k, c.h / 2])))
 const cardAt = (key: string): Box | undefined => (placed.value[key] && cs.value[key] ? cardBox(placed.value[key]!, cs.value[key]!) : undefined)
 
-const chipText = (s: MeshSession) => `${s.user} · ${s.addr}`
-const chipW = (s: MeshSession) => 14 + (s.cc ? 21 : 0) + chipText(s).length * 6.3
+const chipW = (s: MeshSession) => 16 + (s.cc ? 21 : 0) + s.user.length * 6.6 + (s.addr.length + 3) * 6.7
 const usersByNode = computed(() => {
   const out: Record<string, ChipIn[]> = {}
   for (const s of props.sessions ?? []) {
@@ -178,6 +178,8 @@ interface LinkDraw {
 }
 const draws = computed<LinkDraw[]>(() => {
   const out: LinkDraw[] = []
+  // Labels go where they cover no card, network or other label, else nowhere (the tooltip and the panel tell).
+  const taken: Box[] = [...Object.keys(placed.value).map((k) => cardAt(k)).filter((b): b is Box => !!b), ...Object.values(shared.value)]
   for (const l of props.map.links) {
     const pa = placed.value[l.a]
     const pb = placed.value[l.b]
@@ -195,12 +197,20 @@ const draws = computed<LinkDraw[]>(() => {
       const lines: { text: string; cls?: string }[] = []
       if (l.rtt) lines.push({ text: `${ms(l.rtt)}${(l.loss ?? 0) > 0.001 ? ` · ${pct(l.loss)} loss` : ''}` })
       for (const x of ls) {
-        if (x.rate < 125 && x.load == null) continue // under 1 kbit/s, capacity not known
+        if (x.rate < 125 && (x.load ?? 0) < 0.01) continue // under 1 kbit/s and 1 %
         lines.push({ text: `${x.arrow} ${brate(x.rate)}${x.load != null ? ` · ${Math.round(x.load * 100)}%` : ''}`, cls: loadState(x.load) })
       }
       if (lines.length) {
         const w = 14 + Math.max(...lines.map((x) => x.text.length)) * 6.5
-        label = { at: { x: (vis.a.x + vis.b.x) / 2, y: (vis.a.y + vis.b.y) / 2 }, lines, w }
+        const h = lines.length * 14 + 6
+        for (const t of [0.5, 0.4, 0.6, 0.3, 0.7, 0.22, 0.78]) {
+          const at = { x: pa.x + (pb.x - pa.x) * t, y: pa.y + (pb.y - pa.y) * t }
+          const box = { x: at.x - w / 2, y: at.y - h / 2, w, h }
+          if (taken.some((b) => boxesMeet(box, b, 3))) continue
+          taken.push(box)
+          label = { at, lines, w }
+          break
+        }
       }
     }
     out.push({ l, id, vis, down, cls, lanes: ls, label })
@@ -478,7 +488,7 @@ onBeforeUnmount(() => {
             <rect x="-15" y="-9.5" width="30" height="19" rx="9.5" />
             <text y="4.5">{{ n.sessions }}</text>
           </g>
-          <text v-if="cs[n.key]!.addr" x="12" :y="HEAD_H + 9" class="addr">{{ clip(cs[n.key]!.addr, 33) }}</text>
+          <text v-if="cs[n.key]!.addr" x="12" :y="HEAD_H + 9" class="addr">{{ clip(cs[n.key]!.addr, Math.floor((cs[n.key]!.w - 22) / 6.95)) }}</text>
           <line v-if="cs[n.key]!.rows.length" x1="8" :x2="cs[n.key]!.w - 8" :y1="rowY(cs[n.key]!, 0) - 3" :y2="rowY(cs[n.key]!, 0) - 3" class="sep" />
           <g
             v-for="(r, i) in cs[n.key]!.rows"
