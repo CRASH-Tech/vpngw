@@ -24,6 +24,7 @@ import {
   parsePrefix,
   placeNetworks,
   rowBoxes,
+  seenLabels,
   traceLabels,
   traceWays,
   userChips,
@@ -139,6 +140,8 @@ describe('the map', () => {
     expect(arrow({ x: 0, y: 0 }, { x: 100, y: 10 })).toBe('→')
     expect(arrow({ x: 100, y: 0 }, { x: 0, y: 10 })).toBe('←')
     expect(arrow({ x: 0, y: 100 }, { x: 10, y: 0 })).toBe('↑')
+    expect(arrow({ x: 0, y: 100 }, { x: 100, y: 0 })).toBe('↗')
+    expect(arrow({ x: 100, y: 0 }, { x: 0, y: 100 })).toBe('↙')
     expect(flowSeconds(0)).toBe(0)
     expect(flowSeconds(1e6)).toBeLessThan(flowSeconds(1e3))
     // Load: bytes/s against bit/s.
@@ -249,5 +252,19 @@ describe('labels of the way', () => {
     const li = traceLabels(map, placed, boxes, 'a', { trace: inet })
     expect(li.map((l) => l.text).sort()).toEqual(['10.240.0.0/20', '10.240.0.0/20 kept'])
     expect(li.find((l) => l.text.endsWith('kept'))!.at.y).toBeGreaterThan(placed.kb!.y)
+  })
+
+  it('labels a network inside a card beside the card', () => {
+    const placed = layout(map.nodes, {})
+    const cs = cards(map, true)
+    const at = Object.fromEntries(Object.keys(cs).map((k) => [k, cardBox(placed[k]!, cs[k]!)]))
+    const ls = seenLabels(map, placed, rowBoxes(placed, cs), 'ka', [{ exit: 'a', path: [], prefix: '10.1.0.0/24', seen: [{ source: '10.240.0.2', addr: '10.1.0.1', done: true, chain: [] }] }], at)
+    expect(ls).toHaveLength(1)
+    const card = at.ka!
+    const l = ls[0]!
+    expect(l.anchor === 'start' ? l.at.x > card.x + card.w : l.at.x < card.x).toBe(true)
+    const row = rowBoxes(placed, cs)['10.1.0.0/24']!
+    expect(l.at.y).toBeGreaterThan(row.y)
+    expect(l.at.y).toBeLessThan(row.y + row.h + 6)
   })
 })

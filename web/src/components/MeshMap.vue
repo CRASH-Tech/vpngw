@@ -87,7 +87,7 @@ const keyOfName = (name: string) => props.map.nodes.find((n) => n.name === name)
 
 // --- what goes where ---
 const cs = computed(() => cards(props.map, !!props.nets))
-const below = computed(() => Object.fromEntries(Object.entries(cs.value).map(([k, c]) => [k, c.h / 2])))
+const cardsAt = computed(() => Object.fromEntries(Object.keys(cs.value).flatMap((k) => (placed.value[k] ? [[k, cardBox(placed.value[k]!, cs.value[k]!)]] : []))) as Record<string, Box>)
 const cardAt = (key: string): Box | undefined => (placed.value[key] && cs.value[key] ? cardBox(placed.value[key]!, cs.value[key]!) : undefined)
 
 const chipW = (s: MeshSession) => 16 + (s.cc ? 21 : 0) + s.user.length * 6.6 + (s.addr.length + 3) * 6.7
@@ -142,10 +142,10 @@ const ways = computed<Ways | null>(() => {
 
 // The source address on each stretch of the way shown.
 const labels = computed(() => {
-  if (props.trace) return traceLabels(props.map, placed.value, boxes.value, props.trace.node, { trace: props.trace }, below.value)
+  if (props.trace) return traceLabels(props.map, placed.value, boxes.value, props.trace.node, { trace: props.trace }, cardsAt.value)
   const s = props.selected
   if (s?.kind !== 'user' || !props.paths) return []
-  return traceLabels(props.map, placed.value, boxes.value, props.paths.node, { paths: props.paths }, below.value)
+  return traceLabels(props.map, placed.value, boxes.value, props.paths.node, { paths: props.paths }, cardsAt.value)
 })
 
 const isSel = (kind: string, id: string) => props.selected?.kind === kind && props.selected.id === id
@@ -570,7 +570,7 @@ onBeforeUnmount(() => {
       </g>
 
       <g v-if="labels.length" class="seen">
-        <text v-for="(l, i) in labels" :key="i" :x="l.at.x" :y="l.at.y" class="seen-lbl">{{ l.text }}</text>
+        <text v-for="(l, i) in labels" :key="i" :x="l.at.x" :y="l.at.y" class="seen-lbl" :text-anchor="l.anchor ?? 'middle'">{{ l.text }}</text>
       </g>
     </svg>
     <div class="absolute top-2 right-2 flex gap-1">
@@ -720,7 +720,6 @@ onBeforeUnmount(() => {
   font-size: 13px;
   font-family: ui-monospace, monospace;
   font-weight: 600;
-  text-anchor: middle;
   pointer-events: none;
   paint-order: stroke;
   stroke: var(--bg);

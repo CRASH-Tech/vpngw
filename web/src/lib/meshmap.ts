@@ -260,10 +260,9 @@ export const loadState = (l: number | null) => (l == null ? '' : l >= 0.9 ? 'bad
 
 // arrow: which way a direction from a to b points on the screen.
 export function arrow(a: Pt, b: Pt): string {
-  const dx = b.x - a.x
-  const dy = b.y - a.y
-  if (Math.abs(dx) >= Math.abs(dy) * 0.6) return dx >= 0 ? '→' : '←'
-  return dy >= 0 ? '↓' : '↑'
+  const ang = Math.atan2(b.y - a.y, b.x - a.x) // y grows downwards
+  const i = ((Math.round(ang / (Math.PI / 4)) % 8) + 8) % 8
+  return ['→', '↘', '↓', '↙', '←', '↖', '↑', '↗'][i]!
 }
 
 // linkLoad: the more loaded direction of a link (null: capacity not known).
@@ -547,6 +546,7 @@ export function coverage(ours: string[], routed: string[]): '' | 'routed' | 'par
 export interface WayLabel {
   at: Pt
   text: string
+  anchor?: 'start' | 'end' // of the text at at; default the middle
 }
 
 // seenLabels labels the way to each exit with the source address on it:
@@ -560,11 +560,11 @@ export function seenLabels(
   boxes: Record<string, Box>,
   ingress: string,
   items: { exit?: string; path: string[]; prefix?: string; seen: SeenAs[] }[],
-  below?: Record<string, number>, // how far a node's card reaches below its middle
+  cardsAt?: Record<string, Box>, // the nodes' cards: labels of networks inside them go beside them
 ): WayLabel[] {
-  const at: Record<string, { pt: Pt; texts: string[] }> = {}
-  const put = (k: string, pt: Pt, text: string) => {
-    const l = (at[k] ??= { pt, texts: [] })
+  const at: Record<string, { pt: Pt; texts: string[]; anchor?: 'start' | 'end' }> = {}
+  const put = (k: string, pt: Pt, text: string, anchor?: 'start' | 'end') => {
+    const l = (at[k] ??= { pt, texts: [], anchor })
     if (text && !l.texts.includes(text)) l.texts.push(text)
   }
   const mid = (a: Pt, b: Pt): Pt => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 + 14 })
@@ -579,13 +579,18 @@ export function seenLabels(
       if (!p) continue
       const text = !s.done ? '?' : s.routed ? `${s.addr ?? s.source} kept` : s.addr || `${s.exit}'s address`
       const b = it.prefix && !isDefault(it.prefix) ? boxes[it.prefix] : undefined
-      if (b) put(`d|${exitKey}|${it.prefix}`, mid(p, centre(b)), text)
-      else put(`d|${exitKey}`, { x: p.x, y: p.y + (below?.[exitKey!] ?? R) + 18 }, text)
+      const cb = cardsAt?.[exitKey!]
+      if (b && cb && b.x >= cb.x && b.x + b.w <= cb.x + cb.w && b.y >= cb.y && b.y + b.h <= cb.y + cb.h) {
+        // A row of the exit's card: beside the card, on the side away from the middle.
+        const right = cb.x + cb.w / 2 >= W / 2
+        put(`d|${exitKey}|${it.prefix}`, { x: right ? cb.x + cb.w + 8 : cb.x - 8, y: b.y + b.h / 2 + 4 }, text, right ? 'start' : 'end')
+      } else if (b) put(`d|${exitKey}|${it.prefix}`, mid(p, centre(b)), text)
+      else put(`d|${exitKey}`, { x: p.x, y: (cb ? cb.y + cb.h : p.y + R) + 18 }, text)
     }
   }
   return Object.values(at)
     .filter((l) => l.texts.length)
-    .map((l) => ({ at: l.pt, text: l.texts.length > 2 ? `${l.texts.slice(0, 2).join(', ')} +${l.texts.length - 2}` : l.texts.join(', ') }))
+    .map((l) => ({ at: l.pt, anchor: l.anchor, text: l.texts.length > 2 ? `${l.texts.slice(0, 2).join(', ')} +${l.texts.length - 2}` : l.texts.join(', ') }))
 }
 
 // traceLabels: the labels of a trace (to a destination) or of a client's
@@ -596,7 +601,7 @@ export function traceLabels(
   boxes: Record<string, Box>,
   ingressName: string,
   t: { trace?: Trace | null; paths?: UserPaths | null },
-  below?: Record<string, number>,
+  cardsAt?: Record<string, Box>,
 ): WayLabel[] {
   const ingress = keyOf(map, ingressName)
   if (!ingress) return []
@@ -619,5 +624,5 @@ export function traceLabels(
     }
     if (!tr.exits?.length || tr.kind === 'host') items.push({ exit: tr.node, path: [], prefix: tr.prefix, seen: tr.seen_as!.filter((s) => (s.exit ?? '').toLowerCase() === tr.node.toLowerCase()) })
   }
-  return seenLabels(map, placed, boxes, ingress, items, below)
+  return seenLabels(map, placed, boxes, ingress, items, cardsAt)
 }

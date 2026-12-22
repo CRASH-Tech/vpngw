@@ -10,7 +10,7 @@ Home), "" the portal, "login" the sign-in page. Each is opened, given 3 s to loa
 (the SSE streams keep the network busy, so a plain --screenshot would fire
 too early or never), then captured as OUTDIR/<page>.png; exceptions and
 console errors of the page are printed. Options: UISHOT_SIZE=1400x860,
-UISHOT_THEME=light.
+UISHOT_THEME=light, UISHOT_WAIT=3 (seconds per page).
 """
 import base64, http.cookiejar, json, os, socket, ssl, struct, subprocess, sys, time, urllib.parse, urllib.request
 
@@ -104,7 +104,7 @@ def main():
             name = (p.strip("/").replace("/", "_").replace("?", "_").replace("=", "_") or "portal") + ".png"
             ws.events = []
             ws.call("Page.navigate", url=f"{base}/{p}")
-            end = time.time() + 3
+            end = time.time() + float(os.environ.get("UISHOT_WAIT", "3"))
             ws.s.settimeout(0.2)
             while time.time() < end:
                 try:
