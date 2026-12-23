@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Icon from './Icon.vue'
-import RuleInput from './RuleInput.vue'
 import type { ProfileLink } from './LoginsTable.vue'
 import { me as meAPI, type Me, type MeLogin, type MeRules } from '@/api/me'
 import { ApiError } from '@/api/client'
@@ -59,6 +58,8 @@ function edit(group: string) {
   if (!saved.value) return
   editing.value = group
   draft.value = loginRules(saved.value.rules, group)
+  onlyText.value = onlyOf(draft.value).join('\n')
+  directText.value = directOf(draft.value).join('\n')
   preview.value = null
 }
 function cancel() {
@@ -82,16 +83,17 @@ async function save() {
   }
 }
 
-// The draft's two lists: only these via the VPN, these direct.
+// The draft's two lists, edited as text: one entry a line (or separated
+// by spaces and commas), "!" ignored.
+const onlyText = ref('')
+const directText = ref('')
 const uniq = (xs: string[]) => xs.filter((x, i) => xs.findIndex((y) => y.toLowerCase() === x.toLowerCase()) === i)
-function setLists(only: string[], direct: string[]) {
-  draft.value = { ...draft.value, entries: [...uniq(only), ...uniq(direct).map((e) => `!${e}`)] }
-}
-const read = (text: string) => parseEntries(text).map((e) => e.replace(/^!/, ''))
-const addOnly = (text: string) => setLists([...onlyOf(draft.value), ...read(text)], directOf(draft.value))
-const addDirect = (text: string) => setLists(onlyOf(draft.value), [...directOf(draft.value), ...read(text)])
-const removeOnly = (e: string) => setLists(onlyOf(draft.value).filter((x) => x !== e), directOf(draft.value))
-const removeDirect = (e: string) => setLists(onlyOf(draft.value), directOf(draft.value).filter((x) => x !== e))
+const read = (text: string) => uniq(parseEntries(text).map((e) => e.replace(/^!/, '')).filter((e) => e !== ''))
+watch([onlyText, directText], ([only, direct]) => {
+  if (editing.value === null) return
+  draft.value = { ...draft.value, entries: [...read(only), ...read(direct).map((e) => `!${e}`)] }
+})
+const textRows = (text: string) => Math.min(8, Math.max(2, text.split('\n').length + 1))
 const vpnDNS = computed({
   get: () => !draft.value.own_dns,
   set: (on: boolean) => (draft.value = { ...draft.value, own_dns: !on }),
@@ -176,17 +178,15 @@ const label = 'pt-0.5 text-slate-500 md:hidden'
 
         <div :class="cell">
           <span :class="label">Via VPN</span>
-          <div v-if="r.editing" class="flex flex-col gap-1.5">
-            <span class="flex min-h-6 flex-wrap items-center gap-1">
-              <span v-for="e in onlyOf(draft)" :key="e" class="chip gap-1 font-mono">
-                {{ e }}<button type="button" class="text-slate-500 hover:text-red-600" :aria-label="`Remove ${e}`" @click="removeOnly(e)">×</button>
-              </span>
-              <template v-if="!onlyOf(draft).length">
-                <span v-for="v in r.via" :key="v" class="chip font-mono text-slate-500">{{ v }}</span>
-              </template>
-            </span>
-            <RuleInput prefix="Only" label="Only via VPN" placeholder="example.com" @add="addOnly" />
-          </div>
+          <textarea
+            v-if="r.editing"
+            v-model="onlyText"
+            :rows="textRows(onlyText)"
+            class="input font-mono !text-xs"
+            :placeholder="r.via.join('\n') || 'example.com'"
+            aria-label="Only via VPN"
+            spellcheck="false"
+          />
           <span v-else class="flex min-h-6 flex-wrap items-center gap-1">
             <span v-for="v in r.via" :key="v" class="chip font-mono">{{ v }}</span>
             <span v-if="!r.via.length" class="text-slate-500">—</span>
@@ -195,15 +195,15 @@ const label = 'pt-0.5 text-slate-500 md:hidden'
 
         <div :class="cell">
           <span :class="label">Direct</span>
-          <div v-if="r.editing" class="flex flex-col gap-1.5">
-            <span class="flex min-h-6 flex-wrap items-center gap-1">
-              <span v-for="e in directOf(draft)" :key="e" class="chip gap-1 font-mono">
-                {{ e }}<button type="button" class="text-slate-500 hover:text-red-600" :aria-label="`Remove ${e}`" @click="removeDirect(e)">×</button>
-              </span>
-              <span v-if="!directOf(draft).length" class="text-slate-500">—</span>
-            </span>
-            <RuleInput label="Direct" placeholder="192.0.2.0/24" @add="addDirect" />
-          </div>
+          <textarea
+            v-if="r.editing"
+            v-model="directText"
+            :rows="textRows(directText)"
+            class="input font-mono !text-xs"
+            :placeholder="'192.0.2.0/24\nexample.org'"
+            aria-label="Direct"
+            spellcheck="false"
+          />
           <span v-else class="flex min-h-6 flex-wrap items-center gap-1">
             <span v-for="v in r.direct" :key="v" class="chip font-mono">{{ v }}</span>
             <span v-if="r.rest" class="text-slate-500">rest</span>

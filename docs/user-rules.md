@@ -155,8 +155,9 @@ helper text, no examples, no presets.
   country's flag), *Via VPN*, *Direct* (and "rest" when the login is not a
   full tunnel), *VPN DNS*, *Profile* (the file of the protocol and
   platform chosen in *Connect*), *Rules*. *Rules* turns the row into its
-  editor: an *Only* field under *Via VPN*, the direct entries under
-  *Direct*, *Use* under *VPN DNS* (logins with the internet), *Save* and
+  editor: a list under *Via VPN* (only these; empty, it shows what the
+  group gives), a list under *Direct*, one entry a line (paste several at
+  once), *Use* under *VPN DNS* (logins with the internet), *Save* and
   *Cancel* at the end. The row shows what the rules would do before they
   are saved.
 - Notes under a row only when there are some: "reconnect", "download
