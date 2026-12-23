@@ -59,17 +59,17 @@ const noteClass = (n: Note) => (n.error ? 'text-red-700 dark:text-red-300' : 'te
             <template v-else>
               <td class="align-top">
                 <span class="flex flex-wrap gap-1">
-                  <span v-if="r.through.internet" class="chip">the internet</span>
-                  <span v-for="n in r.through.networks" :key="n" class="chip font-mono">{{ n }}</span>
-                  <span v-if="r.through.everySite" class="chip">every site</span>
-                  <span v-for="s in r.through.sites" :key="s" class="chip font-mono">{{ s }}</span>
+                  <span v-if="r.through.internet" class="chip whitespace-nowrap">the internet</span>
+                  <span v-for="n in r.through.networks" :key="n" class="chip font-mono whitespace-nowrap">{{ n }}</span>
+                  <span v-if="r.through.everySite" class="chip whitespace-nowrap">every site</span>
+                  <span v-for="s in r.through.sites" :key="s" class="chip font-mono whitespace-nowrap">{{ s }}</span>
                 </span>
                 <p v-if="r.l.exit" class="mt-1 text-xs text-slate-500">exit: {{ r.l.exit }}</p>
               </td>
               <td class="align-top">
                 <span class="flex flex-wrap gap-1">
-                  <span v-for="n in r.outside.networks" :key="n" class="chip font-mono">{{ n }}</span>
-                  <span v-for="s in r.outside.sites" :key="s" class="chip font-mono">{{ s }}</span>
+                  <span v-for="n in r.outside.networks" :key="n" class="chip font-mono whitespace-nowrap">{{ n }}</span>
+                  <span v-for="s in r.outside.sites" :key="s" class="chip font-mono whitespace-nowrap">{{ s }}</span>
                 </span>
                 <p v-if="r.outside.bypass.length" class="mt-1 text-xs text-slate-500" :title="r.outside.bypass.join(', ')">
                   around the exit now: {{ r.outside.bypass.slice(0, 4).join(', ') }}<template v-if="r.outside.bypass.length > 4"> and {{ r.outside.bypass.length - 4 }} more</template>

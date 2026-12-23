@@ -117,8 +117,8 @@ const internetLogins = computed(() => props.me.logins.filter((l) => l.internet).
     <button type="button" class="btn-primary !py-1 !text-xs" :disabled="busy || hasErrors" @click="save">Save</button>
   </div>
 
-  <div class="grid items-start gap-4 lg:grid-cols-[1fr_20rem]">
-    <div class="min-w-0 space-y-4">
+  <div class="grid items-start gap-4 lg:grid-cols-[1fr_22rem]">
+    <div class="min-w-0">
       <section class="card p-4">
         <h2 class="text-sm font-semibold">Not through the VPN</h2>
         <p class="mb-3 text-xs text-slate-500">On every login: your home network, a network behind another VPN, sites. They are never routed into the tunnel.</p>
@@ -156,32 +156,6 @@ const internetLogins = computed(() => props.me.logins.filter((l) => l.internet).
         </p>
       </section>
 
-      <section id="my-logins" class="card">
-        <div class="p-4 pb-2">
-          <h2 class="text-sm font-semibold">My logins</h2>
-          <p class="text-xs text-slate-500">Each login is what one of your groups gives (<code>user@group</code>); <i>Rules</i> narrows it.</p>
-        </div>
-        <LoginsTable :logins="logins" :notes="notes" :open-group="openGroup" editable :profiles="profiles" :profiles-note="profilesNote" @toggle="toggle">
-          <template #edit="{ login }">
-            <div class="grid gap-3 md:grid-cols-[1fr_16rem]">
-              <label class="block text-sm">
-                <span class="mb-1 block text-xs text-slate-500">Rules of <span class="font-mono">{{ login.login }}</span>, one a line</span>
-                <textarea v-model="text" rows="6" class="input font-mono text-xs" spellcheck="false" placeholder="!*.ru&#10;youtube.com&#10;10.1.0.0/16" />
-              </label>
-              <div class="text-xs text-slate-600 dark:text-slate-300">
-                <p>An entry without <code>!</code>: only what is listed goes through the VPN. <code>!entry</code>: not through the VPN. The table above shows the result before you save.</p>
-                <label class="mt-2 block">
-                  <span class="mb-1 block text-slate-500">Start from an example</span>
-                  <select class="input !text-xs" @change="(e) => { const ex = examples.find((x) => x.title === (e.target as HTMLSelectElement).value); if (ex) useExample(ex.entries); (e.target as HTMLSelectElement).value = '' }">
-                    <option value="">Choose…</option>
-                    <option v-for="ex in examples.filter((x) => !x.every)" :key="ex.title" :value="ex.title">{{ ex.title }}</option>
-                  </select>
-                </label>
-              </div>
-            </div>
-          </template>
-        </LoginsTable>
-      </section>
     </div>
 
     <aside class="card p-4 text-sm">
@@ -215,4 +189,31 @@ const internetLogins = computed(() => props.me.logins.filter((l) => l.internet).
       </ul>
     </aside>
   </div>
+
+  <section id="my-logins" class="card">
+    <div class="p-4 pb-2">
+      <h2 class="text-sm font-semibold">My logins</h2>
+      <p class="text-xs text-slate-500">Each login is what one of your groups gives (<code>user@group</code>); <i>Rules</i> narrows it.</p>
+    </div>
+    <LoginsTable :logins="logins" :notes="notes" :open-group="openGroup" editable :profiles="profiles" :profiles-note="profilesNote" @toggle="toggle">
+      <template #edit="{ login }">
+        <div class="grid gap-3 md:grid-cols-[1fr_16rem]">
+          <label class="block text-sm">
+            <span class="mb-1 block text-xs text-slate-500">Rules of <span class="font-mono">{{ login.login }}</span>, one a line</span>
+            <textarea v-model="text" rows="6" class="input font-mono text-xs" spellcheck="false" placeholder="!*.ru&#10;youtube.com&#10;10.1.0.0/16" />
+          </label>
+          <div class="text-xs text-slate-600 dark:text-slate-300">
+            <p>An entry without <code>!</code>: only what is listed goes through the VPN. <code>!entry</code>: not through the VPN. The table above shows the result before you save.</p>
+            <label class="mt-2 block">
+              <span class="mb-1 block text-slate-500">Start from an example</span>
+              <select class="input !text-xs" @change="(e) => { const ex = examples.find((x) => x.title === (e.target as HTMLSelectElement).value); if (ex) useExample(ex.entries); (e.target as HTMLSelectElement).value = '' }">
+                <option value="">Choose…</option>
+                <option v-for="ex in examples.filter((x) => !x.every)" :key="ex.title" :value="ex.title">{{ ex.title }}</option>
+              </select>
+            </label>
+          </div>
+        </div>
+      </template>
+    </LoginsTable>
+  </section>
 </template>
