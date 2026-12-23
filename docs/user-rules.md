@@ -267,11 +267,21 @@ master.
   changed since", the session page shows the rules the client connected
   with and the current ones.
 
-### R6 — Map
+### R6 — Map (done)
 
-- Networks as rows of the node cards, the free network boxes removed,
-  highlight across cards.
-- The users' rules mark and panel.
+- Networks as rows of the node cards: every node offering a network has
+  its row, with the role there in short (in use, backup, down, not used)
+  when it fits; the free network boxes and their ties are gone. Hovering
+  a network lights it in every card; the ways of a selection, a user or a
+  trace end at the rows they reach (dashed for a backup), the addresses
+  seen beside them.
+- Mesh sessions carry the user's own rules (`rules`: only listed, the
+  names, the excluded networks, the addresses bypassing the exit now,
+  `changed` when the routes are of another profile) and `internet`. A
+  chip with rules gets a mark (amber: changed); the user panel shows
+  them, and an internet login's reach as "internet less …". The way list
+  shows an internet way less exclusions in one line (its networks in the
+  tooltip).
 
 ### R7 — Docs and e2e
 

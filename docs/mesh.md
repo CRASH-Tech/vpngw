@@ -258,9 +258,10 @@ Done:
 - **Nodes** are cards: the country's flag, the name, an exit badge, the VPN
   sessions (each node puts its count in its record, refreshed with the
   records); the address it is seen from and its endpoint's name; then a row
-  per range behind it: the networks only it offers (selectable), its VPN
-  clients' pools, its transit hosts, the internet
-  exit, each with a dot for what it is for this node. Positions are dragged
+  per range behind it: the networks it offers (selectable; a network
+  several nodes offer is a row of each), its VPN clients' pools, its
+  transit hosts, the internet exit, each with a dot for what it is for this
+  node and, when it fits, the role in short. Positions are dragged
   and saved on this node (kv `mesh/positions`); unplaced nodes go on an
   ellipse. Ctrl + wheel (or a pinch) and the buttons zoom, dragging the
   background pans, *Fit* shows everything. By default (and with *Fit*) the
@@ -308,23 +309,29 @@ Done:
   node); each way its traffic. Each node samples its
   links every 15 s and keeps one hour.
 - **Show networks:** every network a node offers (not `0.0.0.0/0`: the exit
-  badge) as a box tied to its node, the tie styled by the export's role here
-  (in use, backup, down, not used); a network offered by several nodes is
-  one box tied to all of them, placed where it covers the fewest links,
-  nodes and boxes. Network panel: the path from here to the exits in use
-  (highlighted), who offers it with their roles. Data from the map
-  stream; no queries.
+  row) is a row of its card, with the export's role here (in use, backup,
+  down, not used); a network offered by several nodes is a row of each of
+  them, and hovering one lights it (and networks overlapping it) in every
+  card. Network panel: the path from here to the exits in use
+  (highlighted, their rows lit), who offers it with their roles. Data from
+  the map stream; no queries.
 - **Show users:** VPN users beside their ingress node's card, a chip each
   (flag of the address they connect from, name, VPN address, the traffic
   now: ↓ to the user, ↑ from them, "idle" under 1 kbit/s); more than
   six are one bubble with the count that opens on a click. Fetched from
   every reachable node in parallel (4 s each); a node that does not answer
   is named, the others still show. Each session carries what the user may
-  reach (vpnRoutes); a selected user lights the networks they may reach and
+  reach (vpnRoutes, after the user's own rules), whether that is the
+  internet, and the user's own rules on it (docs/user-rules.md): only
+  listed, the names, the excluded networks, the addresses of excluded names
+  leaving around the exit now, and whether the routes came with another
+  profile. A chip with rules gets a funnel mark (amber: the routes are of
+  earlier rules); a selected user lights the networks they may reach and
   dims the rest. User panel: login, group, protocol, VPN address, the
-  address they connect from with its country, what they may reach, the
-  traffic now and of this session, and the traffic history: the last hour
-  by minute, 24 hours and 30 days, per node when several counted some.
+  address they connect from with its country, what they may reach (the
+  internet in one word, less the user's exclusions), the user's own rules,
+  the traffic now and of this session, and the traffic history: the last
+  hour by minute, 24 hours and 30 days, per node when several counted some.
 - **Traffic history:** every node writes its sessions' traffic once a
   minute into its database, per user, by minute (kept two days), hour (40
   days) and day (400 days). Any node asks every reachable node (query
@@ -340,7 +347,8 @@ Done:
   exit comes with its path from the ingress node (its shortest-path tree,
   not the viewer's) and the user's traffic through it. The map draws the
   user to their node, then the hops to every exit: in use dotted, backups
-  dashed, internet exits ringed, on to the network boxes.
+  dashed, internet exits ringed, the networks' rows lit (dashed for a
+  backup).
 - **Traffic per exit:** two dynamic nftables sets, `usage_out` and
   `usage_in`, keyed by *pool address . interface* with a counter per
   element (uploads counted in a postrouting filter chain after the forward
