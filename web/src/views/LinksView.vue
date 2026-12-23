@@ -5,7 +5,6 @@ import PageHeader from '@/components/PageHeader.vue'
 import StateChip from '@/components/StateChip.vue'
 import CopyButton from '@/components/CopyButton.vue'
 import { linkState, mesh, type Link, type LinkForm, type Links } from '@/api/mesh'
-import { session } from '@/api/session'
 import { act } from '@/lib/actions'
 import { ago, bytes, duration, ms, pct, when } from '@/lib/format'
 import { usePoll } from '@/lib/live'
@@ -129,12 +128,20 @@ const showRemote = async (l: Link) => {
   })
 }
 const since = (t?: string) => (t ? duration(Date.now() - Date.parse(t)) : '')
+// stateLine: RTT and how long it is up, or how long down.
+function stateLine(l: Link): string {
+  if (l.state === 'disabled') return ''
+  if (l.connected) return [`RTT ${ms(l.rtt)}`, `loss ${pct(l.loss)}`, `up ${since(l.up_since)}`, l.reconnects ? `${l.reconnects} reconnects` : ''].filter(Boolean).join(' · ')
+  if (l.state === 'waiting' && !l.down_since) return 'waits for it'
+  return [l.down_since ? `down ${since(l.down_since)}` : '', l.last_up ? `last up ${ago(l.last_up)}` : 'never up'].filter(Boolean).join(' · ')
+}
 </script>
 
 <template>
-  <PageHeader title="Links" subtitle="Tunnels of this node to its neighbours; nodes further away are reached through them">
+  <PageHeader title="Links">
     <template #chips>
       <StateChip v-if="d" :state="up === d.links.length ? 'ok' : 'warn'">{{ up }} / {{ d.links.length }} up</StateChip>
+      <StateChip v-if="d && !d.listens" title="TUNNEL_LISTEN is off: only this node connects">not listening</StateChip>
     </template>
     <template #actions>
       <RouterLink :to="{ name: 'map' }" class="btn-secondary">Map</RouterLink>
@@ -145,75 +152,52 @@ const since = (t?: string) => (t ? duration(Date.now() - Date.parse(t)) : '')
   <p v-if="links.state.error" class="mb-3 text-sm text-red-700 dark:text-red-300">{{ links.state.error }}</p>
   <p v-if="!d && !links.state.error" class="text-sm text-slate-500">Loading…</p>
   <template v-if="d">
-    <p v-if="d.join_error" class="card mb-4 border-red-300 p-3 text-sm text-red-700 dark:border-red-800 dark:text-red-300">Joining with TUNNEL_JOIN failed: {{ d.join_error }}</p>
+    <p v-if="d.join_error" class="card mb-4 border-red-300 p-3 text-sm text-red-700 dark:border-red-800 dark:text-red-300">TUNNEL_JOIN failed: {{ d.join_error }}</p>
 
-    <div class="card overflow-x-auto">
+    <div class="card hidden overflow-x-auto md:block">
       <table class="data-table">
         <thead>
           <tr>
             <th>Neighbour</th>
             <th>State</th>
-            <th>Connection</th>
-            <th class="text-right">Traffic</th>
+            <th>Address</th>
+            <th class="text-right" title="↓ from it, ↑ to it">Traffic</th>
             <th />
           </tr>
         </thead>
         <tbody>
           <tr v-for="l in d.links" :key="l.name">
-            <td class="align-top">
+            <td class="align-top whitespace-nowrap" :title="`${l.iface}${l.mtu ? ` · MTU ${l.mtu}` : ''}`">
               <RouterLink :to="{ name: 'node', params: { name: l.name } }" class="font-medium hover:underline">{{ l.name }}</RouterLink>
               <span v-if="l.source === 'env'" class="chip ml-1" title="Set in the environment (TUNNEL_PEER_*)">env</span>
-              <span
-                v-else-if="l.source === 'auto'"
-                class="chip ml-1"
-                title="Made by itself: every node of the mesh links with every other, so no node depends on the one it joined through. Its address follows the node's record."
-                >auto</span
-              >
-              <p class="font-mono text-xs text-slate-500">{{ l.iface }}{{ l.mtu ? ` · mtu ${l.mtu}` : '' }}</p>
+              <span v-else-if="l.source === 'auto'" class="chip ml-1" title="Made by itself: every node links with every other; its address follows the node's record">auto</span>
             </td>
             <td class="align-top">
-              <StateChip :state="l.state === 'disabled' ? '' : linkState(l)">{{ l.state }}</StateChip>
-              <template v-if="l.connected">
-                <p class="mt-1 text-xs text-slate-500" title="Round-trip time (smoothed) and probes lost over the last 30 s">RTT {{ ms(l.rtt) }} · loss {{ pct(l.loss) }}</p>
-                <p v-if="l.path_mtu" class="mt-1">
-                  <span class="chip" :title="`Larger packets are lost on the path: the link carries packets up to ${l.path_mtu} bytes, found by itself and kept for the next start.`">path MTU {{ l.path_mtu }} (found)</span>
-                </p>
-                <p class="mt-1 text-xs text-slate-500">up {{ since(l.up_since) }}{{ l.reconnects ? ` · ${l.reconnects} reconnects` : '' }}</p>
-              </template>
-              <template v-else-if="l.state !== 'disabled'">
-                <p v-if="l.last_error" class="mt-1 text-xs" :title="l.last_error.detail">{{ l.last_error.text }}</p>
-                <p v-else-if="l.state === 'waiting'" class="mt-1 text-xs text-slate-500">waits for the neighbour to connect</p>
-                <p class="mt-1 text-xs text-slate-500">
-                  {{ l.down_since ? `down ${since(l.down_since)}` : '' }}{{ l.last_up ? ` · last up ${ago(l.last_up)}` : ' · never connected' }}
-                </p>
-              </template>
-              <p v-if="l.around?.length" class="mt-1 text-xs text-slate-500" title="No direct link now: the mesh carries the traffic through other nodes">
-                reached through {{ l.around.slice(0, -1).join(' → ') }}
-              </p>
-              <p v-if="l.state !== 'disabled' && !l.interface_up && l.connected" class="mt-1"><StateChip state="warn">no interface</StateChip></p>
+              <div class="flex flex-wrap items-center gap-1.5">
+                <StateChip :state="l.state === 'disabled' ? '' : linkState(l)">{{ l.state }}</StateChip>
+                <span v-if="l.path_mtu" class="chip" title="Larger packets are lost on the path; found by itself">path MTU {{ l.path_mtu }}</span>
+                <StateChip v-if="l.state !== 'disabled' && !l.interface_up && l.connected" state="warn">no interface</StateChip>
+              </div>
+              <p class="mt-1 text-xs text-slate-500">{{ stateLine(l) }}</p>
+              <p v-if="!l.connected && l.state !== 'disabled' && l.last_error" class="mt-1 text-xs" :title="l.last_error.detail">{{ l.last_error.text }}</p>
+              <p v-if="l.around?.length" class="mt-1 text-xs text-slate-500" title="No direct link now: the mesh carries the traffic through other nodes">via {{ l.around.slice(0, -1).join(' → ') }}</p>
             </td>
             <td class="align-top">
               <template v-if="l.endpoint">
-                <p class="text-xs text-slate-500">this node connects to</p>
                 <div v-for="e in l.endpoints" :key="e.endpoint" class="font-mono text-xs whitespace-nowrap">
-                  <span v-if="e.current" class="text-emerald-600" title="in use">●</span> {{ e.endpoint }}
-                  <p v-if="e.error" class="font-sans text-slate-500" :title="e.error.detail">{{ e.error.text }}</p>
+                  <span :class="e.current ? 'text-emerald-600' : 'text-transparent'" :title="e.current ? 'In use' : undefined">●</span> {{ e.endpoint }}
+                  <p v-if="e.error" class="pl-4 font-sans text-slate-500" :title="e.error.detail">{{ e.error.text }}</p>
                 </div>
                 <div v-if="!l.endpoints.length" class="font-mono text-xs">{{ l.endpoint }}</div>
               </template>
-              <template v-else>
-                <p class="text-xs text-slate-500">{{ l.from ? 'connects from' : 'waits for the neighbour to connect' }}</p>
-                <p v-if="l.from" class="font-mono text-xs">{{ l.from }}</p>
-              </template>
+              <p v-else-if="l.from" class="font-mono text-xs" title="It connects to this node">from {{ l.from }}</p>
+              <p v-else class="text-xs text-slate-500">waits for it</p>
               <p v-if="l.via" class="mt-1 text-xs text-slate-500">{{ l.via }}{{ l.direction === 'in' ? ', it connected' : '' }}</p>
             </td>
-            <td class="text-right align-top whitespace-nowrap">
-              ↓ {{ bytes(l.rx) }}
-              <p class="text-xs text-slate-500">↑ {{ bytes(l.tx) }}</p>
-            </td>
+            <td class="text-right align-top font-mono text-xs whitespace-nowrap">↓{{ bytes(l.rx) }} ↑{{ bytes(l.tx) }}</td>
             <td class="align-top">
               <div class="flex justify-end gap-1.5 whitespace-nowrap">
-                <button type="button" class="btn-secondary !px-2 !py-1 !text-xs" @click="showRemote(l)">Other side</button>
+                <button type="button" class="btn-secondary !px-2 !py-1 !text-xs" title="Its settings to link with this node by hand" @click="showRemote(l)">Other side</button>
                 <template v-if="l.source === 'admin' || l.source === 'auto'">
                   <button type="button" class="btn-secondary !px-2 !py-1 !text-xs" @click="edit(l)">Edit</button>
                   <button type="button" class="btn-secondary !px-2 !py-1 !text-xs" @click="toggle(l)">{{ l.disabled ? 'Enable' : 'Disable' }}</button>
@@ -223,64 +207,77 @@ const since = (t?: string) => (t ? duration(Date.now() - Date.parse(t)) : '')
             </td>
           </tr>
           <tr v-if="!d.links.length">
-            <td colspan="5" class="py-8 text-center text-slate-500">No links yet: invite a node or join a mesh below.</td>
+            <td colspan="5" class="py-8 text-center text-slate-500">No links.</td>
           </tr>
         </tbody>
       </table>
     </div>
+    <div class="space-y-3 md:hidden">
+      <div v-for="l in d.links" :key="l.name" class="rounded-lg border border-slate-200 p-3 text-sm dark:border-slate-800">
+        <p class="flex flex-wrap items-center gap-1.5">
+          <RouterLink :to="{ name: 'node', params: { name: l.name } }" class="font-medium hover:underline">{{ l.name }}</RouterLink>
+          <span v-if="l.source !== 'admin'" class="chip">{{ l.source }}</span>
+          <StateChip :state="l.state === 'disabled' ? '' : linkState(l)">{{ l.state }}</StateChip>
+        </p>
+        <p class="mt-1 text-xs text-slate-500">{{ stateLine(l) }}</p>
+        <p v-if="!l.connected && l.state !== 'disabled' && l.last_error" class="mt-1 text-xs">{{ l.last_error.text }}</p>
+        <dl class="mt-2 grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-3 gap-y-1">
+          <dt class="text-slate-500">Address</dt>
+          <dd class="font-mono text-xs wrap-anywhere">{{ l.endpoint || (l.from ? `from ${l.from}` : '—') }}</dd>
+          <dt class="text-slate-500">Traffic</dt>
+          <dd class="font-mono text-xs">↓{{ bytes(l.rx) }} ↑{{ bytes(l.tx) }}</dd>
+        </dl>
+        <div class="mt-2 flex flex-wrap gap-1.5">
+          <button type="button" class="btn-secondary !px-2 !py-1 !text-xs" @click="showRemote(l)">Other side</button>
+          <template v-if="l.source === 'admin' || l.source === 'auto'">
+            <button type="button" class="btn-secondary !px-2 !py-1 !text-xs" @click="edit(l)">Edit</button>
+            <button type="button" class="btn-secondary !px-2 !py-1 !text-xs" @click="toggle(l)">{{ l.disabled ? 'Enable' : 'Disable' }}</button>
+            <button type="button" class="btn-danger !px-2 !py-1 !text-xs" @click="remove(l)">Delete</button>
+          </template>
+        </div>
+      </div>
+      <p v-if="!d.links.length" class="py-8 text-center text-slate-500">No links.</p>
+    </div>
 
     <section v-if="remote" class="card mt-4 p-4">
       <div class="mb-2 flex items-center justify-between gap-2">
-        <h2 class="text-sm font-semibold">Settings for the other side ({{ remote.name }})</h2>
+        <h2 class="text-sm font-semibold" title="Environment for it to link with this node by hand; a join string does this by itself">Other side: {{ remote.name }}</h2>
         <div class="flex gap-2">
           <CopyButton :text="remote.config" what="Settings" />
           <button type="button" class="btn-secondary !px-2 !py-1 !text-xs" @click="remote = null">Close</button>
         </div>
       </div>
-      <p class="mb-2 text-sm text-slate-500">Environment for {{ remote.name }} to link with this node by hand. A join string does all this by itself.</p>
       <pre class="code overflow-x-auto rounded-md bg-slate-50 p-3 dark:bg-slate-800/60">{{ remote.config }}</pre>
     </section>
 
     <div id="add" class="mt-4 grid scroll-mt-4 items-start gap-4 lg:grid-cols-2">
       <section class="card p-4 transition-shadow" :class="flash && 'ring-2 ring-accent'">
-        <h2 class="mb-1 text-sm font-semibold">Invite a node</h2>
-        <p class="mb-3 text-sm text-slate-500">A join string links another vpngw with this node: paste it there (Links → Join a mesh, or TUNNEL_JOIN). It works once; whoever has it can join the mesh until then.</p>
+        <h2 class="mb-3 text-sm font-semibold" title="Paste it on the other vpngw (Links → Join a mesh, or TUNNEL_JOIN). It works once">Invite a node</h2>
         <template v-if="created">
-          <p class="mb-2 text-sm text-emerald-700 dark:text-emerald-300">Join string, valid until {{ when(created.expires) }}. It is shown only now.</p>
+          <p class="mb-2 text-sm text-emerald-700 dark:text-emerald-300" title="It is shown only now">Join string · until {{ when(created.expires) }}</p>
           <pre id="join-string" class="code mb-2 rounded-md bg-slate-50 p-3 wrap-anywhere whitespace-pre-wrap dark:bg-slate-800/60">{{ created.join }}</pre>
-          <p class="mb-2 text-xs text-slate-500">The new node connects to <span class="font-mono">{{ created.to || d.invite_endpoints }}</span>.</p>
           <div class="flex gap-2">
             <CopyButton :text="created.join" what="Join string" />
             <button type="button" class="btn-secondary !px-2 !py-1 !text-xs" @click="created = null">Done</button>
           </div>
         </template>
-        <p v-else-if="!d.can_invite" class="text-sm text-amber-700 dark:text-amber-300">This node cannot invite: {{ d.cannot_invite }}.</p>
+        <p v-else-if="!d.can_invite" class="text-sm text-amber-700 dark:text-amber-300">Cannot invite: {{ d.cannot_invite }}.</p>
         <form v-else class="space-y-2" @submit.prevent="invite">
-          <label class="block text-sm">
-            <span class="mb-1 block font-medium">Address to connect to</span>
-            <input v-model="inviteAddr" required spellcheck="false" autocomplete="off" class="input font-mono" placeholder="host:port" @input="inviteAddrTouched = true" />
-            <span class="mt-1 block text-xs text-slate-500">
-              Where the new node reaches this one: its address as the other side sees it, e.g. the load balancer's or the public one behind NAT. host:port, several separated by commas; tls:// or aead:// for another transport.
-              <template v-if="d.invite_endpoints && inviteAddr.trim() !== d.invite_endpoints">
-                <button type="button" class="underline" @click="(inviteAddr = d.invite_endpoints), (inviteAddrTouched = false)">Use {{ d.invite_endpoints }}</button>
-              </template>
+          <label class="block text-sm" title="Where the new node reaches this one, as it sees it: host:port, several by commas; tls:// or aead:// for another transport">
+            <span class="mb-1 flex items-center gap-2 font-medium">
+              Address of this node
+              <button v-if="d.invite_endpoints && inviteAddr.trim() !== d.invite_endpoints" type="button" class="text-xs font-normal text-slate-500 underline" @click="(inviteAddr = d.invite_endpoints), (inviteAddrTouched = false)">{{ d.invite_endpoints }}</button>
             </span>
+            <input v-model="inviteAddr" required spellcheck="false" autocomplete="off" class="input font-mono" placeholder="vpn.example.com:444" @input="inviteAddrTouched = true" />
           </label>
           <div class="flex gap-2">
             <select v-model="ttl" class="input max-w-48" aria-label="Valid for">
-              <option v-for="t in ttls" :key="t.value" :value="t.value">valid for {{ t.label }}</option>
+              <option v-for="t in ttls" :key="t.value" :value="t.value">valid {{ t.label }}</option>
             </select>
-            <button type="submit" class="btn-primary whitespace-nowrap" :disabled="!inviteAddr.trim()">Create join string</button>
+            <button type="submit" class="btn-primary whitespace-nowrap" :disabled="!inviteAddr.trim()">Create</button>
           </div>
         </form>
         <table v-if="d.invites.length" class="data-table mt-3">
-          <thead>
-            <tr>
-              <th>Created</th>
-              <th>State</th>
-              <th />
-            </tr>
-          </thead>
           <tbody>
             <tr v-for="i in d.invites" :key="i.key">
               <td class="whitespace-nowrap">
@@ -301,27 +298,26 @@ const since = (t?: string) => (t ? duration(Date.now() - Date.parse(t)) : '')
       </section>
 
       <section class="card p-4">
-        <h2 class="mb-1 text-sm font-semibold">Join a mesh</h2>
-        <p class="mb-3 text-sm text-slate-500">Paste a join string from a node of the mesh (its Links page → Invite a node). This node connects to it and is linked with it; what each side offers is announced in the mesh.</p>
+        <h2 class="mb-3 flex flex-wrap items-baseline gap-x-2 text-sm font-semibold">
+          Join a mesh
+          <span class="text-xs font-normal text-slate-500" title="NODE_NAME; it must be free in the mesh">as {{ d.node }}</span>
+        </h2>
         <form class="space-y-2" @submit.prevent="join">
           <textarea v-model="joinString" rows="3" required spellcheck="false" autocomplete="off" class="input font-mono text-xs" placeholder="vpngw-join:…" aria-label="Join string" />
           <template v-if="joinInfo">
-            <p class="text-xs text-slate-500">Joins through <b>{{ joinInfo.node }}</b>; the string is valid until {{ when(joinInfo.expires.toISOString()) }}.</p>
-            <label class="block text-sm">
-              <span class="mb-1 block font-medium">Peer address</span>
+            <p class="text-xs text-slate-500">Through <b>{{ joinInfo.node }}</b> · until {{ when(joinInfo.expires.toISOString()) }}</p>
+            <label class="block text-sm" :title="`Where this node reaches ${joinInfo.node}; kept as the link's address`">
+              <span class="mb-1 block font-medium">Address of {{ joinInfo.node }}</span>
               <input v-model="joinAddr" required spellcheck="false" autocomplete="off" class="input font-mono" placeholder="host:port" />
-              <span class="mt-1 block text-xs text-slate-500">Where this node reaches {{ joinInfo.node }}: from the string; change it if {{ joinInfo.node }} is reached here at another address. Kept as the link's address.</span>
             </label>
           </template>
           <button type="submit" class="btn-primary" :disabled="joining || !joinString.trim() || (!!joinInfo && !joinAddr.trim())">{{ joining ? 'Joining…' : 'Join' }}</button>
         </form>
-        <p class="mt-2 text-xs text-slate-500">This node joins as <b>{{ d.node }}</b> (NODE_NAME); the name must be free in the mesh.</p>
       </section>
     </div>
 
     <section v-if="d.rejects.length" class="card mt-4 overflow-x-auto">
-      <h2 class="p-4 pb-1 text-sm font-semibold">Refused connections</h2>
-      <p class="px-4 pb-2 text-sm text-slate-500">Connection attempts this node turned down. A key unknown here may simply not be added yet; "wrong node key" means the other side has another public key for this node.</p>
+      <h2 class="p-4 pb-2 text-sm font-semibold" title="Connections this node turned down. “wrong node key”: the other side has another public key for this node">Refused</h2>
       <table class="data-table">
         <thead>
           <tr>
@@ -347,48 +343,38 @@ const since = (t?: string) => (t ? duration(Date.now() - Date.parse(t)) : '')
     </section>
 
     <details id="by-hand" class="card mt-4 p-4" :open="advanced" @toggle="advanced = ($event.target as HTMLDetailsElement).open">
-      <summary class="cursor-pointer text-sm font-semibold">Advanced: a link by hand</summary>
-      <p class="mt-2 mb-3 text-sm text-slate-500">
-        A join string sets up the keys by itself; by hand both sides need each other's public key (the link's PSK both derive from the two keys).
-        Links can also be declared in the environment: TUNNEL_PEER_&lt;NAME&gt;_PUBLIC_KEY, _ENDPOINT, _TRANSPORT, _KEEPALIVE, _DISABLED.
-      </p>
-      <p v-if="editing && d.links.find((l) => l.name === editing)?.source === 'auto'" class="mb-3 text-sm text-amber-700 dark:text-amber-400">
-        {{ editing }} was linked by itself. Saved here, the link is one set by hand: it keeps its key and no longer follows the address the node announces.
-      </p>
-      <form class="grid gap-3 md:grid-cols-2" @submit.prevent="save">
-        <label class="field">
+      <summary class="cursor-pointer text-sm font-semibold" title="Both sides need each other's public key. Also in the environment: TUNNEL_PEER_<NAME>_PUBLIC_KEY, _ENDPOINT, _TRANSPORT, _KEEPALIVE, _DISABLED">Link by hand</summary>
+      <p v-if="editing && d.links.find((l) => l.name === editing)?.source === 'auto'" class="mt-3 text-sm text-amber-700 dark:text-amber-400">Saved here, it stops following the address {{ editing }} announces.</p>
+      <form class="mt-3 grid gap-3 md:grid-cols-2" @submit.prevent="save">
+        <label class="field" title="The neighbour's node name; its interface here is gp-<name>">
           <span class="font-medium">Name</span>
           <input v-model="form.name" class="input" required placeholder="dc1" :readonly="!!editing" />
-          <span class="text-xs text-slate-500">The neighbour's node name; its interface here is gp-&lt;name&gt;.</span>
         </label>
-        <label class="field">
-          <span class="font-medium">Its address</span>
-          <input v-model="form.endpoint" class="input font-mono" placeholder="dc1.example.com:444, tls://dc1-backup.example.com:8444" />
-          <span class="text-xs text-slate-500">host:port if this node connects to it; several are tried in order. Empty if it connects here{{ d.listens ? '' : ' (needs TUNNEL_LISTEN, now off)' }}.</span>
+        <label class="field" :title="`host:port this node connects to, several tried in order; empty if it connects here${d.listens ? '' : ' (needs TUNNEL_LISTEN, now off)'}`">
+          <span class="font-medium">Address</span>
+          <input v-model="form.endpoint" class="input font-mono" placeholder="dc1.example.com:444" />
         </label>
         <label class="field md:col-span-2">
-          <span class="font-medium">Its public key</span>
+          <span class="font-medium">Public key</span>
           <input v-model="form.public_key" class="input font-mono" required autocomplete="off" spellcheck="false" />
         </label>
         <label class="field">
           <span class="font-medium">Transport</span>
           <select v-model="form.transport" class="input">
-            <option value="">node default ({{ d.default_transport }})</option>
+            <option value="">default ({{ d.default_transport }})</option>
             <option v-for="t in d.transports" :key="t" :value="t">{{ t }}</option>
           </select>
         </label>
-        <label class="field">
-          <span class="font-medium">Keepalive, seconds</span>
+        <label class="field" title="0: the default">
+          <span class="font-medium">Keepalive, s</span>
           <input v-model.number="form.keepalive" class="input" type="number" min="0" />
-          <span class="text-xs text-slate-500">0: the default.</span>
         </label>
-        <label class="flex items-center gap-2 self-center text-sm"><input v-model="form.disabled" type="checkbox" /> disabled</label>
+        <label class="flex items-center gap-2 self-center text-sm"><input v-model="form.disabled" type="checkbox" /> Disabled</label>
         <div class="flex gap-2 md:col-span-2">
           <button type="submit" class="btn-primary">{{ editing ? `Save ${editing}` : 'Add link' }}</button>
           <button v-if="editing !== null" type="button" class="btn-secondary" @click="(form = empty()), (editing = null)">Cancel</button>
         </div>
       </form>
     </details>
-    <p class="mt-2 text-xs text-slate-500">Updated every 5 seconds. {{ session.info?.node }} listens {{ d.listens ? 'for neighbours' : 'for nobody (TUNNEL_LISTEN is off)' }}.</p>
   </template>
 </template>

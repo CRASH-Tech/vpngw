@@ -480,12 +480,12 @@ export function traceParams(t: TraceQuery): string {
 export const isDefault = (prefix?: string) => prefix === '0.0.0.0/0' || prefix === '::/0'
 
 // What each export role means, for people, and how it is drawn.
-export const roleInfo: Record<string, { state: 'ok' | 'warn' | 'bad' | ''; text: string }> = {
+export const roleInfo: Record<string, { state: 'ok' | 'warn' | 'bad' | ''; text: string; title?: string }> = {
   here: { state: 'ok', text: 'offered here' },
   active: { state: 'ok', text: 'in use' },
   backup: { state: '', text: 'backup' },
   down: { state: 'bad', text: 'down' },
-  host: { state: '', text: "not used: the internet leaves through this node's own route (vpnGateway may name it)" },
+  host: { state: '', text: 'not used', title: "The internet leaves through this node's own route; a group's vpnGateway may name this exit" },
 }
 
 export const usedRole = (r: string) => r === 'here' || r === 'active'

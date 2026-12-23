@@ -13,8 +13,8 @@ import { useTab } from '@/lib/tabs'
 import { chainText, seenState, seenText } from '@/lib/nat'
 
 // Networks: every network of the mesh, who offers it and what it is for this
-// node, whether this node's clients keep their addresses there; the exit
-// order of each; the groups' internet exits (vpnGateway).
+// node, with which address this node's sources arrive there; the exit order
+// of each; the groups' internet exits (vpnGateway).
 const route = useRoute()
 const router = useRouter()
 // ?nat=1: every node says how it delivers this node's sources.
@@ -49,20 +49,24 @@ const stateInfo: Record<Network['state'], { state: 'ok' | 'warn' | 'bad' | ''; t
   unused: { state: '', text: 'not used here' },
 }
 const oursInfo: Record<string, { cls: string; text: string; title: string }> = {
-  routed: { cls: '!bg-emerald-100 dark:!bg-emerald-900/50', text: 'routed', title: "This node's clients and routed hosts keep their own addresses there." },
-  partly: { cls: '!bg-amber-100 dark:!bg-amber-900/50', text: 'partly routed', title: "Some of this node's ranges keep their addresses there, the rest arrive translated." },
-  nat: { cls: '', text: 'NAT', title: "This node's clients and routed hosts arrive there as that node's address." },
+  routed: { cls: '!bg-emerald-100 dark:!bg-emerald-900/50', text: 'routed', title: "This node's sources keep their addresses there" },
+  partly: { cls: '!bg-amber-100 dark:!bg-amber-900/50', text: 'partly routed', title: "Some of this node's sources keep their addresses there" },
+  nat: { cls: '', text: 'NAT', title: "This node's sources arrive as that node's address" },
 }
+const oursTitle = (o: Offer) => (o.ours ? `${oursInfo[o.ours]?.title}${o.routed.length ? `; kept: ${o.routed.join(', ')}` : ''}` : '')
+// the way of one source, for its tooltip
+const seenTitle = (x: Offer['seen'][number]) => [chainText(x), ...x.chain.map((c) => `${c.node}: ${c.why}`)].join('\n')
+const traceTo = (n: Network) => ({ name: 'trace', query: { node: session.info?.site, dst: n.prefix === '0.0.0.0/0' ? '1.1.1.1' : n.prefix } })
 const natErrors = computed(() => (d.value?.nat ?? []).filter((n) => n.error))
 const lanRoutes = computed(() => (d.value?.nat ?? []).filter((n) => !n.error && n.lan.length))
-const reach = (o: Offer) => (o.self ? 'this node' : !o.reachable ? 'unreachable' : o.hops === 1 ? 'direct' : `${o.hops} hops`)
+const reach = (o: Offer) => (o.self ? '' : !o.reachable ? 'unreachable' : o.hops === 1 ? 'direct' : `${o.hops} hops`)
 </script>
 
 <template>
-  <PageHeader title="Networks" subtitle="Every network of the mesh: who offers it, where this node's clients leave for it, with which addresses">
+  <PageHeader title="Networks">
     <template #chips>
       <StateChip v-if="d">{{ plural(d.networks.length, 'network') }}</StateChip>
-      <StateChip v-if="d?.sources.length">this node's sources: {{ d.sources.join(', ') }}</StateChip>
+      <StateChip v-if="d?.sources.length" title="This node's VPN pools and routed hosts">sources {{ d.sources.join(', ') }}</StateChip>
     </template>
     <template #actions>
       <RouterLink :to="{ name: 'trace' }" class="btn-secondary">Trace</RouterLink>
@@ -78,67 +82,79 @@ const reach = (o: Offer) => (o.self ? 'this node' : !o.reachable ? 'unreachable'
   </template>
 
   <template v-if="d && active === 'networks'">
-    <div class="card overflow-x-auto">
+    <div class="card hidden overflow-x-auto md:block">
       <table class="data-table">
         <thead>
           <tr>
             <th>Network</th>
-            <th>For this node</th>
-            <th>Offered by</th>
+            <th title="What it is for this node">Here</th>
+            <th title="Under each: the address the network sees for this node's sources">Offered by</th>
             <th />
           </tr>
         </thead>
         <tbody>
           <tr v-for="n in rows" :key="n.prefix">
-            <td class="align-top font-mono text-xs whitespace-nowrap">
-              {{ n.internet ? 'internet' : n.prefix }}
-              <p v-if="n.internet" class="font-sans text-slate-500">{{ n.prefix }}</p>
-            </td>
-            <td class="align-top">
-              <StateChip :state="stateInfo[n.state].state">{{ stateInfo[n.state].text }}</StateChip>
-              <p v-if="n.local && !n.here" class="mt-1 text-xs text-slate-500">on this node's own routes</p>
+            <td class="align-top font-mono text-xs whitespace-nowrap" :title="n.internet ? n.prefix : undefined">{{ n.internet ? 'internet' : n.prefix }}</td>
+            <td class="align-top whitespace-nowrap">
+              <StateChip :state="stateInfo[n.state].state" :title="n.local && !n.here ? 'Also on this node\'s own routes' : undefined">{{ stateInfo[n.state].text }}{{ n.local && !n.here ? ' · own route' : '' }}</StateChip>
             </td>
             <td class="align-top">
               <div v-for="o in n.offers" :key="o.node" class="mb-1 flex flex-wrap items-center gap-1.5">
                 <RouterLink :to="{ name: 'node', params: { name: o.node } }" class="font-medium hover:underline">{{ o.node }}</RouterLink>
-                <StateChip :state="roleInfo[o.role]?.state">{{ roleInfo[o.role]?.text ?? o.role }}</StateChip>
-                <span class="text-xs text-slate-500">{{ reach(o) }}</span>
-                <span v-if="o.ours" class="chip" :class="oursInfo[o.ours]?.cls" :title="`${oursInfo[o.ours]?.title}${o.routed.length ? ` It keeps ${o.routed.join(', ')} untranslated.` : ''}`">{{ oursInfo[o.ours]?.text }}</span>
-                <div v-for="(x, i) in o.seen" :key="i" class="flex w-full flex-wrap items-center gap-1.5 pl-3 text-xs text-slate-500" :title="x.chain.map((c) => `${c.node}: ${c.why}`).join('\n')">
+                <StateChip :state="roleInfo[o.role]?.state" :title="roleInfo[o.role]?.title">{{ roleInfo[o.role]?.text ?? o.role }}</StateChip>
+                <span v-if="reach(o)" class="text-xs text-slate-500">{{ reach(o) }}</span>
+                <span v-if="o.ours" class="chip" :class="oursInfo[o.ours]?.cls" :title="oursTitle(o)">{{ oursInfo[o.ours]?.text }}</span>
+                <div v-for="(x, i) in o.seen" :key="i" class="flex w-full flex-wrap items-center gap-1.5 pl-3 text-xs text-slate-500" :title="seenTitle(x)">
                   <span class="font-mono">{{ x.source }}</span>
                   <StateChip :state="seenState(x)">{{ seenText(x) }}</StateChip>
-                  <span v-if="!x.done || x.chain.length > 1" class="hidden xl:inline">{{ chainText(x) }}</span>
-                  <span v-if="x.routed && x.lan" class="w-full pl-2">its LAN needs <span class="font-mono">{{ x.lan }}</span></span>
+                  <span v-if="x.routed && x.lan" title="The route its LAN needs">LAN route <span class="font-mono">{{ x.lan }}</span></span>
                 </div>
               </div>
               <span v-if="!n.offers.length" class="text-xs text-slate-500">nobody</span>
             </td>
             <td class="text-right align-top">
-              <RouterLink :to="{ name: 'trace', query: { node: session.info?.site, dst: n.prefix === '0.0.0.0/0' ? '1.1.1.1' : n.prefix } }" class="btn-secondary !px-2 !py-1 !text-xs">Trace</RouterLink>
+              <RouterLink :to="traceTo(n)" class="btn-secondary !px-2 !py-1 !text-xs">Trace</RouterLink>
             </td>
           </tr>
           <tr v-if="!rows.length">
-            <td colspan="4" class="py-8 text-center text-slate-500">{{ d.networks.length ? 'No network matches.' : 'No node offers a network yet.' }}</td>
+            <td colspan="4" class="py-8 text-center text-slate-500">{{ d.networks.length ? 'Nothing matches.' : 'No networks.' }}</td>
           </tr>
         </tbody>
       </table>
     </div>
-    <p class="mt-2 text-xs text-slate-500">
-      Routed or NAT: whether this node's VPN pools and routed hosts reach a node's networks with their own addresses (that node lists them in ROUTED_SOURCES and its LAN routes them back) or as that node's address. Under each offer: the address the network sees for each of this node's ranges, as that node tells it; hover for the hops. The internet is always translated, and an upstream router may translate it again.
-    </p>
+    <div class="space-y-3 md:hidden">
+      <div v-for="n in rows" :key="n.prefix" class="rounded-lg border border-slate-200 p-3 text-sm dark:border-slate-800">
+        <p class="flex flex-wrap items-center gap-1.5">
+          <span class="font-mono text-xs font-medium">{{ n.internet ? 'internet' : n.prefix }}</span>
+          <StateChip :state="stateInfo[n.state].state">{{ stateInfo[n.state].text }}</StateChip>
+          <RouterLink :to="traceTo(n)" class="btn-secondary ml-auto !px-2 !py-1 !text-xs">Trace</RouterLink>
+        </p>
+        <div v-for="o in n.offers" :key="o.node" class="mt-2 flex flex-wrap items-center gap-1.5">
+          <RouterLink :to="{ name: 'node', params: { name: o.node } }" class="font-medium hover:underline">{{ o.node }}</RouterLink>
+          <StateChip :state="roleInfo[o.role]?.state">{{ roleInfo[o.role]?.text ?? o.role }}</StateChip>
+          <span v-if="reach(o)" class="text-xs text-slate-500">{{ reach(o) }}</span>
+          <span v-if="o.ours" class="chip" :class="oursInfo[o.ours]?.cls">{{ oursInfo[o.ours]?.text }}</span>
+          <div v-for="(x, i) in o.seen" :key="i" class="flex w-full flex-wrap items-center gap-1.5 pl-3 text-xs text-slate-500">
+            <span class="font-mono">{{ x.source }}</span>
+            <StateChip :state="seenState(x)">{{ seenText(x) }}</StateChip>
+          </div>
+        </div>
+        <p v-if="!n.offers.length" class="mt-2 text-xs text-slate-500">nobody</p>
+      </div>
+      <p v-if="!rows.length" class="py-8 text-center text-slate-500">{{ d.networks.length ? 'Nothing matches.' : 'No networks.' }}</p>
+    </div>
     <p v-for="p in d.seen_problems" :key="p" class="mt-2 rounded-md bg-amber-50 p-2 text-xs text-amber-800 dark:bg-amber-900/30 dark:text-amber-200">{{ p }}</p>
-    <p v-if="natErrors.length" class="mt-2 text-xs text-amber-700 dark:text-amber-300">
-      Not asked: {{ natErrors.map((n) => `${n.node} (${n.error})`).join(', ') }} — their lines come from the records.
+    <p v-if="natErrors.length" class="mt-2 text-xs text-amber-700 dark:text-amber-300" title="Their lines come from the records">
+      No answer: {{ natErrors.map((n) => `${n.node} (${n.error})`).join(', ') }}
     </p>
     <section v-if="lanRoutes.length" class="card mt-4 overflow-x-auto">
-      <h2 class="p-4 pb-1 text-sm font-semibold">Routes the LANs need</h2>
-      <p class="px-4 pb-2 text-sm text-slate-500">For the sources each node keeps as they are (ROUTED_SOURCES): what the routers of its networks must route back to it.</p>
+      <h2 class="p-4 pb-2 text-sm font-semibold" title="What the routers of a node's networks must route back to it for ROUTED_SOURCES">LAN routes</h2>
       <table class="data-table">
         <thead>
           <tr>
             <th>Node</th>
             <th>Route</th>
-            <th>For its networks</th>
+            <th>Networks</th>
           </tr>
         </thead>
         <tbody>
@@ -160,7 +176,7 @@ const reach = (o: Offer) => (o.self ? 'this node' : !o.reachable ? 'unreachable'
         <thead>
           <tr>
             <th>Network</th>
-            <th>Exits, best first</th>
+            <th :title="`Best first: the more specific offer, then the nearest, backups last. A higher one back from down takes over after ${d.failback_hold}. The internet leaves here unless a group has vpnGateway.`">Exits</th>
           </tr>
         </thead>
         <tbody>
@@ -174,34 +190,27 @@ const reach = (o: Offer) => (o.self ? 'this node' : !o.reachable ? 'unreachable'
                 <StateChip v-else state="bad">{{ c.node }} · down</StateChip>
                 <span v-if="c.in_use" class="text-xs text-emerald-700 dark:text-emerald-300">in use</span>
                 <span v-if="c.backup" class="chip">backup</span>
-                <span v-if="c.hop" class="text-xs text-slate-500">interface or next hop</span>
+                <span v-if="c.hop" class="text-xs text-slate-500" title="Interface or next hop">next hop</span>
                 <span v-if="!c.self && c.up && c.cost" class="text-xs text-slate-500" title="Path cost: round-trip time in ms, plus loss">cost {{ c.cost }}</span>
-                <span v-if="c.clients" class="text-xs text-slate-500">{{ plural(c.clients, 'client') }}</span>
+                <span v-if="c.clients" class="text-xs text-slate-500" title="This node's VPN sessions on it">{{ plural(c.clients, 'client') }}</span>
               </div>
               <StateChip v-if="!n.exit!.candidates.length" state="bad">none: dropped</StateChip>
             </td>
           </tr>
           <tr v-if="!exitRows.length">
-            <td colspan="2" class="py-8 text-center text-slate-500">No network leaves through the mesh.</td>
+            <td colspan="2" class="py-8 text-center text-slate-500">No exits.</td>
           </tr>
         </tbody>
       </table>
     </div>
-    <p class="mt-2 text-xs text-slate-500">
-      A network several nodes offer leaves through the one exporting the more specific network, then the nearest without the backup mark, then the backups. The one in use keeps the traffic while it is up; a node ranking higher that was down takes it back after {{ d.failback_hold }}. The internet leaves through this gateway, unless a group names exits with vpnGateway. Clients: VPN sessions of this node on each exit.
-    </p>
   </template>
 
   <template v-else-if="d && active === 'gateways'">
     <section class="card overflow-x-auto">
-      <h2 class="p-4 pb-1 text-sm font-semibold">Internet exits of groups</h2>
-      <p class="px-4 pb-2 text-sm text-slate-500">
-        vpnGateway of the groups of users with a VPN password: their internet leaves through the nearest of these nodes that is up; while none is, through the nearest internet exit; with none at all it is dropped.
-      </p>
       <table v-if="d.gateways.length" class="data-table">
         <thead>
           <tr>
-            <th>vpnGateway</th>
+            <th title="The group's internet leaves through the nearest of these that is up; while none is, through the nearest internet exit">vpnGateway</th>
             <th>Groups</th>
           </tr>
         </thead>
@@ -215,7 +224,7 @@ const reach = (o: Offer) => (o.self ? 'this node' : !o.reachable ? 'unreachable'
           </tr>
         </tbody>
       </table>
-      <p v-else class="px-4 pb-4 text-sm text-slate-500">No group of a user with a password has vpnGateway.</p>
+      <p v-else class="p-4 text-sm text-slate-500">No group has vpnGateway.</p>
     </section>
   </template>
 </template>

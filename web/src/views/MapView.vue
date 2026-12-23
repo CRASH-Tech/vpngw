@@ -324,7 +324,7 @@ const upCount = computed(() => m.value?.nodes.filter((n) => n.self || n.reachabl
         <div v-for="e in selNode.exports" :key="e.prefix" class="mt-1 flex flex-wrap items-center gap-1.5">
           <button v-if="!isDefault(e.prefix)" type="button" class="font-mono text-xs hover:underline" @click="select({ kind: 'net', id: e.prefix })">{{ e.prefix }}</button>
           <span v-else class="font-mono text-xs">internet</span>
-          <StateChip :state="roleInfo[e.role]?.state">{{ roleInfo[e.role]?.text ?? e.role }}</StateChip>
+          <StateChip :state="roleInfo[e.role]?.state" :title="roleInfo[e.role]?.title">{{ roleInfo[e.role]?.text ?? e.role }}</StateChip>
         </div>
         <template v-if="selNode.pools?.length || selNode.transit?.length || selNode.routed?.length">
           <h3 class="mt-4 mb-1 font-medium">Behind it</h3>
@@ -417,7 +417,7 @@ const upCount = computed(() => m.value?.nodes.filter((n) => n.self || n.reachabl
         <h3 class="mt-4 mb-1 font-medium">Offered by</h3>
         <div v-for="x in selNet" :key="x.node.key" class="mt-1 flex flex-wrap items-center gap-1.5">
           <button type="button" class="hover:underline" @click="select({ kind: 'node', id: x.node.key })">{{ x.node.name }}</button>
-          <StateChip :state="roleInfo[x.exp.role]?.state">{{ roleInfo[x.exp.role]?.text ?? x.exp.role }}</StateChip>
+          <StateChip :state="roleInfo[x.exp.role]?.state" :title="roleInfo[x.exp.role]?.title">{{ roleInfo[x.exp.role]?.text ?? x.exp.role }}</StateChip>
           <span v-if="!x.node.self" class="text-xs text-slate-500">{{ x.node.reachable ? (x.node.hops === 1 ? 'direct' : `${x.node.hops} hops`) : 'unreachable' }}</span>
         </div>
         <div class="mt-4 flex flex-wrap gap-2">
