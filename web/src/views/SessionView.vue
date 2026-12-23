@@ -91,6 +91,12 @@ async function disconnect() {
           <dt class="text-slate-500">Networks</dt>
           <dd class="flex flex-wrap gap-1">
             <span v-if="s.full_tunnel" class="chip">all traffic</span>
+            <template v-else-if="s.current?.internet">
+              <span class="chip">the internet</span>
+              <span class="text-slate-500">less</span>
+              <span v-for="n in s.current.excluded" :key="n" class="chip font-mono">{{ n }}</span>
+              <span class="text-xs text-slate-500" :title="s.networks.join(', ')">({{ s.networks.length }} networks)</span>
+            </template>
             <span v-for="n in s.networks" v-else :key="n" class="chip font-mono">{{ n }}</span>
             <span v-if="!s.full_tunnel && !s.networks.length" class="text-slate-500">none</span>
           </dd>
