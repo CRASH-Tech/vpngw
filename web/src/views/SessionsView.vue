@@ -62,7 +62,7 @@ const disconnect = (r: SessionRow) =>
     <template #chips>
       <StateChip v-if="live.data">{{ live.data.totals.count }} here</StateChip>
       <StateChip v-if="mesh.state.data">{{ mesh.state.data.sessions.length }} in the mesh</StateChip>
-      <StateChip v-if="live.data && live.data.totals.count" title="Received / sent">↓{{ rate(live.data.totals.rate_in) }} ↑{{ rate(live.data.totals.rate_out) }}</StateChip>
+      <StateChip v-if="live.data && live.data.totals.count" title="↓ to the clients, ↑ from them">↓{{ rate(live.data.totals.rate_out) }} ↑{{ rate(live.data.totals.rate_in) }}</StateChip>
     </template>
   </PageHeader>
   <TabBar :tabs="tabs" />

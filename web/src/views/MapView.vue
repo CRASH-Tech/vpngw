@@ -463,7 +463,7 @@ const upCount = computed(() => m.value?.nodes.filter((n) => n.self || n.reachabl
           <dt class="text-slate-500">VPN DNS</dt>
           <dd>{{ userRouting.dns ? 'Yes' : 'No' }}</dd>
           <dt class="text-slate-500">Connected</dt>
-          <dd>{{ ago(selUser.since) }} · <span class="font-mono text-xs" title="Received / sent">↓{{ bytes(selUser.out) }} ↑{{ bytes(selUser.in) }}</span></dd>
+          <dd>{{ ago(selUser.since) }} · <span class="font-mono text-xs" title="↓ to the client, ↑ from it">↓{{ bytes(selUser.out) }} ↑{{ bytes(selUser.in) }}</span></dd>
           <dt class="text-slate-500">Now</dt>
           <dd class="font-mono text-xs">↓{{ brate(selUser.rate_out) }} ↑{{ brate(selUser.rate_in) }}</dd>
         </dl>

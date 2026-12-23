@@ -43,7 +43,8 @@ const failing = computed(() => rows.value.filter((u) => u.idp_fail_since).length
 const online = computed(() => rows.value.filter((u) => u.sessions > 0).length)
 
 const statusText = (u: User) => (u.status === 'revoked' ? 'revoked' : u.status === 'none' ? 'no password' : '')
-const traffic = (x: [number, number]) => (x[0] + x[1] ? `↓${bytes(x[0])} ↑${bytes(x[1])}` : '—')
+// ↓ to the user, ↑ from them (x: received, sent by the gateway).
+const traffic = (x: [number, number]) => (x[0] + x[1] ? `↓${bytes(x[1])} ↑${bytes(x[0])}` : '—')
 const revalidate = () => act(null, () => access.revalidate())
 </script>
 
@@ -97,8 +98,8 @@ const revalidate = () => act(null, () => access.revalidate())
               <span v-if="u.idp_fail_since" class="text-amber-700 dark:text-amber-300">failing {{ ago(u.idp_fail_since) }}</span>
               <template v-else>{{ ago(u.last_check_ok) || 'never' }}</template>
             </td>
-            <td class="text-right font-mono text-xs whitespace-nowrap" title="Received / sent">{{ traffic(u.day) }}</td>
-            <td class="text-right font-mono text-xs whitespace-nowrap" title="Received / sent">{{ traffic(u.month) }}</td>
+            <td class="text-right font-mono text-xs whitespace-nowrap" title="↓ to the user, ↑ from them">{{ traffic(u.day) }}</td>
+            <td class="text-right font-mono text-xs whitespace-nowrap" title="↓ to the user, ↑ from them">{{ traffic(u.month) }}</td>
           </tr>
           <tr v-if="!rows.length">
             <td colspan="6" class="py-8 text-center text-slate-500">{{ users.state.data.users.length ? 'Nobody matches.' : 'Nobody yet.' }}</td>

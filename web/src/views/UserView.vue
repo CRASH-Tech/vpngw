@@ -161,8 +161,8 @@ const left = (t?: string) => (t ? duration(Date.parse(t) - Date.now()) : '')
         </dd>
       </div>
       <div>
-        <dt class="text-xs text-slate-500" title="Received / sent">24h · 30d</dt>
-        <dd class="font-mono text-xs">↓{{ bytes(u.day[0]) }} ↑{{ bytes(u.day[1]) }}<br />↓{{ bytes(u.month[0]) }} ↑{{ bytes(u.month[1]) }}</dd>
+        <dt class="text-xs text-slate-500" title="↓ to the user, ↑ from them">24h · 30d</dt>
+        <dd class="font-mono text-xs">↓{{ bytes(u.day[1]) }} ↑{{ bytes(u.day[0]) }}<br />↓{{ bytes(u.month[1]) }} ↑{{ bytes(u.month[0]) }}</dd>
       </div>
     </dl>
 

@@ -122,7 +122,7 @@ const label = 'text-slate-500 md:hidden'
         <span class="whitespace-nowrap">
           <span v-if="r.since" :title="utc(r.since)">{{ ago(r.since) }}</span>
           <span v-else class="chip !bg-amber-100 dark:!bg-amber-900/50">connecting</span>
-          <span class="block font-mono text-xs text-slate-500" title="Received / sent">↓{{ bytes(r.in) }} ↑{{ bytes(r.out) }}</span>
+          <span class="block font-mono text-xs text-slate-500" title="↓ to the client, ↑ from it">↓{{ bytes(r.out) }} ↑{{ bytes(r.in) }}</span>
         </span>
       </div>
       <div class="flex items-start justify-end md:px-3 md:py-2.5">
