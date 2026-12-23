@@ -269,10 +269,12 @@ func loginView(o core.LoginOption, protocols map[string]bool, emergency bool) me
 	}
 	l.Domain, l.FullTunnel, l.Warnings = p.Domain, p.FullTunnel, p.Warnings
 	l.DNSGateway = p.Proxied() || p.ExcludesNames()
+	// The exit matters for the internet and for names through the gateway.
 	switch {
+	case !p.Internet && !p.Proxied():
 	case p.Gateway != "":
 		l.Exit = p.Gateway
-	case p.Internet:
+	default:
 		l.Exit = "the nearest internet exit"
 	}
 	l.Internet, l.Only, l.Names, l.OwnDNS = p.Internet, p.Only, p.Names, p.OwnDNS

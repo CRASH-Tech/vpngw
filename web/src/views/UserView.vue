@@ -86,7 +86,7 @@ const loginRows = computed<LoginView[]>(() =>
     return {
       login: l.login, group: l.group ?? '', error: l.error, networks: p?.networks ?? [], domains: p?.domains, except: p?.except,
       dns: p?.dns, domain: p?.domain, full_tunnel: p?.full_tunnel, internet: p?.internet, only: p?.only, excluded: p?.excluded,
-      names: p?.names, own_dns: p?.own_dns, dns_gateway: p?.dns_gateway, exit: p?.gateway || (p?.internet ? l.default : undefined),
+      names: p?.names, own_dns: p?.own_dns, dns_gateway: p?.dns_gateway, exit: p?.internet || p?.dns_gateway ? p.gateway || l.default : undefined,
       bypass: l.bypass, reconnect: l.reconnect, notes: l.notes, warnings: p?.warnings,
     }
   }),
