@@ -13,8 +13,14 @@ function way(name?: string): string {
   if (!e || e.self) return props.ways.node
   return e.reachable ? [props.ways.node, ...(e.path ?? [])].join(' → ') : 'unreachable'
 }
-const what = (r: UserPaths['routes'][number]) =>
-  r.internet && !(r.networks ?? []).length ? 'internet' : !r.prefix ? 'other private networks' : (r.networks ?? []).join(', ')
+// What a way is for: the internet in one word (less a user's exclusions it
+// is many networks, in the tooltip), else its networks, a long list cut.
+function what(r: UserPaths['routes'][number]): string {
+  const ns = r.networks ?? []
+  if (r.internet) return ns.length > 1 ? `internet · ${ns.length} networks` : 'internet'
+  if (!r.prefix) return 'other private networks'
+  return ns.length > 6 ? `${ns.slice(0, 5).join(', ')} +${ns.length - 5} more` : ns.join(', ')
+}
 function notes(r: UserPaths['routes'][number]): string {
   const n: string[] = []
   if (!r.drop && !r.host) n.push(way(r.exit))
@@ -30,7 +36,7 @@ function notes(r: UserPaths['routes'][number]): string {
   <ul class="space-y-2">
     <li v-for="(r, i) in ways.routes" :key="i" class="text-sm">
       <div class="flex flex-wrap items-center gap-1.5">
-        <span class="font-mono text-xs">{{ what(r) }}</span>
+        <span class="font-mono text-xs" :title="(r.networks ?? []).length > 1 ? r.networks!.join(', ') : undefined">{{ what(r) }}</span>
         <StateChip v-if="r.drop" state="bad">dropped</StateChip>
         <StateChip v-else state="ok">{{ r.host ? (r.via ? `via ${r.via}` : "the node's own routes") : r.exit }}</StateChip>
       </div>
