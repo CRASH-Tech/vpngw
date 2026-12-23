@@ -54,6 +54,7 @@ RULES_GROUP, HOME = E("E2E_RULES_GROUP", "") or INET_GROUP, E("E2E_HOME", "")
 # gateway's own end of the tunnels is its first host.
 POOLS = {"anyconnect": "10.250.", "openvpn": "10.250.", "ikev2": "10.250."}
 POOL_GW = "10.250.0.1"
+POOL_NET = "10.250.0.0/18"
 HERE = os.path.dirname(os.path.abspath(__file__))
 TMP = tempfile.mkdtemp(prefix="vpngw-e2e-")
 CLIENTS = []
@@ -207,10 +208,12 @@ def personal_rules(p, password, logins):
     if rlogin not in logins:
         step("rules: users' own rules (no login %s)" % rlogin, None)
         return
+    allowed = str(ipaddress.ip_network(ALLOWED + "/16", strict=False))   # 10.4.0.0/16
+    excluded = str(ipaddress.ip_network(EXCLUDED + "/24", strict=False))  # 10.4.5.0/24
     saved = p.rules()["rules"]
     try:
         try:
-            p.set_rules({"exclude": [{"entry": "10.250.0.0/18"}]})
+            p.set_rules({"exclude": [{"entry": POOL_NET}]})
             refused = ""
         except APIError as e:
             refused = str(e)
@@ -218,7 +221,7 @@ def personal_rules(p, password, logins):
 
         # Only listed: a network and a site; the rest stays outside the VPN.
         site = "speed.cloudflare.com"
-        out = p.set_rules({"logins": [{"group": RULES_GROUP, "entries": ["10.4.0.0/16", site]}]})
+        out = p.set_rules({"logins": [{"group": RULES_GROUP, "entries": [allowed, site]}]})
         row = next((l for l in out["logins"] if l["login"] == rlogin), {})
         step("rules: a whitelist saves as only listed", bool(row.get("only")) and not row.get("internet"), json.dumps(row.get("networks")))
         for proto in ("openvpn", "anyconnect", "ikev2"):
@@ -240,9 +243,9 @@ def personal_rules(p, password, logins):
         # VPN network even with a route added by hand.
         home = ".".join(HOME.split(".")[:3]) + ".0/24" if HOME else ""
         excl = [{"entry": home}] if home else []
-        out = p.set_rules({"exclude": excl, "logins": [{"group": RULES_GROUP, "entries": ["!10.4.5.0/24"]}]})
+        out = p.set_rules({"exclude": excl, "logins": [{"group": RULES_GROUP, "entries": ["!" + excluded]}]})
         row = next((l for l in out["logins"] if l["login"] == rlogin), {})
-        step("rules: exclusions keep the login's internet", bool(row.get("internet")) and "10.4.5.0/24" in row.get("excluded", []), json.dumps(row.get("excluded")))
+        step("rules: exclusions keep the login's internet", bool(row.get("internet")) and excluded in row.get("excluded", []), json.dumps(row.get("excluded")))
         for proto in ("openvpn", "anyconnect", "ikev2"):
             c = Client("ex-" + proto)
             ip = connect(c, proto, rlogin, password)
