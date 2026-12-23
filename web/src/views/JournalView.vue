@@ -52,9 +52,9 @@ const levelClass = (l: string) => (l === 'error' ? '!bg-red-100 dark:!bg-red-900
 </script>
 
 <template>
-  <PageHeader title="Journal" subtitle="Sign-ins, sessions, refusals and admin actions on this node">
+  <PageHeader title="Journal">
     <template #actions>
-      <a :href="csv" class="btn-secondary"><Icon name="download" class="!h-4 !w-4" />Export CSV</a>
+      <a :href="csv" class="btn-secondary"><Icon name="download" class="!h-4 !w-4" />CSV</a>
     </template>
   </PageHeader>
 
@@ -87,7 +87,7 @@ const levelClass = (l: string) => (l === 'error' ? '!bg-red-100 dark:!bg-red-900
     </label>
     <label class="field">
       <span class="font-medium">Text</span>
-      <input v-model="form.q" class="input" placeholder="in the message, address" />
+      <input v-model="form.q" class="input" placeholder="message or address" />
     </label>
     <div class="flex items-end gap-2">
       <button class="btn-primary"><Icon name="filter" class="!h-4 !w-4" />Filter</button>
@@ -98,7 +98,7 @@ const levelClass = (l: string) => (l === 'error' ? '!bg-red-100 dark:!bg-red-900
   <p v-if="error" class="mb-3 text-sm text-red-700 dark:text-red-300">{{ error }}</p>
   <p v-if="!page" class="text-sm text-slate-500">Loading…</p>
   <template v-else>
-    <div class="card overflow-x-auto" :class="loading ? 'opacity-60' : ''">
+    <div class="card hidden overflow-x-auto md:block" :class="loading ? 'opacity-60' : ''">
       <table class="data-table">
         <thead>
           <tr>
@@ -127,14 +127,26 @@ const levelClass = (l: string) => (l === 'error' ? '!bg-red-100 dark:!bg-red-900
             <td class="text-xs text-slate-500">{{ e.actor }}</td>
           </tr>
           <tr v-if="!page.entries.length">
-            <td colspan="7" class="py-8 text-center text-slate-500">{{ filtered ? 'Nothing matches the filters.' : 'The journal is empty.' }}</td>
+            <td colspan="7" class="py-8 text-center text-slate-500">{{ filtered ? 'Nothing matches.' : 'Empty.' }}</td>
           </tr>
         </tbody>
       </table>
     </div>
+    <div class="space-y-2 md:hidden" :class="loading ? 'opacity-60' : ''">
+      <div v-for="e in page.entries" :key="e.id" class="rounded-lg border border-slate-200 p-3 text-sm dark:border-slate-800">
+        <p class="flex flex-wrap items-center gap-1.5">
+          <span class="chip font-mono" :class="levelClass(e.level)">{{ e.event }}</span>
+          <RouterLink v-if="e.user" :to="{ name: 'user', params: { name: e.user } }" class="font-medium hover:underline">{{ e.user }}</RouterLink>
+          <span class="ml-auto text-xs text-slate-500" :title="utc(e.time)">{{ when(e.time) }}</span>
+        </p>
+        <p v-if="e.message" class="mt-1 wrap-anywhere">{{ e.message }}</p>
+        <p class="mt-1 text-xs text-slate-500">{{ [e.proto ? proto(e.proto) : '', e.ip, e.actor ? `by ${e.actor}` : ''].filter(Boolean).join(' · ') }}</p>
+      </div>
+      <p v-if="!page.entries.length" class="py-8 text-center text-slate-500">{{ filtered ? 'Nothing matches.' : 'Empty.' }}</p>
+    </div>
     <div class="mt-3 flex gap-2">
       <button v-if="before" type="button" class="btn-secondary" @click="newest">Newest</button>
-      <button v-if="page.before" type="button" class="btn-secondary" @click="older">Older entries</button>
+      <button v-if="page.before" type="button" class="btn-secondary" @click="older">Older</button>
     </div>
   </template>
 </template>

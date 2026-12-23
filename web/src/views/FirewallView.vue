@@ -49,11 +49,11 @@ async function unblock(key: string) {
 </script>
 
 <template>
-  <PageHeader title="Firewall" subtitle="Counters, addresses blocked after failed logins and the nftables ruleset of this node">
+  <PageHeader title="Firewall">
     <template #chips>
       <template v-if="f">
         <StateChip v-if="f.blocks.length" state="warn">{{ f.blocks.length }} blocked</StateChip>
-        <StateChip v-if="f.firewall_missing.length" state="bad">{{ f.firewall_missing.length }} sessions missing</StateChip>
+        <StateChip v-if="f.firewall_missing.length" state="bad" title="Sessions the firewall lacks: they pass no traffic">{{ f.firewall_missing.length }} sessions missing</StateChip>
         <StateChip v-if="f.gateways.some((g) => !g.installed)" state="bad">gateway missing</StateChip>
       </template>
     </template>
@@ -66,7 +66,7 @@ async function unblock(key: string) {
 
     <div v-if="active === 'counters'" class="grid items-start gap-4 lg:grid-cols-2">
       <section class="card overflow-x-auto">
-        <h2 class="p-4 pb-2 text-sm font-semibold">Counted since the gateway started</h2>
+        <h2 class="p-4 pb-2 text-sm font-semibold" title="Since the gateway started">Counters</h2>
         <table class="data-table">
           <thead>
             <tr>
@@ -82,7 +82,7 @@ async function unblock(key: string) {
               <td class="text-right whitespace-nowrap">{{ bytes(c.bytes) }}</td>
             </tr>
             <tr v-if="!f.counters.length">
-              <td colspan="3" class="py-6 text-center text-slate-500">No counters: the firewall is not loaded.</td>
+              <td colspan="3" class="py-6 text-center text-slate-500">Firewall not loaded.</td>
             </tr>
           </tbody>
         </table>
@@ -90,13 +90,12 @@ async function unblock(key: string) {
       <div class="space-y-4">
         <section class="card p-4">
           <h2 class="mb-2 text-sm font-semibold">Sessions</h2>
-          <p class="text-sm">
-            {{ f.sessions }} VPN sessions;
-            <template v-if="!f.firewall_missing.length">the firewall has every one of them.</template>
-            <span v-else class="text-red-700 dark:text-red-300">
-              the firewall lacks {{ f.firewall_missing.length }}, which then pass no traffic:
-              <RouterLink v-for="ip in f.firewall_missing" :key="ip" :to="{ name: 'session', params: { ip } }" class="font-mono text-xs underline">{{ ip }} </RouterLink>
-            </span>
+          <p class="flex flex-wrap items-center gap-1.5 text-sm">
+            {{ f.sessions }}
+            <StateChip :state="f.firewall_missing.length ? 'bad' : 'ok'" :title="f.firewall_missing.length ? 'The firewall lacks these sessions: they pass no traffic' : 'The firewall has every session'">
+              {{ f.firewall_missing.length ? `${f.firewall_missing.length} missing` : 'all in the firewall' }}
+            </StateChip>
+            <RouterLink v-for="ip in f.firewall_missing" :key="ip" :to="{ name: 'session', params: { ip } }" class="font-mono text-xs underline">{{ ip }}</RouterLink>
           </p>
         </section>
         <section v-if="f.gateways.length" class="card p-4">
@@ -104,7 +103,7 @@ async function unblock(key: string) {
           <ul class="space-y-1 text-sm">
             <li v-for="g in f.gateways" :key="g.name" class="flex items-center gap-2">
               <span class="font-mono text-xs">{{ g.name }}</span>
-              <StateChip :state="g.installed ? 'ok' : 'bad'">{{ g.installed ? 'route installed' : 'interface missing' }}</StateChip>
+              <StateChip :state="g.installed ? 'ok' : 'bad'">{{ g.installed ? 'installed' : 'no interface' }}</StateChip>
             </li>
           </ul>
         </section>
@@ -115,8 +114,8 @@ async function unblock(key: string) {
       <table class="data-table">
         <thead>
           <tr>
-            <th>Blocked</th>
-            <th>Free again</th>
+            <th title="An address, or a user at an address, after 10 failed logins in 5 minutes, for 15 minutes (Settings → Security)">Blocked</th>
+            <th>Until</th>
             <th />
           </tr>
         </thead>
@@ -129,19 +128,15 @@ async function unblock(key: string) {
             </td>
           </tr>
           <tr v-if="!f.blocks.length">
-            <td colspan="3" class="py-8 text-center text-slate-500">Nothing is blocked.</td>
+            <td colspan="3" class="py-8 text-center text-slate-500">None.</td>
           </tr>
         </tbody>
       </table>
-      <p class="p-4 pt-2 text-xs text-slate-500">
-        An address (or a user at an address) is blocked after 10 failed logins within 5 minutes, for 15 minutes.
-        <RouterLink :to="{ name: 'settings', query: { tab: 'security' } }" class="underline">Settings</RouterLink>
-      </p>
     </section>
 
     <section v-else class="card">
       <div class="flex flex-wrap items-center gap-2 border-b border-slate-200 p-3 dark:border-slate-800">
-        <input v-model="q" class="input max-w-sm" placeholder="Find in the ruleset: an address, a chain, a mark" />
+        <input v-model="q" class="input max-w-sm" placeholder="Find" aria-label="Find in the ruleset" />
         <span v-if="q.trim()" class="text-xs text-slate-500">{{ matches }} lines</span>
         <button type="button" class="btn-secondary ml-auto" @click="loadRuleset">Reload</button>
       </div>

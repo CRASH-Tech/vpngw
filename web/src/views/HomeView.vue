@@ -23,7 +23,7 @@ const nodes = computed(() => [...(s.value?.node_list ?? [])].sort((a, b) => Numb
 </script>
 
 <template>
-  <PageHeader :title="session.info?.node ?? 'vpngw'" subtitle="This node and the mesh around it">
+  <PageHeader :title="session.info?.site || session.info?.node || 'vpngw'">
     <template #chips>
       <StateChip v-if="s" :state="errors ? 'bad' : warnings ? 'warn' : 'ok'">{{ errors ? plural(errors, 'error') : warnings ? plural(warnings, 'warning') : 'healthy' }}</StateChip>
       <StateChip v-if="session.info?.version">{{ session.info.version }}</StateChip>
@@ -36,20 +36,20 @@ const nodes = computed(() => [...(s.value?.node_list ?? [])].sort((a, b) => Numb
       <RouterLink :to="{ name: 'sessions' }" class="card block p-4 hover:border-slate-300 dark:hover:border-slate-700">
         <p class="text-xs font-medium tracking-wider text-slate-500 uppercase">Sessions</p>
         <p class="mt-1 text-2xl font-semibold">{{ s.sessions }}</p>
-        <p class="text-xs text-slate-500">{{ s.sessions ? `${rate(s.rate_in)} in · ${rate(s.rate_out)} out` : 'VPN clients on this node' }}</p>
+        <p class="text-xs text-slate-500" title="↓ to the clients, ↑ from them">{{ s.sessions ? `↓${rate(s.rate_out)} ↑${rate(s.rate_in)}` : 'here' }}</p>
       </RouterLink>
       <RouterLink :to="{ name: 'nodes' }" class="card block p-4 hover:border-slate-300 dark:hover:border-slate-700">
         <p class="text-xs font-medium tracking-wider text-slate-500 uppercase">Nodes</p>
         <p class="mt-1 text-2xl font-semibold">
           {{ s.nodes.up }}<span class="text-base font-normal text-slate-500"> / {{ s.nodes.total }} up</span>
         </p>
-        <p class="text-xs text-slate-500">in the mesh, this one included</p>
+        <p class="text-xs text-slate-500">in the mesh</p>
       </RouterLink>
       <RouterLink :to="{ name: 'links' }" class="card block p-4 hover:border-slate-300 dark:hover:border-slate-700">
         <p class="text-xs font-medium tracking-wider text-slate-500 uppercase">Links</p>
         <p class="mt-1 text-2xl font-semibold">{{ s.links.up }}<span class="text-base font-normal text-slate-500"> up</span></p>
         <p class="text-xs" :class="s.links.down ? 'text-red-600 dark:text-red-400' : s.links.degraded ? 'text-amber-600 dark:text-amber-400' : 'text-slate-500'">
-          {{ s.links.down || s.links.degraded ? `${s.links.down} down, ${s.links.degraded} degraded` : 'all up' }}
+          {{ s.links.down || s.links.degraded ? [s.links.down ? `${s.links.down} down` : '', s.links.degraded ? `${s.links.degraded} degraded` : ''].filter(Boolean).join(', ') : 'all up' }}
         </p>
       </RouterLink>
       <RouterLink :to="{ name: 'problems' }" class="card block p-4 hover:border-slate-300 dark:hover:border-slate-700">
@@ -61,13 +61,13 @@ const nodes = computed(() => [...(s.value?.node_list ?? [])].sort((a, b) => Numb
 
     <div class="mt-4 grid items-start gap-4 xl:grid-cols-[2fr_1fr]">
       <div class="space-y-4">
-        <TrafficChart v-if="traffic.state.data" title="Traffic of this node's VPN clients, 48 hours" :buckets="traffic.state.data.hours" />
+        <TrafficChart v-if="traffic.state.data" title="Traffic, 48 h" :buckets="traffic.state.data.hours" />
         <p v-else-if="traffic.state.error" class="card p-4 text-sm text-red-700 dark:text-red-300">{{ traffic.state.error }}</p>
 
         <section v-if="top.length" class="card overflow-hidden">
           <div class="flex items-center justify-between p-4 pb-2">
-            <h2 class="text-sm font-semibold">Needs a look</h2>
-            <RouterLink :to="{ name: 'problems' }" class="text-xs text-slate-500 hover:underline">all {{ s.problems.length }}</RouterLink>
+            <h2 class="text-sm font-semibold">Problems</h2>
+            <RouterLink :to="{ name: 'problems' }" class="text-xs text-slate-500 hover:underline">All {{ s.problems.length }}</RouterLink>
           </div>
           <ul class="divide-y divide-slate-200 dark:divide-slate-800">
             <li v-for="(p, i) in top" :key="i" class="flex items-start gap-3 px-4 py-2.5">
@@ -98,7 +98,7 @@ const nodes = computed(() => [...(s.value?.node_list ?? [])].sort((a, b) => Numb
         </section>
 
         <section v-if="s.pools.length" class="card p-4">
-          <h2 class="mb-3 text-sm font-semibold">Address pools</h2>
+          <h2 class="mb-3 text-sm font-semibold">Pools</h2>
           <ul class="space-y-3">
             <li v-for="p in s.pools" :key="p.prefix" class="!bg-transparent text-sm">
               <div class="flex justify-between gap-2">

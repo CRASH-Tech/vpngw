@@ -21,8 +21,8 @@ const busy = ref(false)
 
 const tabs = computed(() => [
   { id: 'edit', title: 'Config' },
-  { id: 'diff', title: 'Difference from generated', count: c.value ? c.value.diff.filter((l) => l.op !== ' ').length : undefined },
-  ...(c.value?.stale ? [{ id: 'since', title: 'Generated since the edit', count: c.value.base_diff.filter((l) => l.op !== ' ').length }] : []),
+  { id: 'diff', title: 'Diff', hint: 'Difference from the generated one', count: c.value ? c.value.diff.filter((l) => l.op !== ' ').length : undefined },
+  ...(c.value?.stale ? [{ id: 'since', title: 'Changed since', hint: 'The generated config when the edit was saved (−) and now (+)', count: c.value.base_diff.filter((l) => l.op !== ' ').length }] : []),
   { id: 'generated', title: 'Generated' },
 ])
 const { active } = useTab(() => tabs.value.map((t) => t.id))
@@ -92,17 +92,18 @@ onBeforeRouteLeave(() => !edited.value || confirmAction({ title: 'Leave without 
 </script>
 
 <template>
-  <PageHeader :title="name" :subtitle="c ? `${proto(c.backend)} · ${c.path}` : undefined">
+  <PageHeader :title="name">
     <template #chips>
       <template v-if="c">
+        <StateChip :title="c.path">{{ proto(c.backend) }}</StateChip>
         <StateChip v-if="c.overridden" state="warn"><span :title="utc(c.updated_at)">edited by {{ c.updated_by }} {{ ago(c.updated_at) }}</span></StateChip>
         <StateChip v-else state="ok">generated</StateChip>
-        <StateChip v-if="c.stale" state="bad">older than generated</StateChip>
-        <StateChip v-if="c.secret">holds secrets</StateChip>
+        <StateChip v-if="c.stale" state="bad" title="Older than the generated one">stale</StateChip>
+        <StateChip v-if="c.secret">secrets</StateChip>
       </template>
     </template>
     <template #actions>
-      <RouterLink :to="{ name: 'settings', query: { tab: 'advanced' } }" class="btn-secondary">All configs</RouterLink>
+      <RouterLink :to="{ name: 'settings', query: { tab: 'advanced' } }" class="btn-secondary">Configs</RouterLink>
     </template>
   </PageHeader>
 
@@ -111,10 +112,10 @@ onBeforeRouteLeave(() => !edited.value || confirmAction({ title: 'Leave without 
   <template v-if="c">
     <p v-if="c.error" class="card mb-4 p-4 text-sm text-red-700 dark:text-red-300">{{ c.error }}</p>
     <p v-if="c.overridden" class="mb-4 rounded-md bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-900/30 dark:text-amber-100">
-      Edited by hand: changes of the settings do not reach this config until it is put back to generated.
+      <span title="Changes of the settings do not reach it until it is put back to generated">Edited by hand.</span>
       <template v-if="c.stale">
-        The generated config has changed since the edit (a setting or a new version): see <em>Generated since the edit</em>, then bring the change into the edit, keep the edit as it is, or go back to generated.
-        <button type="button" class="btn-secondary ml-1 mt-2" :disabled="busy" @click="keepOverride">Keep the edit as it is</button>
+        <span title="A setting or a new version changed it: bring the change into the edit, keep the edit, or go back to generated"> The generated one changed since.</span>
+        <button type="button" class="btn-secondary ml-1" :disabled="busy" @click="keepOverride">Keep the edit</button>
       </template>
     </p>
     <TabBar :tabs="tabs" />
@@ -123,18 +124,17 @@ onBeforeRouteLeave(() => !edited.value || confirmAction({ title: 'Leave without 
       <textarea v-model="text" class="input code min-h-[60vh] resize-y whitespace-pre" spellcheck="false" wrap="off" aria-label="Config" />
       <div class="mt-3 flex flex-wrap items-center gap-2">
         <button type="button" class="btn-primary" :disabled="busy || !edited" @click="save">Save and restart</button>
-        <button v-if="edited" type="button" class="btn-secondary" @click="text = c.effective">Undo the edit</button>
+        <button v-if="edited" type="button" class="btn-secondary" @click="text = c.effective">Undo</button>
         <button v-if="c.overridden" type="button" class="btn-danger ml-auto" :disabled="busy" @click="resetToGenerated">Back to generated</button>
       </div>
     </section>
 
     <section v-else-if="active === 'diff'" class="card overflow-x-auto p-3">
-      <p v-if="!c.diff.length" class="p-3 text-sm text-slate-500">The daemon runs with the generated config.</p>
+      <p v-if="!c.diff.length" class="p-3 text-sm text-slate-500">Same as generated.</p>
       <pre v-else class="code"><template v-for="(h, i) in hunks" :key="i"><span v-if="'fold' in h" class="block text-slate-400 select-none">⋯ {{ h.fold }} equal lines</span><span v-else class="block" :class="h.op === '+' ? 'bg-emerald-100 text-emerald-900 dark:bg-emerald-900/40 dark:text-emerald-100' : h.op === '-' ? 'bg-red-100 text-red-900 dark:bg-red-900/40 dark:text-red-100' : ''">{{ h.op }} {{ h.text }}</span></template></pre>
     </section>
 
     <section v-else-if="active === 'since'" class="card overflow-x-auto p-3">
-      <p class="mb-2 text-xs text-slate-500">The generated config when the edit was saved (−) and now (+).</p>
       <pre class="code"><template v-for="(h, i) in sinceHunks" :key="i"><span v-if="'fold' in h" class="block text-slate-400 select-none">⋯ {{ h.fold }} equal lines</span><span v-else class="block" :class="h.op === '+' ? 'bg-emerald-100 text-emerald-900 dark:bg-emerald-900/40 dark:text-emerald-100' : h.op === '-' ? 'bg-red-100 text-red-900 dark:bg-red-900/40 dark:text-red-100' : ''">{{ h.op }} {{ h.text }}</span></template></pre>
     </section>
 

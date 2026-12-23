@@ -3,9 +3,10 @@ import { computed } from 'vue'
 import type { Setting } from '@/api/gateway'
 import { origin } from '@/lib/settings'
 
-// One setting of the Settings form: its title, the input for its kind, the
-// help, and in small print the variable, where the value comes from and
-// whether it needs a restart. A value set in the environment is read-only.
+// One setting of the Settings form: its title (the help is its tooltip), the
+// input for its kind, and in small print the variable, where the value comes
+// from and whether it needs a restart. A value set in the environment is
+// read-only.
 const props = defineProps<{ s: Setting; error?: string; reset: boolean; highlight?: boolean }>()
 const value = defineModel<string>({ required: true })
 const emit = defineEmits<{ reset: [on: boolean] }>()
@@ -26,7 +27,7 @@ const placeholder = computed(() => {
 <template>
   <div :id="id" class="grid gap-x-6 gap-y-1 px-4 py-3 md:grid-cols-[minmax(12rem,1fr)_2fr]" :class="highlight ? 'bg-amber-50 dark:bg-amber-900/20' : ''">
     <div class="min-w-0">
-      <label :for="id + '-input'" class="text-sm font-medium">{{ s.title }}<span v-if="s.required" class="text-red-600 dark:text-red-400"> *</span></label>
+      <label :for="id + '-input'" class="text-sm font-medium" :class="s.help ? 'cursor-help underline decoration-slate-400 decoration-dotted underline-offset-4' : ''" :title="s.help">{{ s.title }}<span v-if="s.required" class="text-red-600 dark:text-red-400"> *</span></label>
       <p class="mt-0.5 flex flex-wrap items-center gap-1 text-[11px] text-slate-500">
         <span class="font-mono">{{ s.key }}</span>
         <span class="chip !py-0 text-[10px]" :class="fixed ? '!bg-sky-100 dark:!bg-sky-900/40' : s.origin === 'panel' ? '!bg-violet-100 dark:!bg-violet-900/40' : s.origin === 'auto' ? '!bg-emerald-100 dark:!bg-emerald-900/40' : ''" :title="s.file ? `${s.key}_FILE=${s.file}` : undefined">{{ origin(s) }}</span>
@@ -60,16 +61,15 @@ const placeholder = computed(() => {
           {{ reset ? 'Keep' : 'Default' }}
         </button>
       </div>
-      <p v-if="reset" class="text-xs text-violet-700 dark:text-violet-300">Goes back to the default{{ s.default && s.kind !== 'secret' ? ` (${s.default})` : '' }} when saved.</p>
-      <p v-else-if="changed" class="text-xs text-sky-700 dark:text-sky-300">Changed: saved with the others.</p>
+      <p v-if="reset" class="text-xs text-violet-700 dark:text-violet-300">Default on save{{ s.default && s.kind !== 'secret' ? `: ${s.default}` : '' }}</p>
+      <p v-else-if="changed" class="text-xs text-sky-700 dark:text-sky-300">Changed</p>
       <p v-if="error" class="text-xs text-red-700 dark:text-red-300">{{ error }}</p>
       <p v-else-if="s.problem" class="text-xs text-red-700 dark:text-red-300">{{ s.problem }}</p>
-      <p v-if="fixed && s.panel !== undefined" class="text-xs text-amber-700 dark:text-amber-300">
-        The panel has <span class="font-mono">{{ s.panel || '(empty)' }}</span> for it, but the {{ s.origin === 'file' ? 'file' : 'environment' }} wins.
+      <p v-if="fixed && s.panel !== undefined" class="text-xs text-amber-700 dark:text-amber-300" :title="`The ${s.origin === 'file' ? 'file' : 'environment'} wins`">
+        Panel: <span class="font-mono">{{ s.panel || '(empty)' }}</span>, not used
       </p>
-      <p v-if="s.file" class="text-xs text-slate-500">From <span class="font-mono">{{ s.file }}</span> ({{ s.key }}_FILE).</p>
-      <p v-if="s.auto && !changed" class="text-xs text-emerald-700 dark:text-emerald-300">In use: <span class="font-mono wrap-anywhere">{{ s.auto }}</span>. Set a value only to override it.</p>
-      <p v-if="s.help" class="text-xs text-slate-500">{{ s.help }}</p>
+      <p v-if="s.file" class="text-xs text-slate-500" :title="`${s.key}_FILE`">From <span class="font-mono">{{ s.file }}</span></p>
+      <p v-if="s.auto && !changed" class="text-xs text-emerald-700 dark:text-emerald-300" title="Set a value only to override it">In use: <span class="font-mono wrap-anywhere">{{ s.auto }}</span></p>
     </div>
   </div>
 </template>

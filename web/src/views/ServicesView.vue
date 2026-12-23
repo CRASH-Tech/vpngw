@@ -39,7 +39,7 @@ const sevClass = (sev: string) => (sev === 'error' ? 'bg-red-50 text-red-800 dar
 </script>
 
 <template>
-  <PageHeader title="Services" subtitle="VPN daemons, the identity provider, the database and the certificate of this node">
+  <PageHeader title="Services">
     <template #chips>
       <template v-if="s">
         <StateChip v-if="s.processes.length" :state="down ? 'bad' : 'ok'">{{ down ? `${down} down` : 'all running' }}</StateChip>
@@ -56,14 +56,14 @@ const sevClass = (sev: string) => (sev === 'error' ? 'bg-red-50 text-red-800 dar
         <b>{{ p.title }}</b><span v-if="p.detail"> — {{ p.detail }}</span>
       </li>
     </ul>
-    <p v-if="!s.vpn" class="card mb-4 p-4 text-sm">
-      Mesh only: OIDC_ISSUER is not set, so AnyConnect, OpenVPN and IKEv2 are off. Set the identity provider in
-      <RouterLink :to="{ name: 'settings', query: { tab: 'idp' } }" class="underline">Settings</RouterLink> and restart the gateway to give users VPN.
+    <p v-if="!s.vpn" class="card mb-4 p-4 text-sm" title="AnyConnect, OpenVPN and IKEv2 are off until an identity provider is set and the gateway restarted">
+      Mesh only: no OIDC_ISSUER.
+      <RouterLink :to="{ name: 'settings', query: { tab: 'idp' } }" class="ml-1 underline">Settings</RouterLink>
     </p>
 
     <section v-if="s.processes.length" class="card mb-4 overflow-x-auto">
-      <h2 class="p-4 pb-2 text-sm font-semibold">VPN daemons</h2>
-      <table class="data-table">
+      <h2 class="p-4 pb-2 text-sm font-semibold">Daemons</h2>
+      <table class="data-table hidden md:table">
         <thead>
           <tr>
             <th>Daemon</th>
@@ -92,10 +92,23 @@ const sevClass = (sev: string) => (sev === 'error' ? 'bg-red-50 text-red-800 dar
           </tr>
         </tbody>
       </table>
+      <div class="space-y-2 px-4 md:hidden">
+        <div v-for="p in s.processes" :key="p.name" class="rounded-lg border border-slate-200 p-3 text-sm dark:border-slate-800">
+          <p class="flex flex-wrap items-center gap-1.5">
+            <span class="font-mono text-xs font-medium">{{ p.name }}</span>
+            <StateChip :state="p.running ? 'ok' : 'bad'">{{ p.running ? 'running' : 'down' }}</StateChip>
+            <button type="button" class="btn-secondary ml-auto !px-2 !py-1 !text-xs" @click="restart(p.name)">Restart</button>
+          </p>
+          <p class="mt-1 text-xs text-slate-500">
+            {{ p.since ? `up ${duration(Date.now() - Date.parse(p.since))}` : '' }}{{ p.restarts ? ` · ${plural(p.restarts, 'restart')}` : '' }}
+          </p>
+          <p v-if="p.last_exit" class="mt-1 text-xs wrap-anywhere text-slate-500">{{ p.last_exit }}</p>
+        </div>
+      </div>
       <div class="space-y-1 p-4 pt-2">
         <details v-for="p in s.processes" :key="p.name" class="rounded-md border border-slate-200 dark:border-slate-800">
-          <summary class="cursor-pointer px-3 py-2 text-sm">
-            Recent output of <span class="font-mono text-xs">{{ p.name }}</span>
+          <summary class="cursor-pointer px-3 py-2 text-sm" title="Recent output">
+            <span class="font-mono text-xs">{{ p.name }}</span>
             <span class="text-xs text-slate-500"> · {{ plural(p.output.length, 'line') }}</span>
           </summary>
           <pre class="code max-h-96 overflow-auto border-t border-slate-200 p-3 dark:border-slate-800">{{ p.output.join('\n') || 'Nothing yet.' }}</pre>
@@ -113,7 +126,7 @@ const sevClass = (sev: string) => (sev === 'error' ? 'bg-red-50 text-red-800 dar
           <dl class="grid grid-cols-[8rem_1fr] gap-x-3 gap-y-2 text-sm">
             <dt class="text-slate-500">Issuer</dt>
             <dd class="font-mono text-xs wrap-anywhere">{{ s.idp.issuer }}</dd>
-            <dt class="text-slate-500">Last good check</dt>
+            <dt class="text-slate-500" title="Last good check">Checked</dt>
             <dd :title="utc(s.idp.last_ok)">{{ ago(s.idp.last_ok) || 'never' }}</dd>
             <template v-if="s.idp.error">
               <dt class="text-slate-500">Error</dt>
@@ -153,37 +166,33 @@ const sevClass = (sev: string) => (sev === 'error' ? 'bg-red-50 text-red-800 dar
             <dd class="text-red-700 dark:text-red-300">{{ cert.error }}</dd>
           </template>
           <template v-if="s.vpn">
-            <dt class="text-slate-500">VPN addresses</dt>
+            <dt class="text-slate-500" title="VPN_HOSTNAME and VPN_ENDPOINTS">VPN addresses</dt>
             <dd class="space-y-1">
               <p v-for="e in s.endpoints" :key="e.host" class="flex flex-wrap items-center gap-2">
                 <span class="font-mono text-xs">{{ e.host }}</span>
                 <span v-if="e.label" class="text-xs text-slate-500">{{ e.label }}</span>
                 <StateChip v-if="uncovered.has(e.host)" state="warn">not covered</StateChip>
               </p>
-              <p class="text-xs text-slate-500">VPN_HOSTNAME and VPN_ENDPOINTS</p>
             </dd>
           </template>
         </dl>
         <p v-if="cert.uncovered.length" class="mt-3 rounded-md bg-amber-50 p-2 text-xs text-amber-800 dark:bg-amber-900/30 dark:text-amber-200">
-          Not covered by the certificate: {{ cert.uncovered.join(', ') }}. AnyConnect and IKEv2 clients cannot use these addresses (OpenVPN can).
+          Not covered: {{ cert.uncovered.join(', ') }}. AnyConnect and IKEv2 cannot use them.
         </p>
         <details class="mt-4">
-          <summary class="cursor-pointer text-sm font-medium">Upload a certificate</summary>
+          <summary class="cursor-pointer text-sm font-medium">Upload</summary>
           <form class="mt-3 space-y-3" @submit.prevent="install">
             <label class="field">
-              <span class="font-medium">Certificate chain (PEM)</span>
+              <span class="font-medium" title="PEM, the whole chain">Certificate</span>
               <textarea v-model="upload.cert" class="input code h-24" spellcheck="false" :disabled="!!upload.certFile" placeholder="-----BEGIN CERTIFICATE-----" />
               <input type="file" accept=".pem,.crt,.cer" class="text-xs" @change="pick($event, 'certFile')" />
             </label>
             <label class="field">
-              <span class="font-medium">Private key (PEM)</span>
+              <span class="font-medium" title="PEM">Private key</span>
               <textarea v-model="upload.key" class="input code h-24" spellcheck="false" :disabled="!!upload.keyFile" placeholder="-----BEGIN PRIVATE KEY-----" />
               <input type="file" accept=".pem,.key" class="text-xs" @change="pick($event, 'keyFile')" />
             </label>
-            <button type="submit" class="btn-primary" :disabled="uploading || !(upload.certFile || upload.cert.trim()) || !(upload.keyFile || upload.key.trim())">Install</button>
-            <p class="text-xs text-slate-500">
-              It replaces <span class="font-mono">{{ cert.file }}</span>; every service reloads it without dropping sessions. Replacing that file on disk does the same.
-            </p>
+            <button type="submit" class="btn-primary" :title="`Replaces ${cert.file}; every service reloads it without dropping sessions`" :disabled="uploading || !(upload.certFile || upload.cert.trim()) || !(upload.keyFile || upload.key.trim())">Install</button>
           </form>
         </details>
       </section>

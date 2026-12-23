@@ -28,11 +28,10 @@ const q = ref(String(route.query.q ?? ''))
 const configs = ref<ConfigFile[] | null>(null)
 
 const tabs = computed(() => [
-  ...(data.value?.sections ?? []).map((s) => ({ id: s.id, title: s.title, count: problemsIn(s.id) || undefined })),
-  { id: 'advanced', title: 'Advanced' },
+  ...(data.value?.sections ?? []).map((s) => ({ id: s.id, title: s.title, hint: s.about, count: problemsIn(s.id) || undefined })),
+  { id: 'advanced', title: 'Advanced', hint: 'Daemon configs, metrics, export' },
 ])
 const { active, open } = useTab(() => tabs.value.map((t) => t.id))
-const section = computed(() => data.value?.sections.find((s) => s.id === active.value))
 const problemsIn = (id: string) => (data.value?.settings ?? []).filter((s) => s.section === id && s.problem).length
 
 async function load() {
@@ -153,12 +152,12 @@ async function showMetricsURL() {
 </script>
 
 <template>
-  <PageHeader title="Settings" subtitle="Settings of this node by meaning; the variable name in small print. A value set in the environment wins and is read-only here.">
+  <PageHeader title="Settings">
     <template #chips>
       <StateChip v-if="data?.pending.length" state="warn">restart needed</StateChip>
     </template>
     <template #actions>
-      <input v-model="q" class="input w-64" placeholder="Find a setting" aria-label="Find a setting" />
+      <input v-model="q" class="input w-56" placeholder="Find" aria-label="Find a setting" />
     </template>
   </PageHeader>
 
@@ -166,19 +165,18 @@ async function showMetricsURL() {
   <p v-if="!data && !error" class="text-sm text-slate-500">Loading…</p>
   <template v-if="data">
     <div v-if="data.pending.length" class="mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-900/30 dark:text-amber-100">
-      <span class="min-w-0 flex-1">
-        Saved, waiting for a restart of the gateway:
+      <span class="min-w-0 flex-1" title="Saved, they take effect after the gateway restarts">
+        Waiting for a restart:
         <button v-for="k in data.pending" :key="k" type="button" class="mr-1 font-mono text-xs underline" @click="router.replace({ query: { key: k } })">{{ k }}</button>
       </span>
-      <button v-if="data.can_restart" type="button" class="btn-danger" @click="restart">Restart the gateway</button>
-      <span v-else class="text-xs">Restart its container to apply them.</span>
+      <button v-if="data.can_restart" type="button" class="btn-danger" @click="restart">Restart</button>
+      <span v-else class="text-xs">Restart the container.</span>
     </div>
 
     <TabBar v-if="!q.trim()" :tabs="tabs" />
-    <p v-else class="mb-3 text-sm text-slate-500">{{ shown.length }} settings found in every section.</p>
+    <p v-else class="mb-3 text-sm text-slate-500">{{ shown.length }} found</p>
 
     <template v-if="active !== 'advanced' || q.trim()">
-      <p v-if="section && !q.trim()" class="mb-3 text-sm text-slate-500">{{ section.about }}</p>
       <section class="card divide-y divide-slate-200 overflow-hidden dark:divide-slate-800">
         <template v-for="(s, i) in shown" :key="s.key">
           <h3 v-if="q.trim() && (i === 0 || shown[i - 1].section !== s.section)" class="row-head bg-slate-50 px-4 py-2 text-xs font-semibold tracking-wide text-slate-500 uppercase dark:bg-slate-800/60">
@@ -191,15 +189,12 @@ async function showMetricsURL() {
     </template>
 
     <template v-else>
-      <p class="mb-3 text-sm text-slate-500">
-        The daemons' configs are generated from the settings. An edited config replaces the generated one until it is put back; settings then no longer change it.
-      </p>
       <p v-if="!configs" class="text-sm text-slate-500">Loading…</p>
       <section v-else class="card overflow-x-auto">
         <table class="data-table">
           <thead>
             <tr>
-              <th>Config</th>
+              <th title="Generated from the settings. An edited config replaces the generated one until it is put back; settings then no longer change it">Config</th>
               <th>Daemon</th>
               <th>Path</th>
               <th>State</th>
@@ -209,42 +204,43 @@ async function showMetricsURL() {
             <tr v-for="c in configs" :key="c.name">
               <td>
                 <RouterLink :to="{ name: 'config', params: { name: c.name } }" class="font-mono text-xs hover:underline">{{ c.name }}</RouterLink>
-                <span v-if="c.secret" class="chip ml-2 text-[10px]">holds secrets</span>
+                <span v-if="c.secret" class="chip ml-2 text-[10px]">secrets</span>
               </td>
               <td>{{ proto(c.backend) }}</td>
               <td class="font-mono text-xs text-slate-500">{{ c.path }}</td>
               <td>
                 <StateChip v-if="c.overridden" state="warn"><span :title="utc(c.updated_at)">edited by {{ c.updated_by }} {{ ago(c.updated_at) }}</span></StateChip>
                 <StateChip v-else state="ok">generated</StateChip>
-                <StateChip v-if="c.stale" state="bad" class="ml-1">older than generated</StateChip>
+                <StateChip v-if="c.stale" state="bad" class="ml-1" title="Older than the generated one">stale</StateChip>
               </td>
             </tr>
             <tr v-if="!configs.length">
-              <td colspan="4" class="py-8 text-center text-slate-500">No daemon runs here (user VPN is off).</td>
+              <td colspan="4" class="py-8 text-center text-slate-500" title="User VPN is off">None.</td>
             </tr>
           </tbody>
         </table>
       </section>
 
       <section class="card mt-4 p-4">
-        <h3 class="mb-1 text-sm font-semibold">Metrics</h3>
-        <p class="mb-3 text-sm text-slate-500">
-          Prometheus reads <span class="font-mono">/metrics</span> with the token in the URL (in a scrape config: <span class="font-mono">params: {token: [...]}</span>);
-          any other request gets 404 and counts towards the block of its address. The token is generated unless
-          <span class="font-mono">METRICS_TOKEN</span> sets it. A proxy in front of the portal may log URLs, token included.
-        </p>
+        <h3
+          class="mb-3 text-sm font-semibold"
+          title="Prometheus reads /metrics with the token in the URL (scrape config: params: {token: [...]}); other requests get 404 and count towards a block. METRICS_TOKEN sets the token, else it is generated. A proxy may log URLs, token included"
+        >
+          Metrics
+        </h3>
         <div class="flex flex-wrap items-center gap-2">
-          <button v-if="!metricsURL" type="button" class="btn-secondary" @click="showMetricsURL">Show the URL</button>
+          <button v-if="!metricsURL" type="button" class="btn-secondary" @click="showMetricsURL">Show URL</button>
           <input v-else class="input min-w-0 flex-1 font-mono" readonly :value="metricsURL" @focus="($event.target as HTMLInputElement).select()" />
         </div>
       </section>
 
       <section class="card mt-4 p-4">
-        <h3 class="mb-1 text-sm font-semibold">Export</h3>
-        <p class="mb-3 text-sm text-slate-500">
-          This node's settings as a <span class="font-mono">.env</span> for a declarative deployment (compose <span class="font-mono">env_file</span>, a Kubernetes Secret):
-          every value that is not the default, the node key and the neighbours as <span class="font-mono">TUNNEL_PEER_*</span>. Automatic values stay comments. The export is journalled.
-        </p>
+        <h3
+          class="mb-3 text-sm font-semibold"
+          title="This node's settings as a .env (compose env_file, a Kubernetes Secret): every value not the default, the node key, the neighbours as TUNNEL_PEER_*; automatic values as comments. Journalled"
+        >
+          Export .env
+        </h3>
         <div class="flex flex-wrap gap-2">
           <button type="button" class="btn-secondary" @click="exportEnv(false)">Without secrets</button>
           <button type="button" class="btn-danger" @click="exportEnv(true)">With secrets…</button>

@@ -115,7 +115,7 @@ const left = (t?: string) => (t ? duration(Date.parse(t) - Date.now()) : '')
 </script>
 
 <template>
-  <PageHeader :title="name" :subtitle="u ? [u.full_name, u.email].filter(Boolean).join(' · ') : undefined">
+  <PageHeader :title="name">
     <template #chips>
       <template v-if="u">
         <StateChip v-if="u.live.length" state="ok">online</StateChip>
@@ -138,7 +138,14 @@ const left = (t?: string) => (t ? duration(Date.parse(t) - Date.now()) : '')
   </p>
   <p v-if="!u && !error" class="text-sm text-slate-500">Loading…</p>
   <template v-if="u">
-    <dl class="card mb-4 grid grid-cols-2 gap-x-4 gap-y-3 p-4 text-sm sm:grid-cols-3 lg:grid-cols-6">
+    <dl class="card mb-4 grid grid-cols-2 gap-x-4 gap-y-3 p-4 text-sm sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-8">
+      <div v-if="u.full_name || u.email" class="col-span-2 sm:col-span-3 lg:col-span-2">
+        <dt class="text-xs text-slate-500">Name</dt>
+        <dd class="min-w-0 wrap-anywhere">
+          {{ u.full_name }}
+          <a v-if="u.email" :href="`mailto:${u.email}`" class="block text-xs text-slate-500 hover:underline">{{ u.email }}</a>
+        </dd>
+      </div>
       <div class="col-span-2 sm:col-span-3 lg:col-span-2">
         <dt class="text-xs text-slate-500">Groups</dt>
         <dd class="mt-0.5 flex flex-wrap gap-1">

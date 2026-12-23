@@ -17,7 +17,7 @@ const bars = computed(() => {
     const hin = ((H - 10) * b.in) / peak.value
     const hout = ((H - 10) * b.out) / peak.value
     const label = props.days ? when(b.ts).slice(0, 10) : when(b.ts)
-    return { x: i * w, w: w * 0.42, hin, hout, label: `${label}: received ${bytes(b.in)}, sent ${bytes(b.out)}` }
+    return { x: i * w, w: w * 0.42, hin, hout, label: `${label}: ↓${bytes(b.out)} ↑${bytes(b.in)}` }
   })
 })
 </script>
@@ -27,8 +27,8 @@ const bars = computed(() => {
     <div class="mb-2 flex flex-wrap items-baseline justify-between gap-2">
       <h2 class="text-sm font-semibold">{{ title }}</h2>
       <p class="flex gap-3 text-xs text-slate-500">
-        <span class="inline-flex items-center gap-1"><i class="inline-block h-2 w-2 rounded-sm bg-sky-500" />received {{ bytes(total[0]) }}</span>
-        <span class="inline-flex items-center gap-1"><i class="inline-block h-2 w-2 rounded-sm bg-violet-500" />sent {{ bytes(total[1]) }}</span>
+        <span class="inline-flex items-center gap-1" title="To the clients"><i class="inline-block h-2 w-2 rounded-sm bg-violet-500" />↓{{ bytes(total[1]) }}</span>
+        <span class="inline-flex items-center gap-1" title="From the clients"><i class="inline-block h-2 w-2 rounded-sm bg-sky-500" />↑{{ bytes(total[0]) }}</span>
       </p>
     </div>
     <svg :viewBox="`0 0 ${W} ${H}`" preserveAspectRatio="none" class="h-36 w-full" role="img" :aria-label="title">

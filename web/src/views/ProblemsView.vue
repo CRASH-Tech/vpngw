@@ -22,14 +22,14 @@ const pageOf = (page: string) => navItems.find((i) => i.route === page)
 </script>
 
 <template>
-  <PageHeader title="Problems" subtitle="What needs a look on this node and its links">
+  <PageHeader title="Problems">
     <template #chips>
       <StateChip v-if="summary.data" :state="errors.length ? 'bad' : warnings.length ? 'warn' : 'ok'">{{ all.length ? `${all.length} open` : 'none' }}</StateChip>
     </template>
   </PageHeader>
   <TabBar :tabs="tabs" />
   <p v-if="!summary.data" class="text-sm text-slate-500">Loading…</p>
-  <div v-else-if="!shown.length" class="card p-8 text-center text-sm text-slate-500">Nothing to look at.</div>
+  <div v-else-if="!shown.length" class="card p-8 text-center text-sm text-slate-500">None.</div>
   <ul v-else class="card divide-y divide-slate-200 overflow-hidden dark:divide-slate-800">
     <li v-for="(p, i) in shown" :key="i" class="flex items-start gap-3 px-4 py-3">
       <span class="mt-1.5 h-2 w-2 shrink-0 rounded-full" :class="p.severity === 'error' ? 'bg-red-600' : 'bg-amber-500'" />
