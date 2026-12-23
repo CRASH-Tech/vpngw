@@ -40,8 +40,8 @@ const sort = useSort(
     traffic: (r) => r.in + r.out,
   },
   'since',
-  false,
-  ['traffic'],
+  true,
+  ['since', 'traffic'],
 )
 const heads = [
   { title: 'Login', col: 'login' },
@@ -125,7 +125,7 @@ const label = 'text-slate-500 md:hidden'
           <span class="block font-mono text-xs text-slate-500" title="Received / sent">↓{{ bytes(r.in) }} ↑{{ bytes(r.out) }}</span>
         </span>
       </div>
-      <div class="flex justify-end md:px-3 md:py-2.5">
+      <div class="flex items-start justify-end md:px-3 md:py-2.5">
         <button v-if="r.here" type="button" class="btn-secondary !p-1" :aria-label="`Disconnect ${r.addr}`" title="Disconnect" @click="emit('disconnect', r)"><Icon name="close" class="!h-4 !w-4" /></button>
       </div>
     </div>
