@@ -294,8 +294,9 @@ func (b *Backend) loadConn(name string, p *policy.Profile) error {
 		ts = nil
 		// Clients reject IKE messages with too many traffic selectors
 		// (strongSwan: about 10 kB, roughly 600); the firewall enforces the
-		// exact networks.
-		allow, widened := policy.Widen(p.Allow, config.IKEv2RouteLimit)
+		// exact networks. Never over a network the user excluded:
+		// Authorize refuses a login whose selectors do not fit.
+		allow, widened, _ := config.IKEv2Selectors(p)
 		if widened {
 			slog.Warn("IKEv2 traffic selector limit exceeded, networks widened", "profile", p.ID, "networks", len(p.Allow), "limit", len(allow))
 		}

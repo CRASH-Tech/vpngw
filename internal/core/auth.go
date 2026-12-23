@@ -177,6 +177,11 @@ func (c *Core) Authorize(cr Credentials, p *Principal) (*Session, error) {
 	for _, w := range prof.Warnings {
 		slog.Warn("route profile warning", "user", p.Username, "profile", prof.ID, "warning", w)
 	}
+	if cr.Protocol == config.AnyConnect || cr.Protocol == config.IKEv2 {
+		if !config.FitsAnyConnectIKEv2(prof) {
+			return nil, deny("%s", config.TooManyExclusions)
+		}
+	}
 	if limit := c.Cfg.Int("SESSION_LIMIT"); limit > 0 {
 		if n := c.countSessions(p); n >= limit {
 			return nil, deny("session limit reached (%d of %d)", n, limit)

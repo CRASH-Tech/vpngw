@@ -4,10 +4,31 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"strings"
 
+	"vpngw/internal/config"
 	"vpngw/internal/policy"
 )
+
+// selectors are the networks an IKEv2 client of p routes into the tunnel:
+// the server's traffic selectors (nil: everything, a full tunnel).
+func selectors(p *policy.Profile) []netip.Prefix {
+	if p == nil || p.FullTunnel {
+		return nil
+	}
+	ts, _, _ := config.IKEv2Selectors(p)
+	return ts
+}
+
+// outside is what an internet login sends outside the VPN: the networks
+// the user (or the group's "!") excluded.
+func outside(p *policy.Profile) []netip.Prefix {
+	if p == nil || !p.Internet || p.FullTunnel {
+		return nil
+	}
+	return policy.Subtract([]netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}, p.Allow)
+}
 
 // uuidFrom returns a deterministic UUID for stable profile identifiers.
 func uuidFrom(parts ...string) string {
@@ -66,8 +87,12 @@ func MobileConfig(host, remoteID, login string, p *policy.Profile) []byte {
 					<key>DiffieHellmanGroup</key><integer>20</integer>
 					<key>LifeTimeInMinutes</key><integer>1440</integer>
 				</dict>`
+	// IncludeAllNetworks sends everything into the tunnel, excluded
+	// networks too: only for a full tunnel (an excluded network with its
+	// own DNS is never one). Otherwise the device routes the server's
+	// traffic selectors.
 	includeAll := "<false/>"
-	if p != nil && p.FullTunnel {
+	if p != nil && p.FullTunnel && !p.OwnDNS {
 		includeAll = "<true/>"
 	}
 	return []byte(fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
@@ -118,10 +143,26 @@ func MobileConfig(host, remoteID, login string, p *policy.Profile) []byte {
 `, xmlEscape(name), id, vpnID, xmlEscape(login), xmlEscape(host), sa, includeAll, boolInt(p != nil && p.FullTunnel), xmlEscape(remoteID), appleDNS(p)))
 }
 
-// appleDNS sends the profile's domains to the gateway's DNS server: with
-// a split tunnel Apple devices use VPN resolvers only for match domains.
+// appleDNS sends names to the gateway's DNS server: with a split tunnel
+// Apple devices use VPN resolvers only for match domains. An internet
+// login less some networks matches every name (the empty domain); the
+// match domains of another VPN, more specific, still go to its resolvers.
 func appleDNS(p *policy.Profile) string {
-	if p == nil || len(p.Domains) == 0 || len(p.DNS) == 0 || p.FullTunnel {
+	if p == nil || len(p.DNS) == 0 || p.FullTunnel {
+		return ""
+	}
+	var match []string
+	switch {
+	case p.Internet:
+		match = []string{""}
+	case len(p.Domains) > 0:
+		for _, d := range p.Domains {
+			if !strings.HasPrefix(d, "!") { // excluded names are answered normally
+				match = append(match, d)
+			}
+		}
+	}
+	if len(match) == 0 {
 		return ""
 	}
 	var b strings.Builder
@@ -130,10 +171,8 @@ func appleDNS(p *policy.Profile) string {
 		fmt.Fprintf(&b, "<string>%s</string>", a)
 	}
 	b.WriteString("</array>\n\t\t\t\t<key>SupplementalMatchDomains</key><array>")
-	for _, d := range p.Domains {
-		if !strings.HasPrefix(d, "!") { // excluded names are answered normally
-			fmt.Fprintf(&b, "<string>%s</string>", xmlEscape(d))
-		}
+	for _, d := range match {
+		fmt.Fprintf(&b, "<string>%s</string>", xmlEscape(d))
 	}
 	b.WriteString("</array>\n\t\t\t\t<key>SupplementalMatchDomainsNoSearch</key><integer>1</integer>\n\t\t\t</dict>")
 	return b.String()
@@ -157,15 +196,24 @@ func SSwan(host, remoteID, login string, p *policy.Profile) []byte {
 		"ike-proposal": "aes256gcm16-prfsha384-ecp384",
 		"esp-proposal": "aes256gcm16-ecp384",
 	}
-	if p != nil && !p.FullTunnel {
-		var nets []string
-		for _, r := range p.Routes() {
-			nets = append(nets, r.String())
-		}
-		prof["split-tunneling"] = map[string]any{"subnets": strings.Join(nets, " "), "block-ipv6": true}
+	// An internet login less some networks takes the server's selectors
+	// and excludes those networks explicitly; a split tunnel routes the
+	// selectors.
+	if ex := outside(p); len(ex) > 0 {
+		prof["split-tunneling"] = map[string]any{"excluded": prefixJoin(ex), "block-ipv6": true}
+	} else if ts := selectors(p); len(ts) > 0 {
+		prof["split-tunneling"] = map[string]any{"subnets": prefixJoin(ts), "block-ipv6": true}
 	}
 	b, _ := json.MarshalIndent(prof, "", "  ")
 	return b
+}
+
+func prefixJoin(ps []netip.Prefix) string {
+	s := make([]string, len(ps))
+	for i, p := range ps {
+		s[i] = p.String()
+	}
+	return strings.Join(s, " ")
 }
 
 // WindowsSetup wraps WindowsScript into a .cmd file that runs on a double
@@ -199,10 +247,20 @@ func WindowsScript(host, login string, p *policy.Profile) []byte {
 	b.WriteString("$eap = New-EapConfiguration\r\n")
 	fmt.Fprintf(&b, "Add-VpnConnection -Name $Name -ServerAddress $Server -TunnelType Ikev2 -AuthenticationMethod Eap -EapConfigXmlStream $eap.EapConfigXmlStream -EncryptionLevel Required -SplitTunneling:$%t -RememberCredential:$true -Force\r\n", !full)
 	b.WriteString(IPsecCommand(name) + "\r\n")
-	if !full && p != nil {
-		for _, r := range p.Routes() {
-			fmt.Fprintf(&b, "Add-VpnConnectionRoute -ConnectionName $Name -DestinationPrefix '%s'\r\n", r)
-		}
+	for _, r := range selectors(p) {
+		fmt.Fprintf(&b, "Add-VpnConnectionRoute -ConnectionName $Name -DestinationPrefix '%s'\r\n", r)
+	}
+	if len(outside(p)) > 0 && len(p.DNS) > 0 && !p.OwnDNS {
+		// Internet less some networks is a split tunnel to Windows, which
+		// then prefers the resolvers of the interface with the lowest
+		// metric: the VPN's first. Not when an excluded network has its
+		// own DNS (another VPN's adapter resolvers).
+		b.WriteString("$pbk = Join-Path $env:APPDATA 'Microsoft\\Network\\Connections\\Pbk\\rasphone.pbk'\r\n")
+		b.WriteString("if (Test-Path -LiteralPath $pbk) {\r\n")
+		b.WriteString("  $in = $false\r\n")
+		b.WriteString("  $lines = Get-Content -LiteralPath $pbk | ForEach-Object { if ($_ -match '^\\[(.*)\\]$') { $in = ($Matches[1] -eq $Name) }; if ($in -and $_ -match '^IpInterfaceMetric=') { 'IpInterfaceMetric=1' } else { $_ } }\r\n")
+		b.WriteString("  Set-Content -LiteralPath $pbk -Value $lines\r\n")
+		b.WriteString("}\r\n")
 	}
 	b.WriteString("Write-Host \"Connection '$Name' created. Connect with user name '$Login' and your VPN password.\"\r\n")
 	b.WriteString("Write-Host \"Re-run this script when the portal says your routes changed.\"\r\n")

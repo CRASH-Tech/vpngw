@@ -119,9 +119,9 @@ type Profile struct {
 	Allow []netip.Prefix `json:"allow"` // enforced by the firewall
 	// Gateway is vpnGateway as given: the internet leaves through the
 	// nearest of these nodes (or an interface or next hop of the host).
-	Gateway    string       `json:"gateway,omitempty"`
-	DNS        []netip.Addr `json:"dns,omitempty"`
-	Domain     string       `json:"domain,omitempty"`
+	Gateway string       `json:"gateway,omitempty"`
+	DNS     []netip.Addr `json:"dns,omitempty"`
+	Domain  string       `json:"domain,omitempty"`
 	// FullTunnel: the routes are exactly 0.0.0.0/0. Internet: the login
 	// has the internet (0.0.0.0/0 less some networks, such as a user's
 	// home): it gets the full-tunnel DNS either way.

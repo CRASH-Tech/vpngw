@@ -85,9 +85,9 @@ type Session struct {
 	RoutesWidened     bool // profile changed; new routes after reconnect
 	// Routed is the profile the client got its routes with (Profile can
 	// change during the session: firewall and DNS follow it at once).
-	Routed *policy.Profile
-	disconnecting     bool
-	disconnectReason  string
+	Routed           *policy.Profile
+	disconnecting    bool
+	disconnectReason string
 }
 
 // Snapshot returns a copy safe to read without the core lock.
@@ -240,6 +240,9 @@ func (c *Core) profileNotes(u *store.User, group string) (*policy.Profile, []pol
 	}
 	p, notes := p.WithRules(UserRules(u))
 	p, err = c.finish(p)
+	if err == nil && !config.FitsAnyConnectIKEv2(p) && (c.protocolEnabled(config.AnyConnect) || c.protocolEnabled(config.IKEv2)) {
+		notes = append(notes, policy.Note{Group: group, Text: config.TooManyExclusions})
+	}
 	return p, notes, err
 }
 

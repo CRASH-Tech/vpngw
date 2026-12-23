@@ -62,8 +62,15 @@ firewall does not let them through either.
   the same message; the other protocols work.
 - "Internet access" (the group has 0.0.0.0/0) becomes its own flag apart
   from "the routes are exactly 0.0.0.0/0": with exclusions the login still
-  gets the full-tunnel DNS, Windows IKEv2 `SplitTunneling` off plus its
-  routes, and so on.
+  gets the full-tunnel DNS, but to IKEv2 clients it is a split tunnel of
+  the complement (a full tunnel would send the exclusions in too):
+  Windows `SplitTunneling` on with the complement's routes and the VPN
+  interface's metric at 1, so that its DNS server comes first; Apple
+  `IncludeAllNetworks` and `OverridePrimary` off, every name (the empty
+  match domain) to the gateway's DNS server; strongSwan on Android the
+  server's selectors and the exclusions as `excluded`.
+- Split routes of AnyConnect and IKEv2 leave out 0.0.0.0/8 ("this
+  network"): openconnect takes a route to 0.0.0.0 for the default one.
 
 ### Excluded domains
 
@@ -211,15 +218,20 @@ master.
   inside the login's networks gets a pool address translated to its
   real one, reached through the mesh like the network itself.
 
-### R3 — Protocols
+### R3 — Protocols (done)
 
-- OpenVPN `net_gateway` exclusions with `redirect-gateway` (done in R2:
-  without it a client of "internet less a network" had no route to the
-  server outside the tunnel), no `block-outside-dns` with *has its own
-  DNS* (done); AnyConnect and IKEv2 complements,
-  refusal over the limit; Windows script, `.sswan`, `.mobileconfig`
-  (`IncludeAllNetworks`, routes) from the effective profile.
-- *Has its own DNS*: no `block-outside-dns`, no `IncludeAllNetworks`.
+- OpenVPN `net_gateway` exclusions with `redirect-gateway` (without it a
+  client of "internet less a network" had no route to the server outside
+  the tunnel), no `block-outside-dns` with *has its own DNS*.
+- AnyConnect routes and IKEv2 selectors: the complement within the limit,
+  never widened over an exclusion; a login that does not fit is refused
+  by both protocols ("too many exclusions for AnyConnect and IKEv2: merge
+  them or use OpenVPN"), its IKEv2 downloads too, and the portal warns on
+  save; OpenVPN keeps it.
+- Windows script, `.sswan`, `.mobileconfig` from the effective profile,
+  the same networks as the server's selectors.
+- *Has its own DNS*: no `block-outside-dns`, no `IncludeAllNetworks`, no
+  VPN interface metric on Windows.
 
 ### R4 — Excluded domains with internet access
 

@@ -216,7 +216,7 @@ func TestRulesNormalize(t *testing.T) {
 	}
 	var many Rules
 	for i := 0; i <= MaxRuleNetworks; i++ {
-		many.Exclude = append(many.Exclude, Exclusion{Entry: addr(v4(netip.MustParseAddr("10.0.0.0")) + uint32(i)*256).String() + "/24"})
+		many.Exclude = append(many.Exclude, Exclusion{Entry: addr(v4(netip.MustParseAddr("10.0.0.0"))+uint32(i)*256).String() + "/24"})
 	}
 	if _, notes := many.Normalize(); len(notes) != 1 || !strings.Contains(notes[0].Text, "at most 100") {
 		t.Fatalf("limit: %+v", notes)
@@ -266,12 +266,12 @@ func TestRulesNoEffect(t *testing.T) {
 	}
 }
 
-func TestAnyConnectRoutes(t *testing.T) {
-	got := strs(AnyConnectRoutes(Subtract(pfx("0.0.0.0/0"), pfx("10.202.0.0/24"))))
+func TestSplitRoutes(t *testing.T) {
+	got := strs(SplitRoutes(Subtract(pfx("0.0.0.0/0"), pfx("10.202.0.0/24"))))
 	if got[0] != "1.0.0.0/8" || strings.HasPrefix(strings.Join(got, " "), "0.") {
 		t.Fatalf("routes: %v", got)
 	}
-	if got := AnyConnectRoutes(pfx("0.0.0.0/0")); strs(got)[0] != "0.0.0.0/0" {
+	if got := SplitRoutes(pfx("0.0.0.0/0")); strs(got)[0] != "0.0.0.0/0" {
 		t.Fatal("a full tunnel stays")
 	}
 }

@@ -288,11 +288,12 @@ func routeBytes(ps []netip.Prefix) int {
 	return n
 }
 
-// AnyConnectRoutes leaves 0.0.0.0/8 out of split routes: openconnect's
-// vpnc-script takes any route to 0.0.0.0 (0.0.0.0/5 of "everything less a
-// network") for the default route, which would send everything into the
-// tunnel. The range is "this network" and never a destination.
-func AnyConnectRoutes(ps []netip.Prefix) []netip.Prefix {
+// SplitRoutes leaves 0.0.0.0/8 out of split routes (AnyConnect, IKEv2):
+// openconnect's vpnc-script takes any route to 0.0.0.0 (0.0.0.0/5 of
+// "everything less a network") for the default route, which would send
+// everything into the tunnel, and other clients may do alike. The range
+// is "this network" and never a destination.
+func SplitRoutes(ps []netip.Prefix) []netip.Prefix {
 	if len(ps) == 0 || len(ps) == 1 && ps[0].Bits() == 0 {
 		return ps
 	}

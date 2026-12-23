@@ -370,3 +370,46 @@ func TestOwnRulesKeepSessions(t *testing.T) {
 		t.Fatalf("back to the group's profile: %+v", s.Profile)
 	}
 }
+
+func TestTooManyExclusionsForAnyConnectIKEv2(t *testing.T) {
+	e := testutil.NewEnv(t, nil)
+	u, pw := e.Login(t)
+	var r policy.Rules
+	for i := 1; i <= 100; i++ {
+		r.Exclude = append(r.Exclude, policy.Exclusion{Entry: netip.PrefixFrom(netip.AddrFrom4([4]byte{45, byte(i), 3, 0}), 24).String()})
+	}
+	chk, err := e.Core.SaveRules(u, r, "alice", "rules.changed", "")
+	if err != nil {
+		t.Fatalf("a warning, not an error: %v %+v", err, chk.Notes)
+	}
+	warned := false
+	for _, n := range chk.Notes {
+		warned = warned || n.Group == "vpn-internet" && n.Text == config.TooManyExclusions && !n.Error
+	}
+	if !warned {
+		t.Fatalf("notes: %+v", chk.Notes)
+	}
+	u, _ = e.Store.UserByID(u.ID)
+	for _, proto := range []string{config.AnyConnect, config.IKEv2} {
+		_, err := e.Core.AuthenticatePassword(core.Credentials{Protocol: proto, Login: "alice@vpn-internet", ClientIP: "203.0.113.7"}, pw)
+		if err == nil || !strings.Contains(err.Error(), config.TooManyExclusions) {
+			t.Fatalf("%s: %v", proto, err)
+		}
+	}
+	s := connect(t, e, config.OpenVPN, "alice@vpn-internet", pw)
+	if !s.Profile.Internet || policy.Contains(s.Profile.Allow, netip.MustParseAddr("45.7.3.1")) {
+		t.Fatalf("OpenVPN keeps the login: %+v", s.Profile)
+	}
+	// A few exclusions fit, and the routes never cover them.
+	r.Exclude = r.Exclude[:3]
+	if _, err := e.Core.SaveRules(u, r, "alice", "rules.changed", ""); err != nil {
+		t.Fatal(err)
+	}
+	a := connect(t, e, config.AnyConnect, "alice@vpn-internet", pw)
+	routes, _, ok := config.AnyConnectRoutes(a.Profile)
+	ts, _, ok2 := config.IKEv2Selectors(a.Profile)
+	if !ok || !ok2 || policy.Contains(routes, netip.MustParseAddr("45.2.3.1")) || policy.Contains(ts, netip.MustParseAddr("45.2.3.1")) ||
+		!policy.Contains(ts, netip.MustParseAddr("8.8.8.8")) || policy.Contains(routes, netip.MustParseAddr("0.1.2.3")) {
+		t.Fatalf("routes %v, selectors %v", routes, ts)
+	}
+}

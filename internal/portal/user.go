@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"vpngw/internal/config"
 	"vpngw/internal/core"
 	"vpngw/internal/policy"
 	"vpngw/internal/store"
@@ -49,6 +50,12 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 		prof, err = s.Core.ProfileFor(u, group)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+	if prof != nil && (what == "ps1" || what == "mobileconfig" || what == "sswan") {
+		if _, _, ok := config.IKEv2Selectors(prof); !ok {
+			http.Error(w, "Cannot make the profile: "+config.TooManyExclusions+".", http.StatusConflict)
 			return
 		}
 	}

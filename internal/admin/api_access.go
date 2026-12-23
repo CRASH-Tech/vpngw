@@ -425,13 +425,13 @@ func (a *Admin) apiUser(w http.ResponseWriter, r *http.Request) {
 			}
 			l.Default = def
 			widened := map[string]int{}
-			if routes, w, _ := policy.Fit(policy.AnyConnectRoutes(p.Routes()), config.AnyConnectRouteLimit, 3000, p.Keep); w {
+			if routes, w, ok := config.AnyConnectRoutes(p); w && ok {
 				widened[config.AnyConnect] = len(routes)
 			}
 			if routes, w, _ := policy.Fit(p.Routes(), config.OpenVPNRouteLimit, 0, p.Keep); w && !p.Internet {
 				widened[config.OpenVPN] = len(routes)
 			}
-			if ts, ok := policy.Widen(p.Allow, config.IKEv2RouteLimit); ok {
+			if ts, w, ok := config.IKEv2Selectors(p); w && ok {
 				widened[config.IKEv2] = len(ts)
 			}
 			if len(widened) > 0 {
