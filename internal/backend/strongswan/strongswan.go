@@ -54,8 +54,14 @@ type Backend struct {
 
 	Proc *supervisor.Process
 
-	mu     sync.Mutex
-	sess   *vici.Session
+	mu   sync.Mutex
+	sess *vici.Session
+	// vmu serializes the exchanges with charon: govici's CallStreaming
+	// locks the connection only while it builds the iterator, so a call
+	// during a stream (list-sas while a profile loads) mixed their
+	// packets: "unexpected response type", load-conn timed out and IKEv2
+	// logins of new profiles failed until the session was renewed.
+	vmu    sync.Mutex
 	loaded map[string]bool // profile conns
 }
 
@@ -183,7 +189,9 @@ func (b *Backend) call(cmd string, msg *vici.Message) (*vici.Message, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	b.vmu.Lock()
 	m, err := s.Call(ctx, cmd, msg)
+	b.vmu.Unlock()
 	if err != nil {
 		return nil, err
 	}
@@ -404,6 +412,8 @@ func (b *Backend) Poll(ctx context.Context) ([]core.LiveSession, error) {
 		return nil, errors.New("vici not connected")
 	}
 	var out []core.LiveSession
+	b.vmu.Lock()
+	defer b.vmu.Unlock()
 	for m, err := range s.CallStreaming(ctx, "list-sas", "list-sa", nil) {
 		if err != nil {
 			return nil, err
@@ -475,6 +485,8 @@ func (b *Backend) Disconnect(s *core.Session) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	b.vmu.Lock()
+	defer b.vmu.Unlock()
 	for _, err := range sess.CallStreaming(ctx, "terminate", "control-log", m) {
 		if err != nil {
 			return err

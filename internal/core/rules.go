@@ -81,6 +81,11 @@ func (c *Core) SaveRules(u *store.User, r policy.Rules, actor, event, ip string)
 	u.Rules = raw
 	c.Audit("info", event, actor, u.Username, "", ip, rulesSummary(chk.Rules))
 	c.applyRulesChange(u)
+	// The new profiles' IKEv2 connections, before the answer: charon picks
+	// a login's connection when its IKE_SA starts, so one loaded at the
+	// login (or by the next housekeeping, up to 30 s later) is too late
+	// for a client that reconnects at once.
+	c.SyncProfiles()
 	return chk, nil
 }
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/netip"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -368,6 +369,52 @@ func TestOwnRulesKeepSessions(t *testing.T) {
 	}
 	if s, _ := e.Core.SessionByIP(inet.VPNIP); !s.Profile.FullTunnel {
 		t.Fatalf("back to the group's profile: %+v", s.Profile)
+	}
+}
+
+// preparer is an IKEv2 backend that loads profile connections (strongSwan).
+type preparer struct {
+	*testutil.Backend
+	mu     sync.Mutex
+	loaded map[string]bool
+}
+
+func (p *preparer) PrepareProfile(prof *policy.Profile) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.loaded[prof.ID] = true
+	return nil
+}
+
+func (p *preparer) SyncProfiles(wanted map[string]*policy.Profile) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for id := range wanted {
+		p.loaded[id] = true
+	}
+}
+
+// A user's new rules have their IKEv2 connections when the save returns:
+// charon picks a login's connection when its IKE_SA starts, so loading it
+// at the login is too late.
+func TestOwnRulesLoadIKEv2Profiles(t *testing.T) {
+	e := testutil.NewEnv(t, nil)
+	pp := &preparer{Backend: &testutil.Backend{Proto: config.IKEv2}, loaded: map[string]bool{}}
+	e.Core.RegisterBackend(pp)
+	u, _ := e.Login(t)
+	r := policy.Rules{Exclude: []policy.Exclusion{{Entry: "192.168.1.0/24"}}}
+	if _, err := e.Core.SaveRules(u, r, "alice", "rules.changed", ""); err != nil {
+		t.Fatal(err)
+	}
+	stored, _ := e.Store.UserByID(u.ID)
+	p, err := e.Core.ProfileFor(stored, "vpn-internet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pp.mu.Lock()
+	defer pp.mu.Unlock()
+	if !pp.loaded[p.ID] {
+		t.Fatalf("the new profile %s is not loaded: %v", p.ID, pp.loaded)
 	}
 }
 
