@@ -8,14 +8,16 @@ import { downloadURL, ipsecCommand, type Platform } from '@/lib/portal'
 
 // How to connect with one protocol on one platform, in short: what the app
 // needs (a table with copy), a few steps, a command where there is one, and
-// the manual setup folded. Logins and profiles are in My logins.
+// the manual setup folded. Logins and profiles are in My logins; the
+// password row is the page's (slot password): show, copy, a new one.
 const props = defineProps<{ me: Me; host: string; proto: 'anyconnect' | 'openvpn' | 'ikev2'; platform: Platform }>()
 
 interface Row {
   label: string
   text?: string
   copy?: string // a value to type, with copy
-  to?: 'logins' | 'password' // a link to the page's own block
+  to?: 'logins' // a link to My logins
+  password?: boolean // the slot password
   apps?: boolean // the app: the administrator's files and links, else text
   href?: string // a download
 }
@@ -23,8 +25,7 @@ interface Row {
 const first = computed(() => props.me.login_names[0] ?? props.me.username)
 const apps = computed(() => props.me.clients.filter((g) => g.protocol === props.proto).flatMap((g) => g.items.filter((i) => i.os === props.platform)))
 const hasOvpn = computed(() => props.me.logins.some((l) => l.downloads.includes('ovpn')))
-const login: Row = { label: 'User name', to: 'logins' }
-const password: Row = { label: 'Password', to: 'password' }
+const password: Row = { label: 'Password', password: true }
 const store = (p: Platform) => (p === 'ios' || p === 'macos' ? 'App Store' : 'Google Play')
 
 const guide = computed<{ rows: Row[]; steps: string[]; command?: string; manual?: { title: string; fields: Field[]; commands?: string[] }[] }>(() => {
@@ -33,13 +34,13 @@ const guide = computed<{ rows: Row[]; steps: string[]; command?: string; manual?
   if (props.proto === 'anyconnect') {
     if (p === 'linux')
       return {
-        rows: [{ label: 'App', apps: true, text: 'network-manager-openconnect-gnome' }, { label: 'Gateway', copy: h }, { label: 'Protocol', text: 'Cisco AnyConnect' }, login, password],
+        rows: [{ label: 'App', apps: true, text: 'network-manager-openconnect-gnome' }, { label: 'Gateway', copy: h }, { label: 'Protocol', text: 'Cisco AnyConnect' }, password],
         steps: ['Settings → Network → VPN → + → openconnect', 'Fill in, connect'],
         command: `sudo openconnect --protocol=anyconnect --user=${first.value} ${h}`,
       }
     const mobile = p === 'ios' || p === 'android'
     return {
-      rows: [{ label: 'App', apps: true, text: mobile ? `Cisco Secure Client, ${store(p)}` : 'Cisco Secure Client' }, { label: 'Server', copy: h }, login, password],
+      rows: [{ label: 'App', apps: true, text: mobile ? `Cisco Secure Client, ${store(p)}` : 'Cisco Secure Client' }, { label: 'Server', copy: h }, password],
       steps: mobile
         ? ['Connections → Add VPN Connection', 'Fill in, connect']
         : p === 'macos'
@@ -51,7 +52,7 @@ const guide = computed<{ rows: Row[]; steps: string[]; command?: string; manual?
     const rows: Row[] = [{ label: 'App', apps: true, text: p === 'linux' ? 'OpenVPN 2.6+' : `OpenVPN Connect${p === 'ios' || p === 'android' ? `, ${store(p)}` : ''}` }]
     if (hasOvpn.value) rows.push({ label: 'Profile', to: 'logins' })
     rows.push({ label: hasOvpn.value ? 'Plain profile' : 'Profile', href: downloadURL('ovpn', h) })
-    if (!hasOvpn.value || p === 'linux') rows.push(login, password)
+    rows.push(password)
     return {
       rows,
       steps: p === 'linux' ? ['Download a profile', 'Connect'] : ['Import the profile', 'Connect'],
@@ -62,7 +63,7 @@ const guide = computed<{ rows: Row[]; steps: string[]; command?: string; manual?
   const id = props.me.ike_id
   if (p === 'windows')
     return {
-      rows: [{ label: 'App', text: 'built in' }, { label: 'Profile', to: 'logins' }, login, password],
+      rows: [{ label: 'App', text: 'built in' }, { label: 'Profile', to: 'logins' }, password],
       steps: ['Run the downloaded script', 'Settings → Network & Internet → VPN → connect', 'Routes changed: run it again'],
       manual: [
         {
@@ -102,7 +103,6 @@ const guide = computed<{ rows: Row[]; steps: string[]; command?: string; manual?
         { label: 'Server', copy: h },
         { label: 'Identity', copy: id },
         { label: 'Authentication', text: 'EAP (Username/Password)' },
-        login,
         password,
         { label: 'swanctl.conf', to: 'logins' },
       ],
@@ -143,8 +143,8 @@ async function copy(text: string) {
     notify('The browser did not let the page copy: select the text and copy it.', true)
   }
 }
-const toHref = { logins: '#my-logins', password: '#password' }
-const toText = { logins: 'My logins', password: 'above' }
+const toHref = { logins: '#my-logins' }
+const toText = { logins: 'My logins' }
 </script>
 
 <template>
@@ -164,6 +164,7 @@ const toText = { logins: 'My logins', password: 'above' }
             <span class="font-mono text-xs wrap-anywhere">{{ r.copy }}</span>
             <button type="button" class="btn-secondary !p-0.5" :aria-label="`Copy ${r.label}`" title="Copy" @click="copy(r.copy)"><Icon name="copy" class="!h-3.5 !w-3.5" /></button>
           </template>
+          <slot v-if="r.password" name="password" />
           <a v-if="r.to" :href="toHref[r.to]" class="underline">{{ toText[r.to] }}</a>
           <a v-if="r.href" :href="r.href" class="inline-flex items-center gap-1 whitespace-nowrap underline"><Icon name="download" class="!h-3.5 !w-3.5" /> {{ host }}.ovpn</a>
         </dd>

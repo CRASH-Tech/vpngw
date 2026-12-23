@@ -86,7 +86,7 @@ const disconnect = async (addr: string) => {
 const validity = computed(() => {
   const p = d.value?.password
   if (!p) return ''
-  return p.session_ends ? `Valid for ${duration(Date.parse(p.session_ends) - Date.now())}` : 'Valid while you are signed in'
+  return p.session_ends ? `${duration(Date.parse(p.session_ends) - Date.now())} left` : 'while signed in'
 })
 // The profiles of a login for the protocol and platform chosen in Connect.
 const ikeKind: Record<Platform, [string, string]> = {
@@ -145,19 +145,6 @@ const segClass = (on: boolean) => [
         <p v-if="d.no_routes" class="rounded-md bg-red-50 p-3 text-sm text-red-900 dark:bg-red-900/30 dark:text-red-100">None of your groups gives VPN networks. Ask the administrator to add you to a VPN group.</p>
         <p v-if="d.password?.last_error" class="rounded-md bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-900/30 dark:text-amber-100">The identity provider check failed: {{ d.password.last_error }}</p>
 
-        <section id="password" class="card flex flex-wrap items-center gap-x-3 gap-y-2 p-4">
-          <h2 class="text-sm font-semibold">Password</h2>
-          <p v-if="d.emergency" class="text-sm text-slate-500">EMERGENCY_PASS</p>
-          <template v-else-if="d.password?.active">
-            <span class="font-mono">{{ shown ? password : '••••••••••••••••' }}</span>
-            <button type="button" class="btn-secondary !px-2 !py-1 !text-xs" @click="toggleShow"><Icon :name="shown ? 'eye-off' : 'eye'" class="!h-3.5 !w-3.5" />{{ shown ? 'Hide' : 'Show' }}</button>
-            <button type="button" class="btn-secondary !px-2 !py-1 !text-xs" @click="copyPassword"><Icon name="copy" class="!h-3.5 !w-3.5" />Copy</button>
-            <span class="min-w-48 flex-1 text-xs text-slate-500" :title="utc(d.password.issued)">{{ validity }}</span>
-          </template>
-          <p v-else class="flex-1 text-sm text-slate-500">None: sign out and in again.</p>
-          <button v-if="!d.emergency" type="button" class="btn-danger !py-1 !text-xs" @click="reissue">New password</button>
-        </section>
-
         <section v-if="protos.length" class="card space-y-4 p-4">
           <div class="flex flex-wrap items-center gap-3">
             <h2 class="text-sm font-semibold">Connect</h2>
@@ -179,7 +166,19 @@ const segClass = (on: boolean) => [
               </select>
             </label>
           </div>
-          <ConnectGuide :me="d" :host="host" :proto="proto" :platform="platform" />
+          <ConnectGuide :me="d" :host="host" :proto="proto" :platform="platform">
+            <template #password>
+              <span v-if="d.emergency" class="font-mono text-xs">EMERGENCY_PASS</span>
+              <template v-else-if="d.password?.active">
+                <span class="font-mono text-xs wrap-anywhere">{{ shown ? password : '••••••••••••' }}</span>
+                <button type="button" class="btn-secondary !p-0.5" :aria-label="shown ? 'Hide the password' : 'Show the password'" :title="shown ? 'Hide' : 'Show'" @click="toggleShow"><Icon :name="shown ? 'eye-off' : 'eye'" class="!h-3.5 !w-3.5" /></button>
+                <button type="button" class="btn-secondary !p-0.5" aria-label="Copy the password" title="Copy" @click="copyPassword"><Icon name="copy" class="!h-3.5 !w-3.5" /></button>
+                <span class="text-xs text-slate-500" :title="utc(d.password.issued)">{{ validity }}</span>
+              </template>
+              <span v-else class="text-slate-500">None: sign out and in again</span>
+              <button v-if="!d.emergency" type="button" class="btn-secondary !px-1.5 !py-0.5 !text-xs" @click="reissue">New</button>
+            </template>
+          </ConnectGuide>
         </section>
 
         <section id="my-logins" class="max-md:space-y-3 md:card">

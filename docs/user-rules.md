@@ -147,11 +147,12 @@ the IdP work as today.
 Reworked 2026-12-23 (mockups agreed with the user): short labels, no
 helper text, no examples, no presets.
 
-- **Password**: one line (show, copy, how long it is valid, a new one).
 - **Connect**: protocol and device in one row (selects on a phone), the
-  server; a short table of what the app needs (with copy; logins, profiles
-  and the password are links to their blocks), two or three steps, a
-  command where there is one, the manual setup folded.
+  server; a short table of what the app needs (with copy; profiles are a
+  link to *My logins*, no user name row: the logins are there), its
+  *Password* row is the password itself (show, copy, how long it is valid,
+  *New*), two or three steps, a command where there is one, the manual
+  setup folded.
 - **My logins**: a row per login, a card on a phone, columns *Login*
   (with copy, a green dot while connected), *Exit* (the internet's exit
   node, or the node the portal runs on without the internet, with its
