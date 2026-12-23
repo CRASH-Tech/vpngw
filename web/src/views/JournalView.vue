@@ -47,6 +47,7 @@ const apply = () => {
 const clear = () => void router.push({ query: {} })
 const older = () => void router.push({ query: { ...route.query, before: String(page.value?.before) } })
 const newest = () => void router.push({ query: { ...route.query, before: undefined } })
+const showFilters = ref(false) // on a phone the filters fold
 const csv = computed(() => `/api/journal.csv?${journalQuery(fromRoute())}`)
 const levelClass = (l: string) => (l === 'error' ? '!bg-red-100 dark:!bg-red-900/50' : l === 'warn' ? '!bg-amber-100 dark:!bg-amber-900/50' : '')
 </script>
@@ -54,11 +55,12 @@ const levelClass = (l: string) => (l === 'error' ? '!bg-red-100 dark:!bg-red-900
 <template>
   <PageHeader title="Journal">
     <template #actions>
+      <button type="button" class="btn-secondary md:hidden" :aria-expanded="showFilters" @click="showFilters = !showFilters"><Icon name="filter" class="!h-4 !w-4" />Filter</button>
       <a :href="csv" class="btn-secondary"><Icon name="download" class="!h-4 !w-4" />CSV</a>
     </template>
   </PageHeader>
 
-  <form class="card mb-4 grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-7" @submit.prevent="apply">
+  <form class="card mb-4 gap-3 p-4 sm:grid-cols-2 md:grid lg:grid-cols-4 2xl:grid-cols-7" :class="showFilters || filtered ? 'grid' : 'hidden'" @submit.prevent="apply">
     <label class="field">
       <span class="font-medium">User</span>
       <input v-model="form.user" class="input" />
