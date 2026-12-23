@@ -12,7 +12,8 @@ too early or never), then captured as OUTDIR/<page>.png; exceptions and
 console errors of the page are printed. Options: UISHOT_SIZE=1400x860,
 UISHOT_THEME=light, UISHOT_WAIT=3 (seconds per page), UISHOT_COOKIE=<vpngw_session
 value> to use a session of a user instead (a portal user signed in through the
-IdP, test/e2e/authentik_login.py).
+IdP, test/e2e/authentik_login.py), UISHOT_JS=<script> run on each page after
+the wait (a promise is awaited; 2 s more before the capture), to click or type.
 """
 import base64, http.cookiejar, json, os, socket, ssl, struct, subprocess, sys, time, urllib.parse, urllib.request
 
@@ -115,6 +116,17 @@ def main():
                     ws.events.append(ws.recv())
                 except socket.timeout:
                     pass
+            js = os.environ.get("UISHOT_JS")
+            if js:
+                ws.s.settimeout(None)
+                ws.call("Runtime.evaluate", expression=js, awaitPromise=True)
+                end = time.time() + 2
+                ws.s.settimeout(0.2)
+                while time.time() < end:
+                    try:
+                        ws.events.append(ws.recv())
+                    except socket.timeout:
+                        pass
             ws.s.settimeout(None)
             for e in ws.events:
                 if e.get("method") == "Runtime.exceptionThrown":

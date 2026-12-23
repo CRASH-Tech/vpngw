@@ -105,6 +105,8 @@ function discard() {
   draft.value = copy(saved.value.rules)
   if (openGroup.value !== null) text.value = loginEntries(draft.value, openGroup.value).join('\n')
 }
+// The help is open for someone without rules yet.
+const helpOpen = computed(() => !!saved.value && !saved.value.rules.exclude?.length && !saved.value.rules.logins?.length)
 const internetLogins = computed(() => props.me.logins.filter((l) => l.internet).map((l) => l.login))
 </script>
 
@@ -158,8 +160,9 @@ const internetLogins = computed(() => props.me.logins.filter((l) => l.internet).
 
     </div>
 
-    <aside class="card p-4 text-sm">
-      <h2 class="mb-2 text-sm font-semibold">How to set it up</h2>
+    <details class="card p-4 text-sm" :open="helpOpen">
+      <summary class="cursor-pointer text-sm font-semibold">How to set it up <span class="font-normal text-slate-500">· examples</span></summary>
+      <div class="mt-2">
       <p class="text-xs text-slate-600 dark:text-slate-300">
         An entry is a network (<code>192.168.1.0/24</code>), a site with its subdomains (<code>google.com</code>; <code>*.ru</code> for a whole country domain) or
         <code>*</code>, every site. Without <code>!</code> only what is listed goes through the VPN; <code>!</code> keeps it outside. The most specific entry decides:
@@ -187,7 +190,8 @@ const internetLogins = computed(() => props.me.logins.filter((l) => l.internet).
         <li>Sites and networks follow the rules at once; new routes come when you reconnect (Windows IKEv2, strongSwan on Android: download the profile again).</li>
         <li>At most 100 networks and 500 sites, all lists together.</li>
       </ul>
-    </aside>
+      </div>
+    </details>
   </div>
 
   <section id="my-logins" class="card">

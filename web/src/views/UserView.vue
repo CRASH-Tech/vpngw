@@ -235,7 +235,13 @@ const levelClass = (l: string) => (l === 'error' ? '!bg-red-100 dark:!bg-red-900
             <dt class="text-slate-500">Allowed</dt>
             <dd class="flex flex-wrap gap-1">
               <span v-if="l.profile.full_tunnel" class="chip">all traffic</span>
-              <span v-for="n in l.profile.networks" :key="n" class="chip font-mono">{{ n }}</span>
+              <template v-else-if="l.profile.internet">
+                <span class="chip">the internet</span>
+                <span class="text-slate-500">less</span>
+                <span v-for="n in l.profile.excluded" :key="n" class="chip font-mono">{{ n }}</span>
+                <span class="text-xs text-slate-500" :title="l.profile.networks.join(', ')">({{ l.profile.networks.length }} networks)</span>
+              </template>
+              <span v-for="n in l.profile.internet && !l.profile.full_tunnel ? [] : l.profile.networks" :key="n" class="chip font-mono">{{ n }}</span>
               <span v-if="!l.profile.full_tunnel && !l.profile.networks.length" class="text-slate-500">nothing</span>
             </dd>
             <template v-if="l.profile.domains?.length">
@@ -257,7 +263,12 @@ const levelClass = (l: string) => (l === 'error' ? '!bg-red-100 dark:!bg-red-900
             <dd>{{ l.default }}</dd>
             <template v-if="l.profile.dns.length && !l.profile.domains?.length">
               <dt class="text-slate-500">DNS</dt>
-              <dd class="font-mono">{{ l.profile.dns.join(', ') }} {{ l.profile.domain }}</dd>
+              <dd>
+                <span class="font-mono">{{ l.profile.dns.join(', ') }} {{ l.profile.domain }}</span>
+                <p v-if="l.profile.resolvers?.length" class="text-xs text-slate-500">
+                  this gateway: excluded names leave from here; other names go to <span class="font-mono">{{ l.profile.resolvers.join(', ') }}</span> through the exit
+                </p>
+              </dd>
             </template>
             <dt class="text-slate-500">Address pool</dt>
             <dd>
