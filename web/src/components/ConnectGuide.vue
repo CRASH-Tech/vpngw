@@ -155,8 +155,8 @@ const toText = { logins: 'My logins', password: 'above' }
         <dd class="flex min-w-0 flex-wrap items-center gap-2 border-b border-slate-200 py-1.5 dark:border-slate-800">
           <template v-if="r.apps && apps.length">
             <template v-for="c in apps" :key="c.file ?? c.link">
-              <a v-if="c.file" :href="`/clients/${c.file}`" download class="underline" :title="c.description"><Icon name="download" class="!h-3.5 !w-3.5 align-[-2px]" /> {{ c.name }}</a>
-              <a v-else :href="c.link" target="_blank" rel="noopener noreferrer" class="underline" :title="c.description">{{ c.store || c.description }} <Icon name="external" class="!h-3.5 !w-3.5 align-[-2px]" /></a>
+              <a v-if="c.file" :href="`/clients/${c.file}`" download class="inline-flex items-center gap-1 whitespace-nowrap underline" :title="c.description"><Icon name="download" class="!h-3.5 !w-3.5" /> {{ c.name }}</a>
+              <a v-else :href="c.link" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 whitespace-nowrap underline" :title="c.description">{{ c.store || c.description }} <Icon name="external" class="!h-3.5 !w-3.5" /></a>
             </template>
           </template>
           <span v-else-if="r.text" :class="r.apps ? 'font-mono text-xs' : ''">{{ r.text }}</span>
@@ -165,7 +165,7 @@ const toText = { logins: 'My logins', password: 'above' }
             <button type="button" class="btn-secondary !p-0.5" :aria-label="`Copy ${r.label}`" title="Copy" @click="copy(r.copy)"><Icon name="copy" class="!h-3.5 !w-3.5" /></button>
           </template>
           <a v-if="r.to" :href="toHref[r.to]" class="underline">{{ toText[r.to] }}</a>
-          <a v-if="r.href" :href="r.href" class="underline"><Icon name="download" class="!h-3.5 !w-3.5 align-[-2px]" /> {{ host }}.ovpn</a>
+          <a v-if="r.href" :href="r.href" class="inline-flex items-center gap-1 whitespace-nowrap underline"><Icon name="download" class="!h-3.5 !w-3.5" /> {{ host }}.ovpn</a>
         </dd>
       </template>
     </dl>
