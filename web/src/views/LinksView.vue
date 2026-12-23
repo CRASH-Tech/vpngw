@@ -6,7 +6,7 @@ import StateChip from '@/components/StateChip.vue'
 import CopyButton from '@/components/CopyButton.vue'
 import { linkState, mesh, type Link, type LinkForm, type Links } from '@/api/mesh'
 import { act } from '@/lib/actions'
-import { ago, bytes, duration, ms, pct, when } from '@/lib/format'
+import { ago, bytes, duration, ms, plural, pct, when } from '@/lib/format'
 import { usePoll } from '@/lib/live'
 import { readJoin } from '@/lib/join'
 
@@ -131,7 +131,7 @@ const since = (t?: string) => (t ? duration(Date.now() - Date.parse(t)) : '')
 // stateLine: RTT and how long it is up, or how long down.
 function stateLine(l: Link): string {
   if (l.state === 'disabled') return ''
-  if (l.connected) return [`RTT ${ms(l.rtt)}`, `loss ${pct(l.loss)}`, `up ${since(l.up_since)}`, l.reconnects ? `${l.reconnects} reconnects` : ''].filter(Boolean).join(' · ')
+  if (l.connected) return [`RTT ${ms(l.rtt)}`, `loss ${pct(l.loss)}`, `up ${since(l.up_since)}`, l.reconnects ? plural(l.reconnects, 'reconnect') : ''].filter(Boolean).join(' · ')
   if (l.state === 'waiting' && !l.down_since) return 'waits for it'
   return [l.down_since ? `down ${since(l.down_since)}` : '', l.last_up ? `last up ${ago(l.last_up)}` : 'never up'].filter(Boolean).join(' · ')
 }

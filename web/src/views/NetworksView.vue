@@ -96,7 +96,7 @@ const reach = (o: Offer) => (o.self ? '' : !o.reachable ? 'unreachable' : o.hops
           <tr v-for="n in rows" :key="n.prefix">
             <td class="align-top font-mono text-xs whitespace-nowrap" :title="n.internet ? n.prefix : undefined">{{ n.internet ? 'internet' : n.prefix }}</td>
             <td class="align-top whitespace-nowrap">
-              <StateChip :state="stateInfo[n.state].state" :title="n.local && !n.here ? 'Also on this node\'s own routes' : undefined">{{ stateInfo[n.state].text }}{{ n.local && !n.here ? ' · own route' : '' }}</StateChip>
+              <StateChip class="flex-nowrap" :state="stateInfo[n.state].state" :title="n.local && !n.here ? 'Also on this node\'s own routes' : undefined">{{ stateInfo[n.state].text }}{{ n.local && !n.here ? ' · own route' : '' }}</StateChip>
             </td>
             <td class="align-top">
               <div v-for="o in n.offers" :key="o.node" class="mb-1 flex flex-wrap items-center gap-1.5">
