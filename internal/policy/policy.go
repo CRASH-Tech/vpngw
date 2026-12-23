@@ -122,8 +122,12 @@ type Profile struct {
 	Gateway    string       `json:"gateway,omitempty"`
 	DNS        []netip.Addr `json:"dns,omitempty"`
 	Domain     string       `json:"domain,omitempty"`
-	FullTunnel bool         `json:"fullTunnel"`
-	Warnings   []string     `json:"warnings,omitempty"`
+	// FullTunnel: the routes are exactly 0.0.0.0/0. Internet: the login
+	// has the internet (0.0.0.0/0 less some networks, such as a user's
+	// home): it gets the full-tunnel DNS either way.
+	FullTunnel bool     `json:"fullTunnel"`
+	Internet   bool     `json:"internet,omitempty"`
+	Warnings   []string `json:"warnings,omitempty"`
 	// Domains go through Gateway via the gateway's DNS (domain proxy);
 	// Upstream resolves them (empty: the gateway's resolvers). Pool is the
 	// domain pool added to Allow, DNS then is the gateway's DNS server.
@@ -133,6 +137,16 @@ type Profile struct {
 	// ClientPool is the group's address range (vpnPool); unset: the
 	// site's pools.
 	ClientPool netip.Prefix `json:"clientPool,omitempty"`
+
+	// The user's own rules (WithRules). Reach: the group's networks before
+	// them. Only: the user listed what goes through the VPN. Names: the
+	// user's domains ("!name" excluded). Keep: networks the user excluded,
+	// which routes must never cover. OwnDNS: one of them has its own DNS.
+	Reach  []netip.Prefix `json:"reach,omitempty"`
+	Only   bool           `json:"only,omitempty"`
+	Names  []string       `json:"names,omitempty"`
+	Keep   []netip.Prefix `json:"keep,omitempty"`
+	OwnDNS bool           `json:"ownDNS,omitempty"`
 }
 
 // DomainLabels returns the included Domains for people: a top-level
@@ -199,7 +213,8 @@ func (p *Profile) DNSStrings() []string {
 
 // Build creates a profile from raw route strings.
 func Build(group string, sources []GroupRoutes, defaultDNS []netip.Addr, defaultDomain string) (*Profile, error) {
-	var inc, exc []netip.Prefix
+	var rules []netRule
+	internet := false
 	var dns []netip.Addr
 	var domains []string
 	p := &Profile{Group: group}
@@ -226,11 +241,8 @@ func Build(group string, sources []GroupRoutes, defaultDNS []netip.Addr, default
 				p.Warnings = append(p.Warnings, fmt.Sprintf("ignored IPv6 route %s", pfx))
 				continue
 			}
-			if neg {
-				exc = append(exc, pfx)
-			} else {
-				inc = append(inc, pfx)
-			}
+			rules = append(rules, netRule{pfx, neg})
+			internet = internet || !neg && pfx.Bits() == 0
 		}
 		for _, d := range src.DNS {
 			if a, err := netip.ParseAddr(strings.TrimSpace(d)); err == nil && a.Is4() {
@@ -271,7 +283,7 @@ func Build(group string, sources []GroupRoutes, defaultDNS []netip.Addr, default
 	if err := ValidGatewayList(p.Gateway); err != nil {
 		return nil, err
 	}
-	p.Allow = Subtract(inc, exc)
+	p.Allow = paint(rules)
 	p.Domains = uniqDomains(domains)
 	if len(domainLabels(p.Domains, false)) == 0 {
 		p.Domains = nil // only exclusions: nothing to send
@@ -280,12 +292,13 @@ func Build(group string, sources []GroupRoutes, defaultDNS []netip.Addr, default
 		return nil, errors.New("no routes")
 	}
 	p.FullTunnel = len(p.Allow) == 1 && p.Allow[0].Bits() == 0
+	p.Internet = internet && len(p.Allow) > 0
 	if len(p.Domains) > 0 {
 		// vpnDNS resolves the domains on the gateway; the client gets the
 		// gateway's DNS server (WithDomainProxy).
 		p.Upstream = uniqAddrs(dns)
 		p.Domain = ""
-	} else if p.FullTunnel {
+	} else if p.Internet {
 		if len(dns) == 0 {
 			dns = defaultDNS
 		}
@@ -307,17 +320,18 @@ func Build(group string, sources []GroupRoutes, defaultDNS []netip.Addr, default
 // makes dnsServer (in the pool) its DNS. Without a pool the domains are
 // dropped.
 func (p *Profile) WithDomainProxy(pool netip.Prefix, dnsServer netip.Addr) *Profile {
-	if len(p.Domains) == 0 {
+	if !p.Proxied() {
 		return p
 	}
 	if !pool.IsValid() {
 		p.Warnings = append(p.Warnings, "vpnDomains ignored: no domain pool (VPN_DOMAIN_POOL)")
-		p.Domains, p.Upstream = nil, nil
+		p.Domains, p.Upstream, p.Names = nil, nil, nil
 	} else {
 		p.Pool = pool
 		p.Allow = Aggregate(append(append([]netip.Prefix{}, p.Allow...), pool))
 		p.FullTunnel = len(p.Allow) == 1 && p.Allow[0].Bits() == 0
 		p.DNS = []netip.Addr{dnsServer}
+		p.Domain = ""
 	}
 	p.ID = p.hash()
 	return p
@@ -365,6 +379,7 @@ func MatchDomain(domains []string, name string) bool {
 // the labels of the name, whatever the size of the list.
 type DomainSet struct {
 	inc, exc map[string]bool
+	all      bool // a name no entry decides is included
 }
 
 // NewDomainSet indexes normalized domains ("name" or "!name").
@@ -392,7 +407,7 @@ func (d *DomainSet) Len() int {
 // most specific entry decides, so "!google.com" excludes it from "*.com"
 // and "maps.google.com" includes that one again; on a tie "!" wins.
 func (d *DomainSet) Match(name string) bool {
-	if d == nil || len(d.inc) == 0 {
+	if d == nil || len(d.inc) == 0 && !d.all {
 		return false
 	}
 	name = strings.TrimSuffix(strings.ToLower(name), ".")
@@ -405,7 +420,7 @@ func (d *DomainSet) Match(name string) bool {
 		}
 		i := strings.IndexByte(name, '.')
 		if i < 0 {
-			return false
+			return d.all
 		}
 		name = name[i+1:]
 	}
@@ -431,7 +446,7 @@ func uniqDomains(in []string) []string {
 // given ones: otherwise clients keep resolvers of their own network, which
 // the tunnel does not reach.
 func (p *Profile) WithFullTunnelDNS(dns []netip.Addr) *Profile {
-	if p.FullTunnel && len(p.DNS) == 0 && len(dns) > 0 {
+	if p.Internet && !p.Proxied() && len(p.DNS) == 0 && len(dns) > 0 {
 		p.DNS = uniqAddrs(dns)
 		p.ID = p.hash()
 	}
@@ -567,6 +582,25 @@ func (p *Profile) hash() string {
 	}
 	for _, u := range p.Upstream {
 		fmt.Fprintf(h, "u:%s\n", u)
+	}
+	// Only what is set, so profiles without them keep their IDs.
+	if p.Internet && !p.FullTunnel {
+		fmt.Fprintf(h, "i:true\n")
+	}
+	if p.Only {
+		fmt.Fprintf(h, "o:true\n")
+	}
+	if p.OwnDNS {
+		fmt.Fprintf(h, "own:true\n")
+	}
+	for _, r := range p.Reach {
+		fmt.Fprintf(h, "reach:%s\n", r)
+	}
+	for _, n := range p.Names {
+		fmt.Fprintf(h, "m:%s\n", n)
+	}
+	for _, k := range p.Keep {
+		fmt.Fprintf(h, "k:%s\n", k)
 	}
 	return "rp-" + hex.EncodeToString(h.Sum(nil))[:16]
 }

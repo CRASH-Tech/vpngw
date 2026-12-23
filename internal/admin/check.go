@@ -78,7 +78,7 @@ func (a *Admin) checkSession(s core.Session, dst string) checkResult {
 	if d := core.AddrFromString(dst); d.IsValid() && d.Is4() {
 		dests = append(dests, destCheck{Addr: d, Label: "requested"})
 	}
-	if s.Profile.FullTunnel {
+	if s.Profile.Internet {
 		dests = append(dests, destCheck{Addr: netip.MustParseAddr("1.1.1.1"), Net: netip.MustParsePrefix("0.0.0.0/0"), Label: "internet"})
 	}
 	// The networks of this login, shown as networks and tested with their

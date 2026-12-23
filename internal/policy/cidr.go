@@ -90,30 +90,73 @@ func Aggregate(ps []netip.Prefix) []netip.Prefix {
 
 // Subtract returns include minus exclude, aggregated.
 func Subtract(include, exclude []netip.Prefix) []netip.Prefix {
-	inc := toIntervals(include)
-	exc := toIntervals(exclude)
+	return fromIntervals(subtractIntervals(toIntervals(include), toIntervals(exclude)))
+}
+
+// subtractIntervals removes exc from inc; both sorted and merged.
+func subtractIntervals(inc, exc []interval) []interval {
 	var out []interval
+	j := 0
 	for _, x := range inc {
-		cur := []interval{x}
-		for _, e := range exc {
-			var next []interval
-			for _, c := range cur {
-				if e.hi < c.lo || e.lo > c.hi {
-					next = append(next, c)
-					continue
-				}
-				if e.lo > c.lo {
-					next = append(next, interval{c.lo, e.lo - 1})
-				}
-				if e.hi < c.hi {
-					next = append(next, interval{e.hi + 1, c.hi})
-				}
-			}
-			cur = next
+		lo := uint64(x.lo)
+		hi := uint64(x.hi)
+		for j < len(exc) && uint64(exc[j].hi) < lo {
+			j++
 		}
-		out = append(out, cur...)
+		for k := j; k < len(exc) && uint64(exc[k].lo) <= hi && lo <= hi; k++ {
+			if e := uint64(exc[k].lo); e > lo {
+				out = append(out, interval{uint32(lo), uint32(e - 1)})
+			}
+			lo = uint64(exc[k].hi) + 1
+		}
+		if lo <= hi {
+			out = append(out, interval{uint32(lo), uint32(hi)})
+		}
 	}
-	return fromIntervals(mergeIntervals(out))
+	return out
+}
+
+// Intersect returns the addresses in both a and b, aggregated.
+func Intersect(a, b []netip.Prefix) []netip.Prefix {
+	return Subtract(a, Subtract(a, b))
+}
+
+// Overlaps reports whether a and b share an address.
+func Overlaps(a, b []netip.Prefix) bool {
+	return len(Intersect(a, b)) > 0
+}
+
+// netRule is a network of a list of rules; Not: excluded.
+type netRule struct {
+	Prefix netip.Prefix
+	Not    bool
+}
+
+// paint resolves rules where the most specific one decides: a /24 inside a
+// /16 wins over it whether it includes or excludes; on a tie the exclusion
+// wins. Rules are applied by prefix length, shortest first.
+func paint(rules []netRule) []netip.Prefix {
+	var byLen [33][2][]netip.Prefix
+	for _, r := range rules {
+		if !r.Prefix.Addr().Is4() {
+			continue
+		}
+		k := 0
+		if r.Not {
+			k = 1
+		}
+		byLen[r.Prefix.Bits()][k] = append(byLen[r.Prefix.Bits()][k], r.Prefix)
+	}
+	var cur []interval
+	for _, lv := range byLen {
+		if len(lv[0]) > 0 {
+			cur = mergeIntervals(append(cur, toIntervals(lv[0])...))
+		}
+		if len(lv[1]) > 0 {
+			cur = subtractIntervals(cur, toIntervals(lv[1]))
+		}
+	}
+	return fromIntervals(cur)
 }
 
 // Contains reports whether any prefix contains a.
@@ -137,9 +180,16 @@ func Covers(outer, inner []netip.Prefix) bool {
 // merges up to half of the pairs still needed, cheapest first, so large
 // lists (thousands of routes) take milliseconds.
 func Widen(ps []netip.Prefix, limit int) (out []netip.Prefix, widened bool) {
+	out, widened, _ = widen(ps, limit, nil)
+	return out, widened
+}
+
+// widen is Widen that never covers an address of keep (sorted, merged);
+// ok is false when the routes cannot get within limit that way.
+func widen(ps []netip.Prefix, limit int, keep []interval) (out []netip.Prefix, widened, ok bool) {
 	out = Aggregate(ps)
 	if limit <= 0 {
-		return out, false
+		return out, false, true
 	}
 	type merge struct {
 		i    int
@@ -151,7 +201,13 @@ func Widen(ps []netip.Prefix, limit int) (out []netip.Prefix, widened bool) {
 		ms := make([]merge, 0, n-1)
 		for i := 0; i+1 < n; i++ {
 			sp := supernet(out[i], out[i+1])
+			if hits(keep, toInterval(sp)) {
+				continue
+			}
 			ms = append(ms, merge{i, size(sp) - size(out[i]) - size(out[i+1]), sp})
+		}
+		if len(ms) == 0 {
+			return out, widened, false
 		}
 		sort.SliceStable(ms, func(a, b int) bool { return ms[a].cost < ms[b].cost })
 		budget := max(1, (n-limit)/2)
@@ -179,7 +235,13 @@ func Widen(ps []netip.Prefix, limit int) (out []netip.Prefix, widened bool) {
 		out = Aggregate(next)
 		widened = true
 	}
-	return out, widened
+	return out, widened, true
+}
+
+// hits reports whether x shares an address with one of iv (sorted, merged).
+func hits(iv []interval, x interval) bool {
+	i := sort.Search(len(iv), func(i int) bool { return iv[i].hi >= x.lo })
+	return i < len(iv) && iv[i].lo <= x.hi
 }
 
 func size(p netip.Prefix) uint64 { return uint64(1) << (32 - p.Bits()) }
@@ -201,12 +263,21 @@ func supernet(a, b netip.Prefix) netip.Prefix {
 // plus 2 bytes of attribute header each) takes at most maxBytes: a RADIUS
 // packet holds 4096 bytes in all. maxBytes <= 0: no byte limit.
 func WidenTo(ps []netip.Prefix, limit, maxBytes int) ([]netip.Prefix, bool) {
-	out, widened := Widen(ps, limit)
-	for maxBytes > 0 && len(out) > 1 && routeBytes(out) > maxBytes {
-		out, _ = Widen(out, len(out)*3/4)
-		widened = true
-	}
+	out, widened, _ := Fit(ps, limit, maxBytes, nil)
 	return out, widened
+}
+
+// Fit is WidenTo that never covers an address of keep (a user's excluded
+// networks): ok is false when the routes do not fit that way.
+func Fit(ps []netip.Prefix, limit, maxBytes int, keep []netip.Prefix) (out []netip.Prefix, widened, ok bool) {
+	k := toIntervals(keep)
+	out, widened, ok = widen(ps, limit, k)
+	for ok && maxBytes > 0 && len(out) > 1 && routeBytes(out) > maxBytes {
+		var w bool
+		out, w, ok = widen(out, len(out)*3/4, k)
+		widened = widened || w
+	}
+	return out, widened, ok
 }
 
 func routeBytes(ps []netip.Prefix) int {

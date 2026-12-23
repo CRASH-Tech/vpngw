@@ -21,16 +21,18 @@ Limits: 100 networks and 500 domains per user, all lists together.
 
 ### What a login gets
 
-1. Start with the group's profile: networks G, domains D, exit.
-2. The login's list has entries without `!`: networks = G ∩ those,
-   domains = those (within D when the group has `vpnDomains`).
-3. Remove the login's `!` entries and the exclusions for every login.
+Start with the group's profile: networks G, domains D, exit. The login's
+entries and the exclusions for every login form one list in which the
+most specific entry decides, for networks as for domains: an exclusion
+`10.0.0.0/8` for every login and `10.4.0.0/16` in a login's list leave
+10.4.0.0/16 through the VPN. On a tie `!` wins. Without entries lacking
+`!`, the list starts from "everything"; with them, from nothing. The
+login gets G ∩ the list, and the names of D the list allows (without D:
+the names the list includes).
 
-Within the user's lists, and from now on within a group's `vpnRoutes`
-too, the most specific entry decides, for networks as for domains:
-`10.4.0.0/16, !10.4.5.0/24, 10.4.5.10/32` keeps 10.4.5.10. On a tie `!`
-wins. (Today `!` in `vpnRoutes` always wins; docs/authentik.md already
-describes the most specific rule.)
+The most specific entry also decides within a group's `vpnRoutes` now:
+`10.4.0.0/16, !10.4.5.0/24, 10.4.5.10/32` keeps 10.4.5.10 (before, `!`
+always won).
 
 ### Whitelisted domains
 
@@ -94,11 +96,16 @@ to the checkbox: Windows may then ask the home provider's resolvers too.
 
 - Error: an exclusion that covers the VPN pools, the domain pool, a mesh
   node's address or the gateway's own addresses; a whitelisted network
-  outside G (with the part that is reachable: "of 10.0.0.0/8 only
-  10.4.0.0/16"); over the limits.
-- Warning: an exclusion that overlaps a group's networks ("192.168.1.0/24
-  of vpn-dc1 becomes unreachable"); a login that does not fit AnyConnect
-  or IKEv2.
+  the login does not give at all; rules with which a login reaches
+  nothing; invalid entries; over the limits.
+- Warning: a whitelisted network the login gives only in part ("of
+  10.0.0.0/8 the login gives only 10.4.0.0/16"); an exclusion that
+  overlaps a split tunnel's networks ("10.4.5.0/24 of this login's
+  networks become unreachable"); a login that does not fit AnyConnect or
+  IKEv2.
+
+Rules saved earlier never stop a login when the groups change: entries
+that no longer apply are shown with their note.
 
 ### Changes during a session
 
@@ -150,13 +157,15 @@ the IdP work as today.
 Every stage: unit tests, docs, lab rollout and check, commit and push to
 master.
 
-### R1 — Rules in the policy
+### R1 — Rules in the policy (done)
 
 - `policy`: the rule lists, parsing and checks; the most specific entry
   for networks (groups too); the effective profile of a login from the
   group's profile and the user's rules; "internet access" apart from
-  "exactly 0.0.0.0/0"; exclusions without widening over them; route
-  counts per protocol.
+  "exactly 0.0.0.0/0" (a group's `0.0.0.0/0, !net` now gets the
+  full-tunnel DNS and OpenVPN's `block-outside-dns`); `Fit`: routes
+  within a limit without widening over exclusions; the name decisions
+  of the DNS server (`NameRules`).
 - Tests: whitelist ∩ group, exclusions over a full tunnel, the most
   specific entry, limits, service ranges.
 
@@ -168,6 +177,9 @@ master.
   logins as they would be). Admin: the rules in `GET /api/users/{name}`,
   `DELETE /api/users/{name}/rules`. Journal entries.
 - Live sessions: firewall and DNS policy updated in place, no disconnect.
+- DNS server: `NameRules` instead of the group's list; a whitelisted name
+  inside the login's networks gets a pool address translated to its
+  real one, reached through the mesh like the network itself.
 
 ### R3 — Protocols
 

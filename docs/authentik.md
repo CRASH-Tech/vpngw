@@ -12,7 +12,7 @@ vpngw reads routes from **group attributes**. Open
 *Directory → Groups → (group) → Edit → Attributes* and add:
 
 ```yaml
-vpnRoutes:            # list of CIDRs; "!" prefix excludes a network
+vpnRoutes:            # list of CIDRs; "!" prefix excludes a network; the most specific entry decides
   - 10.4.0.0/16
   - "!10.4.5.0/24"
 vpnGateway: lat       # optional: exit node for the internet; "lat,nl": the nearest that is up (see docs/tunnels.md, "Exits")
