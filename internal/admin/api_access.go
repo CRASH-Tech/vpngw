@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/netip"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -346,6 +347,11 @@ type APILogin struct {
 	// Widened: routes (or IKEv2 selectors) per protocol after widening, when
 	// the protocol's limit is exceeded.
 	Widened map[string]int `json:"widened,omitempty"`
+	// Bypass: addresses of excluded names its live sessions here send
+	// around the exit now; Reconnect: protocols of live sessions whose
+	// routes are older than the rules.
+	Bypass    []string `json:"bypass,omitempty"`
+	Reconnect []string `json:"reconnect,omitempty"`
 }
 
 type apiProfile struct {
@@ -367,6 +373,10 @@ type apiProfile struct {
 	Excluded []string `json:"excluded,omitempty"`
 	Names    []string `json:"names,omitempty"`
 	OwnDNS   bool     `json:"own_dns,omitempty"`
+	// DNSGateway: the client asks this gateway's DNS server; Resolvers
+	// answer it the names it does not decide.
+	DNSGateway bool     `json:"dns_gateway,omitempty"`
+	Resolvers  []string `json:"resolvers,omitempty"`
 }
 
 func profileView(p *policy.Profile) *apiProfile {
@@ -385,6 +395,10 @@ func profileView(p *policy.Profile) *apiProfile {
 		out.ClientPool = p.ClientPool.String()
 	}
 	out.Internet, out.Only, out.Names, out.OwnDNS = p.Internet, p.Only, p.Names, p.OwnDNS
+	out.DNSGateway = p.Proxied() || p.ExcludesNames()
+	for _, d := range p.Resolvers {
+		out.Resolvers = append(out.Resolvers, d.String())
+	}
 	if ex := policy.Intersect(p.Keep, p.Reach); len(ex) > 0 {
 		out.Excluded = prefixStrings(ex)
 	}
@@ -408,7 +422,8 @@ func (a *Admin) apiUser(w http.ResponseWriter, r *http.Request) {
 	if month, err := a.Store.TrafficTotals(now.Add(-30 * 24 * time.Hour)); err == nil {
 		out.Month = month[u.ID]
 	}
-	for _, s := range a.Core.UserSessions(u.ID, false) {
+	live := a.Core.UserSessions(u.ID, false)
+	for _, s := range live {
 		out.Live = append(out.Live, liveSession(s))
 	}
 	out.Sessions = len(out.Live)
@@ -436,6 +451,21 @@ func (a *Admin) apiUser(w http.ResponseWriter, r *http.Request) {
 			}
 			if len(widened) > 0 {
 				l.Widened = widened
+			}
+		}
+		for _, s := range live {
+			if !strings.EqualFold(s.Login, l.Login) {
+				continue
+			}
+			if s.Routed != nil && s.Profile != nil && s.Routed.ID != s.Profile.ID && !slices.Contains(l.Reconnect, s.Protocol) {
+				l.Reconnect = append(l.Reconnect, s.Protocol)
+			}
+			if a.Core.FW != nil {
+				for _, b := range a.Core.FW.Bypassed(s.VPNIP) {
+					if !slices.Contains(l.Bypass, b.String()) {
+						l.Bypass = append(l.Bypass, b.String())
+					}
+				}
 			}
 		}
 		out.Logins = append(out.Logins, l)

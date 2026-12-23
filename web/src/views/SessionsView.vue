@@ -140,6 +140,7 @@ const revoke = (s: LiveSession) =>
               <span class="chip !inline-block max-w-36 truncate font-mono" :title="`${s.profile}: ${s.full_tunnel ? 'all traffic' : s.networks.join(', ')}`">{{ s.profile }}</span>
               <p v-if="s.group" class="text-xs text-slate-500">{{ s.group }}</p>
               <p v-if="s.gateway" class="text-xs text-slate-500">via {{ s.gateway }}</p>
+              <p v-if="s.routed" class="text-xs text-amber-700 dark:text-amber-300" title="The client's routes are older than its rules or groups: new routes after a reconnect">rules changed since</p>
             </td>
             <td>
               <div class="flex justify-end gap-1.5 whitespace-nowrap">

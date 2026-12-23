@@ -257,4 +257,16 @@ func TestRulesAPI(t *testing.T) {
 	if c.do("GET", "/api/me/rules", "", &got); len(got.Rules.Exclude) != 1 || len(got.Rules.Logins) != 1 {
 		t.Fatalf("saved: %+v", got.Rules)
 	}
+	// The internet less excluded names: the gateway's DNS, the nearest exit.
+	excl := `{"logins":[{"group":"vpn-internet","entries":["!*.ru"]}]}`
+	if rec := c.do("PUT", "/api/me/rules", excl, &got); rec.Code != http.StatusOK {
+		t.Fatalf("save: %d %+v", rec.Code, got)
+	}
+	me = Me{}
+	c.do("GET", "/api/me", "", &me)
+	for _, l := range me.Logins {
+		if l.Group == "vpn-internet" && (!l.DNSGateway || l.Exit == "" || !l.Internet || strings.Join(l.Names, ",") != "!ru") {
+			t.Errorf("internet login less names: %+v", l)
+		}
+	}
 }

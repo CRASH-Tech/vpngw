@@ -1,4 +1,5 @@
 import { api } from './client'
+import type { LoginView, Note, Rules } from '@/lib/rules'
 
 // The user portal and the sign-in page (internal/portal/api.go).
 
@@ -10,17 +11,18 @@ export interface LoginState {
   error?: string
 }
 
-export interface MeLogin {
-  login: string
-  error?: string
-  networks: string[]
-  domains?: string[]
-  except?: string[]
-  dns?: string[]
-  domain?: string
-  full_tunnel?: boolean
-  warnings?: string[]
+// MeLogin is a VPN login with what it reaches (lib/rules) and its profiles.
+export interface MeLogin extends LoginView {
   downloads: string[] // ovpn, ps1, mobileconfig, sswan, swanctl
+}
+
+// MeRules are the user's own rules with what they do on every login.
+export interface MeRules {
+  rules: Rules
+  notes: Note[]
+  logins: MeLogin[]
+  message?: string
+  error?: string
 }
 
 export interface MeSession {
@@ -70,5 +72,8 @@ export const me = {
   get: () => api.get<Me>('/api/me'),
   password: () => api.get<{ password: string }>('/api/me/password'),
   reissue: () => api.post<{ message: string }>('/api/me/password'),
+  rules: () => api.get<MeRules>('/api/me/rules'),
+  previewRules: (r: Rules) => api.post<MeRules>('/api/me/rules/preview', r),
+  saveRules: (r: Rules) => api.put<MeRules>('/api/me/rules', r),
   disconnect: (ip: string) => api.post<{ message: string }>(`/api/me/sessions/${encodeURIComponent(ip)}/disconnect`),
 }

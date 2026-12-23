@@ -4,6 +4,7 @@ import ClientApps from './ClientApps.vue'
 import CopyButton from './CopyButton.vue'
 import FieldTable, { type Field } from './FieldTable.vue'
 import Icon from './Icon.vue'
+import ProfilesHint from './ProfilesHint.vue'
 import type { Me } from '@/api/me'
 import { downloadURL, ipsecCommand, profileName, type Platform } from '@/lib/portal'
 
@@ -18,10 +19,10 @@ const apps = computed(() => props.me.clients.filter((g) => g.protocol === props.
 const password: Field = { label: 'Password', pick: 'the VPN password from this page' }
 const user = (label = 'Username'): Field => ({ label, values: names.value })
 
-// Logins with a profile of this kind; ovpn ones carry the login and password.
-const withDownload = (kind: string) => props.me.logins.filter((l) => l.downloads.includes(kind))
+// The profiles of each login are in the portal's My logins table; the
+// general OpenVPN profile (no saved credentials) is here.
+const hasOvpn = computed(() => props.me.logins.some((l) => l.downloads.includes('ovpn')))
 const ovpnGeneral = computed(() => downloadURL('ovpn', props.host))
-const link = (kind: string, login: string) => downloadURL(kind, props.host, login, kind === 'ovpn')
 </script>
 
 <template>
@@ -61,11 +62,8 @@ const link = (kind: string, login: string) => downloadURL(kind, props.host, logi
     <!-- OpenVPN -->
     <template v-else-if="proto === 'openvpn'">
       <p class="mb-2 text-slate-500">Each profile holds your personal key.</p>
-      <template v-if="withDownload('ovpn').length">
-        <p class="mb-2"><b>Ready to connect:</b> the login and password are saved in the profile, one per network.</p>
-        <div class="flex flex-wrap gap-2">
-          <a v-for="l in withDownload('ovpn')" :key="l.login" :href="link('ovpn', l.login)" class="btn-primary"><Icon name="download" class="!h-4 !w-4" />{{ profileName(host, l.login) }}</a>
-        </div>
+      <template v-if="hasOvpn">
+        <ProfilesHint what="Ready to connect: the login and password are saved in the profile" />
         <p class="mt-2 text-xs text-slate-500">These files hold your VPN password: keep them private. They stop working when the password is reissued.</p>
         <p class="mt-3">
           <a :href="ovpnGeneral" class="btn-secondary">Download {{ host }}.ovpn</a>
@@ -99,9 +97,7 @@ const link = (kind: string, login: string) => downloadURL(kind, props.host, logi
       <p class="mb-3 text-slate-500">Built-in IKEv2 clients (EAP-MSCHAPv2). A ready profile is the easiest way; the tables say what to enter by hand. Keep the server certificate check on.</p>
       <template v-if="platform === 'windows'">
         <h3 class="mb-2 font-semibold">Recommended: setup script</h3>
-        <div class="flex flex-wrap gap-2">
-          <a v-for="l in withDownload('ps1')" :key="l.login" :href="link('ps1', l.login)" class="btn-primary"><Icon name="download" class="!h-4 !w-4" />Windows setup · {{ l.login }}</a>
-        </div>
+        <ProfilesHint what="The setup script of each login" />
         <ol class="mt-3 list-decimal space-y-1 pl-5">
           <li>Double-click the downloaded <code>.cmd</code> file. If Windows warns about it, choose <i>More info → Run anyway</i>.</li>
           <li>Open <i>Settings → Network &amp; Internet → VPN</i>, connect and sign in:</li>
@@ -132,9 +128,7 @@ const link = (kind: string, login: string) => downloadURL(kind, props.host, logi
       <template v-else-if="platform === 'macos' || platform === 'ios'">
         <h3 class="mb-2 font-semibold">Recommended: profile</h3>
         <p v-if="platform === 'ios'" class="mb-2 text-slate-500">Open this page on the iPhone or iPad and download:</p>
-        <div class="flex flex-wrap gap-2">
-          <a v-for="l in withDownload('mobileconfig')" :key="l.login" :href="link('mobileconfig', l.login)" class="btn-primary"><Icon name="download" class="!h-4 !w-4" />{{ platform === 'ios' ? 'iOS' : 'macOS' }} profile · {{ l.login }}</a>
-        </div>
+        <ProfilesHint :what="`The ${platform === 'ios' ? 'iOS' : 'macOS'} profile of each login`" />
         <ol class="mt-3 list-decimal space-y-1 pl-5">
           <li v-if="platform === 'macos'">Open it, then install it in <i>System Settings → Privacy &amp; Security → Profiles</i>.</li>
           <li v-else><i>Settings → Profile Downloaded → Install</i>.</li>
@@ -176,16 +170,12 @@ const link = (kind: string, login: string) => downloadURL(kind, props.host, logi
           ]"
         />
         <p>Or with swanctl:</p>
-        <div class="mt-2 flex flex-wrap gap-2">
-          <a v-for="l in withDownload('swanctl')" :key="l.login" :href="link('swanctl', l.login)" class="btn-secondary"><Icon name="download" class="!h-4 !w-4" />swanctl.conf · {{ l.login }}</a>
-        </div>
+        <ProfilesHint what="The swanctl.conf of each login" />
       </template>
       <template v-else>
         <h3 class="mb-2 font-semibold">Recommended: the strongSwan app</h3>
         <p class="mb-2 text-slate-500">Install the <b>strongSwan VPN Client</b> from Google Play, then download and open the profile:</p>
-        <div class="flex flex-wrap gap-2">
-          <a v-for="l in withDownload('sswan')" :key="l.login" :href="link('sswan', l.login)" class="btn-primary"><Icon name="download" class="!h-4 !w-4" />strongSwan profile · {{ l.login }}</a>
-        </div>
+        <ProfilesHint what="The strongSwan profile of each login" />
         <details class="mt-3">
           <summary class="cursor-pointer font-medium">Manual setup in the strongSwan app</summary>
           <p class="mt-2"><i>Add VPN profile</i>:</p>

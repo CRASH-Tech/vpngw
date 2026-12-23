@@ -5,6 +5,8 @@ import PageHeader from '@/components/PageHeader.vue'
 import StateChip from '@/components/StateChip.vue'
 import Icon from '@/components/Icon.vue'
 import SeenList from '@/components/SeenList.vue'
+import RuleSummary from '@/components/RuleSummary.vue'
+import type { Profile } from '@/api/access'
 import { access, type SessionCheck } from '@/api/access'
 import { act } from '@/lib/actions'
 import { ago, bytes, proto, rate, utc } from '@/lib/format'
@@ -34,6 +36,8 @@ async function load() {
 watch(() => [ip.value, route.query.dst], load, { immediate: true })
 
 const s = computed(() => check.value?.session)
+// rulesOf: the profile has rules of the user's own.
+const rulesOf = (p?: Profile) => !!p && (!!p.names?.length || !!p.excluded?.length || !!p.only)
 const problems = computed(() => check.value?.dests.filter((d) => !d.ok).length ?? 0)
 const ask = () => void router.replace({ query: { ...route.query, dst: dst.value.trim() || undefined } })
 
@@ -105,9 +109,20 @@ async function disconnect() {
             <span v-if="check.dns.length" class="font-mono">{{ check.dns.join(', ') }}</span>
             <span v-else class="text-slate-500">none (the client keeps its own)</span>
           </dd>
-          <template v-if="s.widened">
-            <dt class="text-slate-500">Routes</dt>
-            <dd class="text-amber-700 dark:text-amber-300">the profile grew since the client connected: the new routes come with a reconnect</dd>
+          <template v-if="rulesOf(s.routed ?? s.current)">
+            <dt class="text-slate-500">Own rules</dt>
+            <dd>
+              <RuleSummary :p="(s.routed ?? s.current)!" />
+              <p class="text-xs text-slate-500">as the client connected (its routes)</p>
+            </dd>
+          </template>
+          <template v-if="s.routed">
+            <dt class="text-slate-500">Rules changed</dt>
+            <dd>
+              <p class="text-amber-700 dark:text-amber-300">since the client connected: the firewall and the DNS server follow the new ones, the routes come with a reconnect</p>
+              <RuleSummary v-if="s.current && rulesOf(s.current)" :p="s.current" />
+              <p v-else class="text-xs text-slate-500">now: no own rules on this login</p>
+            </dd>
           </template>
         </dl>
       </section>

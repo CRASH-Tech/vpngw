@@ -5,6 +5,8 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	"vpngw/internal/config"
@@ -139,6 +141,15 @@ type meLogin struct {
 	Notes     []policy.Note `json:"notes,omitempty"`
 	Warnings  []string      `json:"warnings,omitempty"`
 	Downloads []string      `json:"downloads"`
+	// Exit: where its internet goes (vpnGateway, or the nearest exit).
+	// DNSGateway: the client asks this gateway's DNS server. Bypass:
+	// addresses of excluded names that leave from here now (live
+	// sessions). Reconnect: protocols of live sessions whose routes are
+	// older than the rules.
+	Exit       string   `json:"exit,omitempty"`
+	DNSGateway bool     `json:"dns_gateway,omitempty"`
+	Bypass     []string `json:"bypass,omitempty"`
+	Reconnect  []string `json:"reconnect,omitempty"`
 }
 
 type meSession struct {
@@ -210,7 +221,9 @@ func (s *Server) me(sess *Session) Me {
 		d.NoRoutes = len(opts) == 0
 	}
 	for _, o := range opts {
-		d.Logins = append(d.Logins, loginView(o, d.Protocols, sess.Emergency))
+		l := loginView(o, d.Protocols, sess.Emergency)
+		s.liveView(&l, sessions)
+		d.Logins = append(d.Logins, l)
 		d.LoginNames = append(d.LoginNames, o.Login)
 	}
 	if len(d.LoginNames) == 0 {
@@ -255,6 +268,13 @@ func loginView(o core.LoginOption, protocols map[string]bool, emergency bool) me
 		l.DNS = append(l.DNS, a.String())
 	}
 	l.Domain, l.FullTunnel, l.Warnings = p.Domain, p.FullTunnel, p.Warnings
+	l.DNSGateway = p.Proxied() || p.ExcludesNames()
+	switch {
+	case p.Gateway != "":
+		l.Exit = p.Gateway
+	case p.Internet:
+		l.Exit = "the nearest internet exit"
+	}
 	l.Internet, l.Only, l.Names, l.OwnDNS = p.Internet, p.Only, p.Names, p.OwnDNS
 	// The excluded networks this login would otherwise reach.
 	for _, k := range policy.Intersect(p.Keep, p.Reach) {
@@ -267,6 +287,29 @@ func loginView(o core.LoginOption, protocols map[string]bool, emergency bool) me
 		l.Downloads = append(l.Downloads, "ps1", "mobileconfig", "sswan", "swanctl")
 	}
 	return l
+}
+
+// liveView adds what the login's live sessions show: addresses that
+// bypass the exit now, and routes older than the profile.
+func (s *Server) liveView(l *meLogin, sessions []core.Session) {
+	seen := map[string]bool{}
+	for _, x := range sessions {
+		if !strings.EqualFold(x.Login, l.Login) {
+			continue
+		}
+		if x.Routed != nil && x.Profile != nil && x.Routed.ID != x.Profile.ID && !slices.Contains(l.Reconnect, x.Protocol) {
+			l.Reconnect = append(l.Reconnect, x.Protocol)
+		}
+		if s.Core.FW == nil {
+			continue
+		}
+		for _, a := range s.Core.FW.Bypassed(x.VPNIP) {
+			if !seen[a.String()] {
+				seen[a.String()] = true
+				l.Bypass = append(l.Bypass, a.String())
+			}
+		}
+	}
 }
 
 // meRules is a user's own rules with what they do.
@@ -288,8 +331,14 @@ func (s *Server) rulesView(sess *Session, chk core.RulesCheck) meRules {
 		config.OpenVPN:    s.Cfg.Bool("ENABLE_OPENVPN"),
 		config.IKEv2:      s.Cfg.Bool("ENABLE_IKEV2"),
 	}
+	var live []core.Session
+	if sess.User != nil {
+		live = s.Core.UserSessions(sess.User.ID, false)
+	}
 	for _, o := range chk.Logins {
-		out.Logins = append(out.Logins, loginView(o, protos, sess.Emergency))
+		l := loginView(o, protos, sess.Emergency)
+		s.liveView(&l, live)
+		out.Logins = append(out.Logins, l)
 	}
 	return out
 }

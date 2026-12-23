@@ -2,6 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import ConfirmHost from '@/components/ConfirmHost.vue'
 import ConnectGuide from '@/components/ConnectGuide.vue'
+import LoginsTable, { type ProfileLink } from '@/components/LoginsTable.vue'
+import RulesEditor from '@/components/RulesEditor.vue'
 import CopyButton from '@/components/CopyButton.vue'
 import Icon from '@/components/Icon.vue'
 import NotifyHost from '@/components/NotifyHost.vue'
@@ -11,7 +13,8 @@ import { session, signOut } from '@/api/session'
 import { act } from '@/lib/actions'
 import { ago, bytes, duration, proto as protoName, utc } from '@/lib/format'
 import { notify } from '@/lib/notify'
-import { detectPlatform, platforms, type Platform } from '@/lib/portal'
+import { detectPlatform, downloadURL, platforms, type Platform } from '@/lib/portal'
+import type { LoginView } from '@/lib/rules'
 import { theme } from '@/lib/theme'
 
 // The user portal: the VPN login and password, how to connect with each
@@ -87,6 +90,22 @@ const validity = computed(() => {
   const until = p.session_ends ? `Valid for ${duration(Date.parse(p.session_ends) - Date.now())}; signing in here again extends it` : 'Valid while your company sign-in is active'
   return p.last_ok ? `${until} · checked ${ago(p.last_ok)}` : until
 })
+// The profiles of a login for the protocol and platform chosen in Connect.
+const ikeKind: Record<Platform, [string, string]> = {
+  windows: ['ps1', 'Windows setup'],
+  macos: ['mobileconfig', 'macOS profile'],
+  ios: ['mobileconfig', 'iOS profile'],
+  android: ['sswan', 'strongSwan profile'],
+  linux: ['swanctl', 'swanctl.conf'],
+}
+function profilesOf(l: LoginView): ProfileLink[] {
+  const downloads = d.value?.logins.find((x) => x.login === l.login)?.downloads ?? []
+  const kind = proto.value === 'openvpn' ? 'ovpn' : proto.value === 'ikev2' ? ikeKind[platform.value][0] : ''
+  if (!kind || !downloads.includes(kind)) return []
+  const label = kind === 'ovpn' ? '.ovpn with the password' : ikeKind[platform.value][1]
+  return [{ label, href: downloadURL(kind, host.value, l.login, kind === 'ovpn') }]
+}
+const profilesNote = computed(() => (proto.value === 'anyconnect' ? 'enter by hand (Connect)' : '—'))
 const protoTabs = { anyconnect: 'AnyConnect', openvpn: 'OpenVPN', ikev2: 'IKEv2' }
 const tabClass = (on: boolean) => ['tab', on ? 'tab-active' : '']
 </script>
@@ -121,7 +140,7 @@ const tabClass = (on: boolean) => ['tab', on ? 'tab-active' : '']
           The gateway uses a temporary self-signed certificate: Cisco Secure Client and built-in IKEv2 clients refuse to connect until a trusted certificate is installed.
         </p>
         <p v-if="d.routes_widened" class="rounded-md bg-emerald-50 p-3 text-sm text-emerald-900 dark:bg-emerald-900/30 dark:text-emerald-100">
-          Your access grew. Reconnect to get the new routes<template v-if="d.protocols.ikev2"> (with Windows IKEv2, run the setup script again)</template>.
+          Your access changed. Reconnect to get the new routes<template v-if="d.protocols.ikev2"> (with Windows IKEv2, run the setup script again)</template>.
         </p>
         <p v-if="d.no_routes" class="rounded-md bg-red-50 p-3 text-sm text-red-900 dark:bg-red-900/30 dark:text-red-100">None of your groups gives VPN networks. Ask the administrator to add you to a VPN group.</p>
         <p v-if="d.password?.last_error" class="rounded-md bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-900/30 dark:text-amber-100">The identity provider check failed: {{ d.password.last_error }}</p>
@@ -138,7 +157,7 @@ const tabClass = (on: boolean) => ['tab', on ? 'tab-active' : '']
                 <span class="font-mono">{{ d.username }}</span>
                 <CopyButton :text="d.username" what="Login" />
               </div>
-              <p v-if="!d.emergency" class="mt-1 text-xs text-slate-500">Add <code>@group</code> for one network or for the internet: see <i>My networks</i>.</p>
+              <p v-if="!d.emergency" class="mt-1 text-xs text-slate-500">Add <code>@group</code> for one network or for the internet: see <i>My logins</i>.</p>
             </div>
             <div>
               <p class="mb-1 text-xs text-slate-500">Password</p>
@@ -226,47 +245,11 @@ const tabClass = (on: boolean) => ['tab', on ? 'tab-active' : '']
           </table>
         </section>
 
-        <details class="card" :open="d.logins.length <= 3">
-          <summary class="cursor-pointer p-4 text-sm font-semibold">
-            My networks <span class="font-normal text-slate-500">· {{ d.logins.length }} {{ d.logins.length === 1 ? 'login' : 'logins' }}: what each one connects to</span>
-          </summary>
-          <div class="overflow-x-auto">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Login</th>
-                  <th>Networks</th>
-                  <th>DNS</th>
-                  <th>Mode</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="l in d.logins" :key="l.login">
-                  <td class="font-mono text-xs whitespace-nowrap">{{ l.login }}</td>
-                  <td v-if="l.error" colspan="3" class="text-red-700 dark:text-red-300">{{ l.error }}</td>
-                  <template v-else>
-                    <td>
-                      <span class="flex flex-wrap gap-1"><span v-for="n in l.networks" :key="n" class="chip font-mono">{{ n }}</span></span>
-                      <p v-if="l.domains?.length" class="mt-1 text-xs">
-                        <span class="text-slate-500">sites:</span> {{ l.domains.join(', ') }}<template v-if="l.except?.length"><span class="text-slate-500"> except</span> {{ l.except.join(', ') }}</template>
-                      </p>
-                      <p v-for="w in l.warnings" :key="w" class="mt-1 text-xs text-amber-700 dark:text-amber-300">{{ w }}</p>
-                    </td>
-                    <td class="text-xs">
-                      <span v-if="l.domains?.length" class="text-slate-500">this gateway</span>
-                      <span v-else-if="l.dns?.length" class="font-mono">{{ l.dns.join(', ') }} {{ l.domain }}</span>
-                      <span v-else class="text-slate-500">—</span>
-                    </td>
-                    <td><span class="chip">{{ l.full_tunnel ? 'all traffic' : 'split tunnel' }}</span></td>
-                  </template>
-                </tr>
-                <tr v-if="!d.logins.length">
-                  <td colspan="4" class="py-6 text-center text-slate-500">No networks.</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </details>
+        <RulesEditor v-if="!d.emergency" :me="d" :profiles="profilesOf" :profiles-note="profilesNote" @saved="load" />
+        <section v-else id="my-logins" class="card">
+          <h2 class="p-4 pb-2 text-sm font-semibold">My logins</h2>
+          <LoginsTable :logins="d.logins" :profiles="profilesOf" :profiles-note="profilesNote" />
+        </section>
         <p class="text-center font-mono text-[11px] text-slate-400">vpngw {{ session.info?.version }}</p>
       </template>
     </main>

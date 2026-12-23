@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import LoginsTable from '@/components/LoginsTable.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StateChip from '@/components/StateChip.vue'
 import TabBar from '@/components/TabBar.vue'
@@ -8,6 +9,7 @@ import TrafficChart from '@/components/TrafficChart.vue'
 import { access, type JournalEntry, type PastSession, type TrafficBucket, type UserDetail, type UserTraffic } from '@/api/access'
 import { act } from '@/lib/actions'
 import { ago, bytes, proto, rate, utc, when } from '@/lib/format'
+import type { LoginView } from '@/lib/rules'
 import { useTab } from '@/lib/tabs'
 
 // A user: identity, the logins with their networks, traffic, sessions and
@@ -76,6 +78,27 @@ async function revoke() {
 }
 const disconnect = async (addr: string) => {
   if (await act({ title: `Disconnect ${addr}?`, action: 'Disconnect', danger: true }, () => access.disconnect(addr))) setTimeout(load, 1000)
+}
+// The logins as the portal shows them, read-only.
+const loginRows = computed<LoginView[]>(() =>
+  (u.value?.logins ?? []).map((l) => {
+    const p = l.profile
+    return {
+      login: l.login, group: l.group ?? '', error: l.error, networks: p?.networks ?? [], domains: p?.domains, except: p?.except,
+      dns: p?.dns, domain: p?.domain, full_tunnel: p?.full_tunnel, internet: p?.internet, only: p?.only, excluded: p?.excluded,
+      names: p?.names, own_dns: p?.own_dns, dns_gateway: p?.dns_gateway, exit: p?.gateway || (p?.internet ? l.default : undefined),
+      bypass: l.bypass, reconnect: l.reconnect, notes: l.notes, warnings: p?.warnings,
+    }
+  }),
+)
+const hasRules = computed(() => !!u.value && (!!u.value.rules.exclude?.length || !!u.value.rules.logins?.length))
+async function resetRules() {
+  if (!u.value) return
+  const ok = await act(
+    { title: `Reset ${u.value.name}'s own rules?`, detail: 'Every login gets what its group gives again. Live sessions take it at once; their routes change with a reconnect.', action: 'Reset rules', danger: true },
+    () => access.resetRules(name.value),
+  )
+  if (ok) void load()
 }
 const levelClass = (l: string) => (l === 'error' ? '!bg-red-100 dark:!bg-red-900/50' : l === 'warn' ? '!bg-amber-100 dark:!bg-amber-900/50' : '')
 </script>
@@ -175,6 +198,31 @@ const levelClass = (l: string) => (l === 'error' ? '!bg-red-100 dark:!bg-red-900
 
     <template v-else-if="active === 'networks'">
       <p v-if="!u.logins.length" class="card p-6 text-sm text-slate-500">The identity provider gives this user no VPN networks.</p>
+      <section class="card mb-4">
+        <div class="flex flex-wrap items-start gap-3 p-4 pb-2">
+          <div class="flex-1">
+            <h2 class="text-sm font-semibold">Logins</h2>
+            <p class="text-xs text-slate-500">What each login reaches with the user's own rules (set on the portal).</p>
+          </div>
+          <button v-if="hasRules" type="button" class="btn-danger !py-1 !text-xs" @click="resetRules">Reset rules</button>
+        </div>
+        <div v-if="hasRules" class="grid gap-3 px-4 pb-3 text-sm md:grid-cols-2">
+          <div>
+            <p class="mb-1 text-xs text-slate-500">Not through the VPN, every login</p>
+            <span class="flex flex-wrap gap-1">
+              <span v-for="x in u.rules.exclude ?? []" :key="x.entry" class="chip font-mono">{{ x.entry }}<template v-if="x.own_dns"> · own DNS</template></span>
+              <span v-if="!u.rules.exclude?.length" class="text-slate-500">nothing</span>
+            </span>
+          </div>
+          <div v-for="l in u.rules.logins ?? []" :key="l.group">
+            <p class="mb-1 text-xs text-slate-500">Rules of <span class="font-mono">{{ l.group ? `${u.name}@${l.group}` : u.name }}</span></p>
+            <span class="flex flex-wrap gap-1"><span v-for="e in l.entries" :key="e" class="chip font-mono">{{ e }}</span></span>
+          </div>
+        </div>
+        <p v-else class="px-4 pb-3 text-sm text-slate-500">No own rules: every login gets what its group gives.</p>
+        <LoginsTable :logins="loginRows" :notes="u.rule_notes" />
+      </section>
+      <h2 class="mb-2 text-sm font-semibold">Each login in detail</h2>
       <div class="grid items-start gap-4 xl:grid-cols-2">
         <section v-for="l in u.logins" :key="l.login" class="card p-4">
           <div class="mb-3 flex flex-wrap items-center gap-2">

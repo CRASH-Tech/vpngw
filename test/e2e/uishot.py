@@ -10,7 +10,9 @@ Home), "" the portal, "login" the sign-in page. Each is opened, given 3 s to loa
 (the SSE streams keep the network busy, so a plain --screenshot would fire
 too early or never), then captured as OUTDIR/<page>.png; exceptions and
 console errors of the page are printed. Options: UISHOT_SIZE=1400x860,
-UISHOT_THEME=light, UISHOT_WAIT=3 (seconds per page).
+UISHOT_THEME=light, UISHOT_WAIT=3 (seconds per page), UISHOT_COOKIE=<vpngw_session
+value> to use a session of a user instead (a portal user signed in through the
+IdP, test/e2e/authentik_login.py).
 """
 import base64, http.cookiejar, json, os, socket, ssl, struct, subprocess, sys, time, urllib.parse, urllib.request
 
@@ -20,7 +22,9 @@ PORT = 19222
 
 
 def login(base):
-    """The session cookie of the local administrator."""
+    """The session cookie of the local administrator (or UISHOT_COOKIE)."""
+    if os.environ.get("UISHOT_COOKIE"):
+        return os.environ["UISHOT_COOKIE"]
     jar = http.cookiejar.CookieJar()
     ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
     op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar), urllib.request.HTTPSHandler(context=ctx))

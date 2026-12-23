@@ -252,11 +252,20 @@ master.
 - Fixed on the way: a top-level domain (`*.ru`) was saved as `ru`, which
   the next reading dropped.
 
-### R5 — Portal and admin pages
+### R5 — Portal and admin pages (done)
 
-- *Not through the VPN* card, *My logins* table with editing and
-  preview, notes.
-- Admin user page and session pages.
+- Portal: *Not through the VPN* card (quick picks, *has its own DNS*),
+  *My logins* table (components/LoginsTable.vue) with each login's
+  *Rules* opened in place; every change is previewed (the table shows
+  the result, a bar saves or discards); *How to set it up* beside them
+  with the examples. The profiles of the protocol and platform chosen in
+  *Connect* are the table's *Profiles* column; *Connect* keeps the
+  instructions. Rows note "reconnect" (and "download again" for IKEv2),
+  the rules' notes and addresses that go around the exit now.
+- Panel: the user page's *Networks* tab shows the user's lists, the same
+  table read-only and *Reset rules*; the sessions list marks "rules
+  changed since", the session page shows the rules the client connected
+  with and the current ones.
 
 ### R6 — Map
 

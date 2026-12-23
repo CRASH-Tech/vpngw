@@ -1,5 +1,6 @@
 import type { SeenAs, Source, Trace } from './mesh'
 import { api } from './client'
+import type { Note, Rules } from '@/lib/rules'
 
 // Access in the API (internal/admin/api_access.go): sessions, users, the
 // journal, traffic.
@@ -25,7 +26,9 @@ export interface LiveSession {
   gateway?: string
   networks: string[]
   full_tunnel?: boolean
-  widened?: boolean
+  widened?: boolean // the profile changed since the client got its routes
+  current?: Profile // the profile now (firewall, DNS)
+  routed?: Profile // the one the client got its routes with, when they differ
 }
 
 export interface Totals {
@@ -122,6 +125,14 @@ export interface Profile {
   domain_pool?: string
   client_pool?: string
   warnings?: string[]
+  // The user's rules (lib/rules LoginView).
+  internet?: boolean
+  only?: boolean
+  excluded?: string[]
+  names?: string[]
+  own_dns?: boolean
+  dns_gateway?: boolean
+  resolvers?: string[]
 }
 
 export interface Login {
@@ -133,6 +144,9 @@ export interface Login {
   via: string[]
   default: string
   widened?: Record<string, number>
+  notes?: Note[]
+  bypass?: string[]
+  reconnect?: string[]
 }
 
 export interface UserDetail extends User {
@@ -143,6 +157,8 @@ export interface UserDetail extends User {
   logins: Login[]
   live: LiveSession[]
   claim?: string
+  rules: Rules
+  rule_notes: Note[]
 }
 
 export interface TrafficBucket {
@@ -247,6 +263,7 @@ export const access = {
   userTraffic: (name: string) => api.get<UserTraffic>(`${u(name)}/traffic`),
   userSessions: (name: string) => api.get<{ sessions: PastSession[] }>(`${u(name)}/sessions`),
   revoke: (name: string) => api.post<Message>(`${u(name)}/revoke`),
+  resetRules: (name: string) => api.del<Message>(`${u(name)}/rules`),
   revalidate: () => api.post<Message>('/api/users/revalidate'),
   journal: (query: string) => api.get<JournalPage>(`/api/journal${query ? `?${query}` : ''}`),
   traffic: () => api.get<TrafficSeries>('/api/traffic'),
