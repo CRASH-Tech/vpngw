@@ -159,10 +159,10 @@ const label = 'pt-0.5 text-slate-500 md:hidden'
           : ['border-slate-200 dark:border-slate-800', i % 2 ? 'md:bg-[var(--color-row-even)] dark:md:bg-[var(--color-row-even-dark)]' : ''],
       ]"
     >
-      <div class="flex items-center gap-1.5 md:px-3 md:py-2.5">
+      <div class="flex min-h-6 items-center gap-1.5 md:self-start md:px-3 md:py-2.5">
         <span v-if="r.live" class="h-2 w-2 flex-none rounded-full bg-emerald-500" title="Connected now" aria-label="Connected now" />
         <span class="font-mono text-xs whitespace-nowrap max-md:flex-1 max-md:text-sm">{{ r.l.login }}</span>
-        <button type="button" class="btn-secondary !p-1" :aria-label="`Copy ${r.l.login}`" title="Copy" @click="copy(r.l.login)"><Icon name="copy" class="!h-3.5 !w-3.5" /></button>
+        <button type="button" class="btn-secondary !p-0.5" :aria-label="`Copy ${r.l.login}`" title="Copy" @click="copy(r.l.login)"><Icon name="copy" class="!h-3.5 !w-3.5" /></button>
       </div>
 
       <p v-if="r.l.error" class="text-red-700 md:col-span-5 md:px-3 md:py-2.5 dark:text-red-300">{{ r.l.error }}</p>
