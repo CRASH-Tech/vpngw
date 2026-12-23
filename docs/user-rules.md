@@ -6,27 +6,29 @@ more networks, never another exit.
 
 ## Rules
 
-Each user has two kinds of lists. An entry is a network (`192.168.1.0/24`),
-a domain with its subdomains (`google.com` = `*.google.com`; `*.com`
-for a top-level domain) or `*`, every name (only in a login's list,
-without `!`).
+Each login (`alice`, `alice@vpn-internet`, `alice@vpn-dc1`) keeps all its
+rules (2026-12-23: the list for every login is gone). An entry is a
+network (`192.168.1.0/24`), a domain with its subdomains (`example.com` =
+`*.example.com`; `*.com` for a top-level domain) or `*`, every name
+(without `!`).
 
-- **Not through the VPN, for every login**: exclusions only (home
-  networks, a network behind another VPN, sites). An excluded network can
-  be marked **has its own DNS** (see *DNS*).
-- **Per login** (`alice`, `alice@vpn-internet`, `alice@vpn-dc1`): one list
-  of rules. An entry without `!` means "only this through the VPN"; as soon
-  as the list has one, the login is a whitelist. `!entry` excludes from it.
+- An entry without `!` means "only this through the VPN"; as soon as the
+  list has one, the login is a whitelist. `!entry` goes direct.
+- **Use VPN DNS** (on unless turned off, `own_dns` in the API): off, the
+  client's own resolvers stay usable on a login with the internet (see
+  *DNS*).
+
+Rules saved with the old list for every login get its entries in each of
+the user's logins, and its *has its own DNS* as *Use VPN DNS* off.
 
 Limits: 100 networks and 500 domains per user, all lists together.
 
 ### What a login gets
 
-Start with the group's profile: networks G, domains D, exit. The login's
-entries and the exclusions for every login form one list in which the
-most specific entry decides, for networks as for domains: an exclusion
-`10.0.0.0/8` for every login and `10.4.0.0/16` in a login's list leave
-10.4.0.0/16 through the VPN. On a tie `!` wins. Without entries lacking
+Start with the group's profile: networks G, domains D, exit. In the
+login's list the most specific entry decides, for networks as for
+domains: `!10.0.0.0/8` and `10.4.0.0/16` leave 10.4.0.0/16 through the
+VPN. On a tie `!` wins. Without entries lacking
 `!`, the list starts from "everything"; with them, from nothing. The
 login gets G ∩ the list, and the names of D the list allows (without D:
 the names the list includes).
@@ -107,10 +109,10 @@ With `*` every name a user visits holds a pool address for an hour:
 With internet access the client uses the gateway's DNS, and OpenVPN
 pushes `block-outside-dns` on Windows; the macOS/iOS profile sets
 `IncludeAllNetworks`. Both break another VPN's own DNS for its names.
-When an excluded network is marked **has its own DNS**, neither is used
-for that user: their names are resolved by the other VPN's client
-(macOS, iOS, Linux systemd-resolved, Windows NRPT). The price, shown next
-to the checkbox: Windows may then ask the home provider's resolvers too.
+With *Use VPN DNS* off, neither is used on that login: another VPN's
+names are resolved by its client (macOS, iOS, Linux systemd-resolved,
+Windows NRPT). The price: Windows may then ask the home provider's
+resolvers too.
 
 ### Checks on save
 
@@ -142,31 +144,25 @@ the IdP work as today.
 
 ### Portal
 
-- **Not through the VPN** card: the exclusions for every login, quick
-  picks (`192.168.0.0/24`, `192.168.1.0/24`, `10.0.0.0/24`), the
-  *has its own DNS* checkbox per network.
-- **My logins** table replaces *My networks* and the profile buttons of
-  *Connect*: a row per login with *Through the VPN* (networks, sites,
-  exit), *Not through the VPN* (the login's and every login's exclusions,
-  addresses that bypass now), *DNS*, *Mode* (all traffic, split, only
-  listed) and *Profiles* (the files of the protocol and platform chosen in
-  *Connect*). A row opens to edit the login's list, with the result shown
-  before saving. *Connect* keeps the instructions.
-- Notes on rows: "reconnect", "download again", "AnyConnect and IKEv2:
-  too many exclusions", the notes of the rules ("has no effect", "of …
-  the login gives only …").
-- **How to set it up**, beside the lists: what an entry can be, what `!`
-  and `*` do, the most specific entry, and ready examples to copy:
-  - *Home networks outside the VPN* (every login): `192.168.1.0/24`.
-  - *Everything through the VPN except Russian sites*: `!*.ru` — they
-    leave from the node you connect to, nothing leaks.
-  - *Every site through the VPN, Russian ones through your provider*:
-    `*`, `!*.ru` — traffic without DNS goes outside the VPN.
-  - *Only YouTube through the VPN*: `youtube.com`, `googlevideo.com`,
-    `ytimg.com`, `ggpht.com` — the rest goes outside it.
-  - *Work network and a few sites*: `10.1.0.0/16`, `youtube.com`.
-  And the limits: which logins have the internet (a whitelist of sites
-  needs one), browsers' own DNS over HTTPS, reconnecting.
+Reworked 2026-12-23 (mockups agreed with the user): short labels, no
+helper text, no examples, no presets.
+
+- **Password**: one line (show, copy, how long it is valid, a new one).
+- **Connect**: protocol and platform, the instructions.
+- **My logins**: a row per login, a card on a phone, columns *Login*
+  (with copy, a green dot while connected), *Exit* (the internet's exit
+  node, or the node the portal runs on without the internet, with its
+  country's flag), *Via VPN*, *Direct* (and "rest" when the login is not a
+  full tunnel), *VPN DNS*, *Profile* (the file of the protocol and
+  platform chosen in *Connect*), *Rules*. *Rules* turns the row into its
+  editor: an *Only* field under *Via VPN*, the direct entries under
+  *Direct*, *Use* under *VPN DNS* (logins with the internet), *Save* and
+  *Cancel* at the end. The row shows what the rules would do before they
+  are saved.
+- Notes under a row only when there are some: "reconnect", "download
+  again", "AnyConnect and IKEv2: too many exclusions", the notes of the
+  rules.
+- **Active connections**: a table, cards on a phone.
 
 ### Admin panel
 

@@ -1,26 +1,22 @@
 // Users' own rules (internal/policy/rules.go): what goes through the VPN,
 // as the portal edits them and the portal and the panel show them.
 
-export interface Exclusion {
-  entry: string
-  own_dns?: boolean
-}
-
+// LoginRules are one login's rules: entries without "!" are the only ones
+// through the VPN, "!entry" goes direct; own_dns: "Use VPN DNS" off.
 export interface LoginRules {
   group: string
   entries: string[]
+  own_dns?: boolean
 }
 
 export interface Rules {
-  exclude?: Exclusion[]
   logins?: LoginRules[]
 }
 
-// Note is a problem of the rules. error: they cannot be saved so; all: the
-// entry is in the list for every login; group: the login it is about.
+// Note is a problem of the rules. error: they cannot be saved so; group:
+// the login it is about.
 export interface Note {
   error?: boolean
-  all?: boolean
   group?: string
   entry?: string
   text: string
@@ -44,18 +40,11 @@ export interface LoginView {
   own_dns?: boolean
   dns_gateway?: boolean
   exit?: string
+  exit_cc?: string
   bypass?: string[]
   reconnect?: string[]
   notes?: Note[]
   warnings?: string[]
-}
-
-export const quickPicks = ['192.168.0.0/24', '192.168.1.0/24', '10.0.0.0/24']
-
-// isNetwork tells a network entry from a domain (as the server does: digits,
-// dots and an optional /bits).
-export function isNetwork(entry: string): boolean {
-  return /^!?\s*[\d.]+(\/\d+)?$/.test(entry.trim())
 }
 
 // parseEntries reads a list typed one entry per line (or separated by
@@ -67,31 +56,41 @@ export function parseEntries(text: string): string[] {
     .filter((e) => e !== '')
 }
 
-export function loginEntries(r: Rules, group: string): string[] {
-  return r.logins?.find((l) => l.group.toLowerCase() === group.toLowerCase())?.entries ?? []
+// loginRules are the rules of one login (none: empty).
+export function loginRules(r: Rules, group: string): LoginRules {
+  const l = r.logins?.find((x) => x.group.toLowerCase() === group.toLowerCase())
+  return { group, entries: [...(l?.entries ?? [])], own_dns: !!l?.own_dns }
 }
 
-// withLogin returns rules with the list of one login replaced (an empty
-// list removes it).
-export function withLogin(r: Rules, group: string, entries: string[]): Rules {
-  const logins = (r.logins ?? []).filter((l) => l.group.toLowerCase() !== group.toLowerCase())
-  if (entries.length) logins.push({ group, entries })
+// withLogin returns rules with the rules of one login replaced (none
+// removes it).
+export function withLogin(r: Rules, l: LoginRules): Rules {
+  const logins = (r.logins ?? []).filter((x) => x.group.toLowerCase() !== l.group.toLowerCase())
+  if (l.entries.length || l.own_dns) logins.push({ group: l.group, entries: [...l.entries], ...(l.own_dns ? { own_dns: true } : {}) })
   logins.sort((a, b) => a.group.localeCompare(b.group))
-  return { exclude: r.exclude ?? [], logins }
+  return { logins }
 }
 
-// sameRules compares rules as saved (order of the lists aside).
+// sameRules compares rules as saved (order of the logins aside).
 export function sameRules(a: Rules, b: Rules): boolean {
   const norm = (r: Rules) =>
-    JSON.stringify({
-      x: (r.exclude ?? []).map((e) => `${e.entry.trim().toLowerCase()}|${!!e.own_dns}`).sort(),
-      l: (r.logins ?? [])
-        .filter((l) => l.entries.length)
-        .map((l) => `${l.group.toLowerCase()}:${l.entries.map((e) => e.trim().toLowerCase()).join(',')}`)
+    JSON.stringify(
+      (r.logins ?? [])
+        .filter((l) => l.entries.length || l.own_dns)
+        .map((l) => `${l.group.toLowerCase()}:${!!l.own_dns}:${l.entries.map((e) => e.trim().toLowerCase()).join(',')}`)
         .sort(),
-    })
+    )
   return norm(a) === norm(b)
 }
+
+// only are a login's entries through the VPN, direct the ones with "!"
+// (without it).
+export const onlyOf = (l: LoginRules) => l.entries.filter((e) => !e.startsWith('!'))
+export const directOf = (l: LoginRules) => l.entries.filter((e) => e.startsWith('!')).map((e) => e.slice(1))
+
+// usesVPNDNS: the client asks the VPN's DNS servers (and only them, for
+// the internet).
+export const usesVPNDNS = (l: LoginView) => (!!l.dns_gateway || !!l.dns?.length) && !l.own_dns
 
 export type Mode = 'all' | 'all-less' | 'split' | 'only'
 
@@ -141,41 +140,9 @@ export function notesOf(notes: Note[], group: string): Note[] {
   return notes.filter((n) => (n.group ?? '').toLowerCase() === group.toLowerCase())
 }
 
-// commonNotes are the notes of the list for every login without a login
-// (the same note once).
-export function commonNotes(notes: Note[]): Note[] {
-  const seen = new Set<string>()
-  return notes.filter((n) => {
-    if (!n.all || n.group) return false
-    const k = `${n.entry}|${n.text}`
-    if (seen.has(k)) return false
-    seen.add(k)
-    return true
-  })
-}
-
 // reconnectNote says what a login's live sessions need for the new routes.
 export function reconnectNote(protos: string[] | undefined): string {
   if (!protos?.length) return ''
   if (protos.includes('ikev2')) return 'Reconnect for the new routes; with the Windows script or the strongSwan app on Android, download the profile again first.'
   return 'Reconnect for the new routes.'
 }
-
-export interface Example {
-  title: string
-  every?: boolean // the list for every login
-  entries: string[]
-  note: string
-}
-
-export const examples: Example[] = [
-  { title: 'Home networks outside the VPN', every: true, entries: ['192.168.1.0/24'], note: 'On every login: your printer and NAS stay reachable.' },
-  { title: 'Everything through the VPN except Russian sites', entries: ['!*.ru'], note: 'They leave from the node you connect to; nothing leaks.' },
-  {
-    title: 'Every site through the VPN, Russian ones through your provider',
-    entries: ['*', '!*.ru'],
-    note: 'Traffic without DNS (addresses typed in, some games and calls) goes outside the VPN.',
-  },
-  { title: 'Only YouTube through the VPN', entries: ['youtube.com', 'googlevideo.com', 'ytimg.com', 'ggpht.com'], note: 'The rest goes outside it.' },
-  { title: 'Work network and a few sites', entries: ['10.1.0.0/16', 'youtube.com'], note: 'Only these through the VPN.' },
-]

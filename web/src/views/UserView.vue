@@ -91,7 +91,7 @@ const loginRows = computed<LoginView[]>(() =>
     }
   }),
 )
-const hasRules = computed(() => !!u.value && (!!u.value.rules.exclude?.length || !!u.value.rules.logins?.length))
+const hasRules = computed(() => !!u.value && !!u.value.rules.logins?.length)
 async function resetRules() {
   if (!u.value) return
   const ok = await act(
@@ -207,16 +207,9 @@ const levelClass = (l: string) => (l === 'error' ? '!bg-red-100 dark:!bg-red-900
           <button v-if="hasRules" type="button" class="btn-danger !py-1 !text-xs" @click="resetRules">Reset rules</button>
         </div>
         <div v-if="hasRules" class="grid gap-3 px-4 pb-3 text-sm md:grid-cols-2">
-          <div>
-            <p class="mb-1 text-xs text-slate-500">Not through the VPN, every login</p>
-            <span class="flex flex-wrap gap-1">
-              <span v-for="x in u.rules.exclude ?? []" :key="x.entry" class="chip font-mono">{{ x.entry }}<template v-if="x.own_dns"> · own DNS</template></span>
-              <span v-if="!u.rules.exclude?.length" class="text-slate-500">nothing</span>
-            </span>
-          </div>
           <div v-for="l in u.rules.logins ?? []" :key="l.group">
             <p class="mb-1 text-xs text-slate-500">Rules of <span class="font-mono">{{ l.group ? `${u.name}@${l.group}` : u.name }}</span></p>
-            <span class="flex flex-wrap gap-1"><span v-for="e in l.entries" :key="e" class="chip font-mono">{{ e }}</span></span>
+            <span class="flex flex-wrap gap-1"><span v-for="e in l.entries" :key="e" class="chip font-mono">{{ e }}</span><span v-if="l.own_dns" class="chip">no VPN DNS</span></span>
           </div>
         </div>
         <p v-else class="px-4 pb-3 text-sm text-slate-500">No own rules: every login gets what its group gives.</p>

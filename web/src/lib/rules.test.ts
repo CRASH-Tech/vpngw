@@ -1,25 +1,30 @@
 import { describe, expect, it } from 'vitest'
-import { commonNotes, isNetwork, loginEntries, mode, notesOf, outside, parseEntries, reconnectNote, sameRules, through, withLogin, type LoginView } from './rules'
+import { directOf, loginRules, mode, notesOf, onlyOf, outside, parseEntries, reconnectNote, sameRules, through, usesVPNDNS, withLogin, type LoginView } from './rules'
 
 const base: LoginView = { login: 'alice@inet', group: 'inet', networks: ['0.0.0.0/0'] }
 
 describe('rules', () => {
   it('reads lists', () => {
     expect(parseEntries(' youtube.com\n\n!*.ru, 10.1.0.0/16 ')).toEqual(['youtube.com', '!*.ru', '10.1.0.0/16'])
-    expect(isNetwork('!10.4.0.0/16')).toBe(true)
-    expect(isNetwork('1.2.3.4')).toBe(true)
-    expect(isNetwork('*.ru')).toBe(false)
   })
   it('edits one login', () => {
-    let r = withLogin({ exclude: [{ entry: '192.168.1.0/24' }] }, 'inet', ['!*.ru'])
-    expect(loginEntries(r, 'INET')).toEqual(['!*.ru'])
-    r = withLogin(r, 'inet', [])
-    expect(r.logins).toEqual([])
-    expect(r.exclude?.length).toBe(1)
+    let r = withLogin({ logins: [{ group: 'dc', entries: ['!10.4.5.0/24'] }] }, { group: 'inet', entries: ['!example.org', 'example.com'] })
+    const l = loginRules(r, 'INET')
+    expect(onlyOf(l)).toEqual(['example.com'])
+    expect(directOf(l)).toEqual(['example.org'])
+    r = withLogin(r, { group: 'inet', entries: [], own_dns: true })
+    expect(loginRules(r, 'inet')).toEqual({ group: 'inet', entries: [], own_dns: true })
+    r = withLogin(r, { group: 'inet', entries: [] })
+    expect(r.logins?.map((x) => x.group)).toEqual(['dc'])
   })
   it('compares rules as saved', () => {
-    expect(sameRules({ exclude: [{ entry: 'a.com' }, { entry: 'b.com' }] }, { exclude: [{ entry: 'B.com' }, { entry: 'a.com', own_dns: false }], logins: [{ group: 'g', entries: [] }] })).toBe(true)
-    expect(sameRules({ exclude: [{ entry: '10.8.0.0/16', own_dns: true }] }, { exclude: [{ entry: '10.8.0.0/16' }] })).toBe(false)
+    expect(sameRules({ logins: [{ group: 'g', entries: ['a.com', 'b.com'] }] }, { logins: [{ group: 'G', entries: ['A.com', 'b.com'] }, { group: 'x', entries: [] }] })).toBe(true)
+    expect(sameRules({ logins: [{ group: 'g', entries: [], own_dns: true }] }, {})).toBe(false)
+  })
+  it('tells whether the VPN DNS is used', () => {
+    expect(usesVPNDNS({ ...base, dns: ['1.1.1.1'] })).toBe(true)
+    expect(usesVPNDNS({ ...base, dns: ['1.1.1.1'], own_dns: true })).toBe(false)
+    expect(usesVPNDNS(base)).toBe(false)
   })
   it('names the mode', () => {
     expect(mode({ ...base, full_tunnel: true, internet: true })).toBe('all')
@@ -36,13 +41,7 @@ describe('rules', () => {
     expect(through({ ...base, networks: ['10.1.0.0/16'], only: true, names: ['youtube.com'] }).sites).toEqual(['youtube.com'])
   })
   it('sorts notes', () => {
-    const notes = [
-      { all: true, entry: '10.250.0.0/16', text: 'needed' },
-      { all: true, entry: '10.250.0.0/16', text: 'needed' },
-      { all: true, group: 'dc', entry: '10.4.0.0/16', text: 'unreachable' },
-      { group: 'dc', text: 'reaches nothing', error: true },
-    ]
-    expect(commonNotes(notes).length).toBe(1)
+    const notes = [{ group: 'dc', entry: '10.4.0.0/16', text: 'unreachable' }, { group: 'dc', text: 'reaches nothing', error: true }, { group: 'inet', text: 'x' }]
     expect(notesOf(notes, 'DC').length).toBe(2)
   })
   it('tells how to get new routes', () => {

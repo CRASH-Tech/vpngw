@@ -34,6 +34,8 @@ type Deps struct {
 	// remotes, connection name, saved login, saved password).
 	OVPNProfile func(username, meta string, remotes []string, name, login, password string) (string, error)
 	Version     string
+	// NodeCountry is the country code of a mesh node by name ("" unknown).
+	NodeCountry func(name string) string
 }
 
 // Server is the HTTP handler of the portal and the admin panel.

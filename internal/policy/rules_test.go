@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"fmt"
 	"math/rand"
 	"net/netip"
 	"reflect"
@@ -87,7 +88,7 @@ func TestRulesNoneKeepTheProfile(t *testing.T) {
 }
 
 func TestRulesExcludeHomeFromFullTunnel(t *testing.T) {
-	p, notes := inetProfile(t).WithRules(Rules{Exclude: []Exclusion{{Entry: "192.168.1.0/24"}, {Entry: "172.20.0.0/16", OwnDNS: true}, {Entry: "bank.ru"}}})
+	p, notes := inetProfile(t).WithRules(Rules{Logins: []LoginRules{{Group: "vpn-inet", Entries: []string{"!192.168.1.0/24", "!172.20.0.0/16", "!bank.ru"}, OwnDNS: true}}})
 	if len(notes) != 0 {
 		t.Fatalf("notes: %v", notes)
 	}
@@ -119,16 +120,13 @@ func TestRulesExcludeHomeFromFullTunnel(t *testing.T) {
 }
 
 func TestRulesWhitelist(t *testing.T) {
-	r := Rules{
-		Exclude: []Exclusion{{Entry: "10.0.0.0/8"}},
-		Logins:  []LoginRules{{Group: "VPN-INET", Entries: []string{"10.4.0.0/16", "!10.4.5.0/24", "google.com", "!mail.google.com"}}},
-	}
+	r := Rules{Logins: []LoginRules{{Group: "VPN-INET", Entries: []string{"!10.0.0.0/8", "10.4.0.0/16", "!10.4.5.0/24", "google.com", "!mail.google.com"}}}}
 	p, notes := inetProfile(t).WithRules(r)
 	if len(notes) != 0 {
 		t.Fatalf("notes: %v", notes)
 	}
 	if !reflect.DeepEqual(strs(p.Allow), strs(Subtract(pfx("10.4.0.0/16"), pfx("10.4.5.0/24")))) {
-		t.Fatalf("the login's /16 beats the /8 for every login: %v", p.Allow)
+		t.Fatalf("the /16 beats the /8: %v", p.Allow)
 	}
 	if !p.Only || p.Internet || len(p.DNS) != 0 || !p.Proxied() || len(p.Upstream) != 1 || p.Upstream[0].String() != "10.4.0.53" {
 		t.Fatalf("whitelist: %+v", p)
@@ -165,8 +163,8 @@ func TestRulesWhitelistWithinGroup(t *testing.T) {
 		t.Fatal("a listed name goes through only inside the login's networks")
 	}
 	// An exclusion over a split tunnel takes networks away: a warning.
-	_, notes = dc.WithRules(Rules{Exclude: []Exclusion{{Entry: "10.4.5.0/24"}}})
-	if len(notes) != 1 || notes[0].Error || !notes[0].All || notes[0].Entry != "10.4.5.0/24" {
+	_, notes = dc.WithRules(Rules{Logins: []LoginRules{{Group: "vpn-dc1", Entries: []string{"!10.4.5.0/24"}}}})
+	if len(notes) != 1 || notes[0].Error || notes[0].Entry != "!10.4.5.0/24" {
 		t.Fatalf("notes: %+v", notes)
 	}
 	// Excluding everything the login has.
@@ -178,7 +176,7 @@ func TestRulesWhitelistWithinGroup(t *testing.T) {
 
 func TestRulesExcludeFromDomainGroup(t *testing.T) {
 	g, _ := Build("vpn-proxy", []GroupRoutes{{Domains: []string{"youtube.com", "*.com"}, Gateway: "lat"}}, nil, "")
-	p, _ := g.WithRules(Rules{Exclude: []Exclusion{{Entry: "music.youtube.com"}, {Entry: "bank.com"}}})
+	p, _ := g.WithRules(Rules{Logins: []LoginRules{{Group: "vpn-proxy", Entries: []string{"!music.youtube.com", "!bank.com"}}}})
 	nr := p.NameRules()
 	if !nr.Proxy("www.youtube.com") || nr.Proxy("music.youtube.com") || nr.Proxy("online.bank.com") || !nr.Proxy("example.com") || nr.Proxy("example.org") {
 		t.Fatal("group names less the user's")
@@ -196,17 +194,16 @@ func TestRulesExcludeFromDomainGroup(t *testing.T) {
 
 func TestRulesNormalize(t *testing.T) {
 	r := Rules{
-		Exclude: []Exclusion{{Entry: " 192.168.1.5/24 "}, {Entry: "!192.168.1.0/24"}, {Entry: "*.Bank.RU.", OwnDNS: true}, {Entry: "fd00::/8"}, {Entry: "0.0.0.0/0"}},
 		Logins: []LoginRules{
-			{Group: "vpn-inet", Entries: []string{"10.1.1.1", "!youtube.com", "bad_/x"}},
+			{Group: "vpn-inet", Entries: []string{"10.1.1.1", "!youtube.com", "bad_/x", " !192.168.1.5/24 ", "!192.168.1.0/24", "!*.Bank.RU.", "!fd00::/8", "!0.0.0.0/0"}},
 			{Group: "VPN-INET", Entries: []string{"10.2.0.0/16"}},
 			{Group: "empty", Entries: []string{"  "}},
+			{Group: "dns", OwnDNS: true},
 		},
 	}
 	out, notes := r.Normalize()
 	want := Rules{
-		Exclude: []Exclusion{{Entry: "192.168.1.0/24"}, {Entry: "bank.ru"}},
-		Logins:  []LoginRules{{Group: "vpn-inet", Entries: []string{"10.1.1.1/32", "!youtube.com"}}},
+		Logins: []LoginRules{{Group: "dns", OwnDNS: true}, {Group: "vpn-inet", Entries: []string{"10.1.1.1/32", "!youtube.com", "!192.168.1.0/24", "!bank.ru"}}},
 	}
 	if !reflect.DeepEqual(out, want) {
 		t.Fatalf("normalized: %+v", out)
@@ -216,7 +213,7 @@ func TestRulesNormalize(t *testing.T) {
 	}
 	var many Rules
 	for i := 0; i <= MaxRuleNetworks; i++ {
-		many.Exclude = append(many.Exclude, Exclusion{Entry: addr(v4(netip.MustParseAddr("10.0.0.0"))+uint32(i)*256).String() + "/24"})
+		many.Logins = append(many.Logins, LoginRules{Group: fmt.Sprint("g", i), Entries: []string{"!" + addr(v4(netip.MustParseAddr("10.0.0.0"))+uint32(i)*256).String() + "/24"}})
 	}
 	if _, notes := many.Normalize(); len(notes) != 1 || !strings.Contains(notes[0].Text, "at most 100") {
 		t.Fatalf("limit: %+v", notes)
@@ -224,18 +221,15 @@ func TestRulesNormalize(t *testing.T) {
 }
 
 func TestRulesReserved(t *testing.T) {
-	r := Rules{Exclude: []Exclusion{{Entry: "10.0.0.0/8"}, {Entry: "192.168.1.0/24"}}, Logins: []LoginRules{{Group: "g", Entries: []string{"!198.18.0.0/15", "10.240.0.0/20"}}}}
+	r := Rules{Logins: []LoginRules{{Group: "h", Entries: []string{"!10.0.0.0/8", "!192.168.1.0/24"}}, {Group: "g", Entries: []string{"!198.18.0.0/15", "10.240.0.0/20"}}}}
 	notes := r.CheckReserved(pfx("10.240.0.0/20", "198.18.0.0/16"))
-	if len(notes) != 2 || !notes[0].All || notes[1].Group != "g" || !strings.Contains(notes[0].Text, "10.240.0.0/20") {
+	if len(notes) != 2 || notes[0].Group != "h" || notes[1].Group != "g" || !strings.Contains(notes[0].Text, "10.240.0.0/20") {
 		t.Fatalf("reserved: %+v", notes)
 	}
 }
 
 func TestRulesEveryName(t *testing.T) {
-	r := Rules{
-		Exclude: []Exclusion{{Entry: "10.171.121.0/24"}},
-		Logins:  []LoginRules{{Group: "vpn-inet", Entries: []string{"*", "!*.ru", "!rhost.io"}}},
-	}
+	r := Rules{Logins: []LoginRules{{Group: "vpn-inet", Entries: []string{"*", "!*.ru", "!rhost.io"}}}}
 	if _, notes := r.Normalize(); len(notes) != 0 {
 		t.Fatalf("notes: %+v", notes)
 	}
@@ -251,7 +245,7 @@ func TestRulesEveryName(t *testing.T) {
 	if !reflect.DeepEqual(strs(p.Allow), []string{"198.18.0.0/15"}) {
 		t.Fatalf("only the pool is routed: %v", p.Allow)
 	}
-	for _, bad := range []Rules{{Exclude: []Exclusion{{Entry: "*"}}}, {Logins: []LoginRules{{Group: "g", Entries: []string{"!*"}}}}} {
+	for _, bad := range []Rules{{Logins: []LoginRules{{Group: "g", Entries: []string{"!*"}}}}} {
 		if _, notes := bad.Normalize(); !HasErrors(notes) {
 			t.Errorf("%+v accepted", bad)
 		}
@@ -266,6 +260,31 @@ func TestRulesNoEffect(t *testing.T) {
 	}
 }
 
+func TestRulesFold(t *testing.T) {
+	r := Rules{
+		Exclude: []Exclusion{{Entry: "192.168.1.0/24", OwnDNS: true}, {Entry: "bank.com"}},
+		Logins:  []LoginRules{{Group: "VPN-INET", Entries: []string{"example.com"}}},
+	}
+	got := r.Fold([]string{"", "vpn-inet"})
+	want := Rules{Logins: []LoginRules{
+		{Group: "VPN-INET", Entries: []string{"example.com", "!192.168.1.0/24", "!bank.com"}, OwnDNS: true},
+		{Group: "", Entries: []string{"!192.168.1.0/24", "!bank.com"}, OwnDNS: true},
+	}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("fold: %+v", got)
+	}
+	if same := want.Fold([]string{"x"}); !reflect.DeepEqual(same, want) {
+		t.Fatal("rules without the old list change")
+	}
+}
+
+func TestRulesOwnDNSAlone(t *testing.T) {
+	p, notes := inetProfile(t).WithRules(Rules{Logins: []LoginRules{{Group: "vpn-inet", OwnDNS: true}}})
+	if len(notes) != 0 || !p.OwnDNS || !p.FullTunnel {
+		t.Fatalf("own DNS without entries: %+v %v", p, notes)
+	}
+}
+
 func TestSplitRoutes(t *testing.T) {
 	got := strs(SplitRoutes(Subtract(pfx("0.0.0.0/0"), pfx("10.202.0.0/24"))))
 	if got[0] != "1.0.0.0/8" || strings.HasPrefix(strings.Join(got, " "), "0.") {
@@ -277,11 +296,11 @@ func TestSplitRoutes(t *testing.T) {
 }
 
 func TestTopLevelDomainSurvivesNormalize(t *testing.T) {
-	r, notes := Rules{Exclude: []Exclusion{{Entry: "*.ru"}}, Logins: []LoginRules{{Group: "g", Entries: []string{"!.COM"}}}}.Normalize()
-	if len(notes) != 0 || r.Exclude[0].Entry != "*.ru" || r.Logins[0].Entries[0] != "!*.com" {
+	r, notes := Rules{Logins: []LoginRules{{Group: "g", Entries: []string{"!.COM", "*.ru"}}}}.Normalize()
+	if len(notes) != 0 || r.Logins[0].Entries[0] != "!*.com" || r.Logins[0].Entries[1] != "*.ru" {
 		t.Fatalf("%+v %+v", r, notes)
 	}
-	if again, _ := r.Normalize(); again.Exclude[0].Entry != "*.ru" {
+	if again, _ := r.Normalize(); again.Logins[0].Entries[1] != "*.ru" {
 		t.Fatalf("again: %+v", again)
 	}
 }

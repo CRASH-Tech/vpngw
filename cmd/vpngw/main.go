@@ -690,7 +690,15 @@ func run() error {
 	})
 
 	// 5. Portal and admin panel.
-	deps := portal.Deps{Core: c, Cfg: cfg, Store: st, OIDC: oc, TLS: tlsm, Configs: configs, Processes: procs, Version: version}
+	deps := portal.Deps{Core: c, Cfg: cfg, Store: st, OIDC: oc, TLS: tlsm, Configs: configs, Processes: procs, Version: version,
+		NodeCountry: func(name string) string {
+			for _, n := range tun.Map().Nodes {
+				if strings.EqualFold(n.Name, name) {
+					return n.Country
+				}
+			}
+			return ""
+		}}
 	if ovpn != nil {
 		deps.OVPNProfile = func(username, meta string, remotes []string, name, login, password string) (string, error) {
 			return ovpn.Profile(username, meta, remotes, openvpn.ProfileOptions{Name: name, Login: login, Password: password})

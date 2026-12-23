@@ -2,9 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import ConfirmHost from '@/components/ConfirmHost.vue'
 import ConnectGuide from '@/components/ConnectGuide.vue'
-import LoginsTable, { type ProfileLink } from '@/components/LoginsTable.vue'
-import RulesEditor from '@/components/RulesEditor.vue'
-import CopyButton from '@/components/CopyButton.vue'
+import type { ProfileLink } from '@/components/LoginsTable.vue'
+import PortalLogins from '@/components/PortalLogins.vue'
 import Icon from '@/components/Icon.vue'
 import NotifyHost from '@/components/NotifyHost.vue'
 import StateChip from '@/components/StateChip.vue'
@@ -87,8 +86,7 @@ const disconnect = async (addr: string) => {
 const validity = computed(() => {
   const p = d.value?.password
   if (!p) return ''
-  const until = p.session_ends ? `Valid for ${duration(Date.parse(p.session_ends) - Date.now())}; signing in here again extends it` : 'Valid while your company sign-in is active'
-  return p.last_ok ? `${until} · checked ${ago(p.last_ok)}` : until
+  return p.session_ends ? `Valid for ${duration(Date.parse(p.session_ends) - Date.now())}` : 'Valid while you are signed in'
 })
 // The profiles of a login for the protocol and platform chosen in Connect.
 const ikeKind: Record<Platform, [string, string]> = {
@@ -105,7 +103,6 @@ function profilesOf(l: LoginView): ProfileLink[] {
   const label = kind === 'ovpn' ? '.ovpn with the password' : ikeKind[platform.value][1]
   return [{ label, href: downloadURL(kind, host.value, l.login, kind === 'ovpn') }]
 }
-const profilesNote = computed(() => (proto.value === 'anyconnect' ? 'enter by hand (Connect)' : '—'))
 const protoTabs = { anyconnect: 'AnyConnect', openvpn: 'OpenVPN', ikev2: 'IKEv2' }
 const tabClass = (on: boolean) => ['tab', on ? 'tab-active' : '']
 </script>
@@ -145,34 +142,17 @@ const tabClass = (on: boolean) => ['tab', on ? 'tab-active' : '']
         <p v-if="d.no_routes" class="rounded-md bg-red-50 p-3 text-sm text-red-900 dark:bg-red-900/30 dark:text-red-100">None of your groups gives VPN networks. Ask the administrator to add you to a VPN group.</p>
         <p v-if="d.password?.last_error" class="rounded-md bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-900/30 dark:text-amber-100">The identity provider check failed: {{ d.password.last_error }}</p>
 
-        <section class="card p-4">
-          <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <h2 class="text-sm font-semibold">Credentials</h2>
-            <button v-if="!d.emergency" type="button" class="btn-danger !py-1 !text-xs" @click="reissue">Issue a new password</button>
-          </div>
-          <div class="grid gap-4 md:grid-cols-2">
-            <div>
-              <p class="mb-1 text-xs text-slate-500">VPN login</p>
-              <div class="flex items-center gap-2">
-                <span class="font-mono">{{ d.username }}</span>
-                <CopyButton :text="d.username" what="Login" />
-              </div>
-              <p v-if="!d.emergency" class="mt-1 text-xs text-slate-500">Add <code>@group</code> for one network or for the internet: see <i>My logins</i>.</p>
-            </div>
-            <div>
-              <p class="mb-1 text-xs text-slate-500">Password</p>
-              <p v-if="d.emergency" class="text-sm text-slate-500">The local administrator's password (EMERGENCY_PASS).</p>
-              <template v-else-if="d.password?.active">
-                <div class="flex flex-wrap items-center gap-2">
-                  <span class="font-mono">{{ shown ? password : '••••••••••••••••' }}</span>
-                  <button type="button" class="btn-secondary !px-2 !py-1 !text-xs" @click="toggleShow"><Icon :name="shown ? 'eye-off' : 'eye'" class="!h-3.5 !w-3.5" />{{ shown ? 'Hide' : 'Show' }}</button>
-                  <button type="button" class="btn-secondary !px-2 !py-1 !text-xs" @click="copyPassword"><Icon name="copy" class="!h-3.5 !w-3.5" />Copy</button>
-                </div>
-                <p class="mt-1 text-xs text-slate-500" :title="utc(d.password.issued)">{{ validity }}</p>
-              </template>
-              <p v-else class="text-sm text-slate-500">No active password. Sign out and in again to get a new one.</p>
-            </div>
-          </div>
+        <section class="card flex flex-wrap items-center gap-x-3 gap-y-2 p-4">
+          <h2 class="text-sm font-semibold">Password</h2>
+          <p v-if="d.emergency" class="text-sm text-slate-500">EMERGENCY_PASS</p>
+          <template v-else-if="d.password?.active">
+            <span class="font-mono">{{ shown ? password : '••••••••••••••••' }}</span>
+            <button type="button" class="btn-secondary !px-2 !py-1 !text-xs" @click="toggleShow"><Icon :name="shown ? 'eye-off' : 'eye'" class="!h-3.5 !w-3.5" />{{ shown ? 'Hide' : 'Show' }}</button>
+            <button type="button" class="btn-secondary !px-2 !py-1 !text-xs" @click="copyPassword"><Icon name="copy" class="!h-3.5 !w-3.5" />Copy</button>
+            <span class="min-w-48 flex-1 text-xs text-slate-500" :title="utc(d.password.issued)">{{ validity }}</span>
+          </template>
+          <p v-else class="flex-1 text-sm text-slate-500">None: sign out and in again.</p>
+          <button v-if="!d.emergency" type="button" class="btn-danger !py-1 !text-xs" @click="reissue">New password</button>
         </section>
 
         <section v-if="protos.length" class="card p-4">
@@ -204,51 +184,73 @@ const tabClass = (on: boolean) => ['tab', on ? 'tab-active' : '']
           <ConnectGuide :me="d" :host="host" :proto="proto" :platform="platform" />
         </section>
 
-        <section class="card overflow-x-auto">
-          <div class="flex items-center justify-between p-4 pb-2">
-            <h2 class="text-sm font-semibold">Active connections</h2>
-            <span class="text-xs text-slate-500">{{ d.sessions.length }} of {{ d.session_limit }} allowed</span>
-          </div>
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Protocol</th>
-                <th>Login</th>
-                <th>From</th>
-                <th>VPN address</th>
-                <th>Connected</th>
-                <th class="text-right">Received</th>
-                <th class="text-right">Sent</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="s in d.sessions" :key="s.addr">
-                <td>{{ protoName(s.proto) }}</td>
-                <td class="font-mono text-xs">{{ s.login }}</td>
-                <td class="font-mono text-xs">{{ s.from }}</td>
-                <td class="font-mono text-xs">{{ s.addr }}</td>
-                <td :title="utc(s.since)">
-                  <template v-if="s.since">{{ ago(s.since) }}</template>
-                  <StateChip v-else state="warn">connecting</StateChip>
-                </td>
-                <td class="text-right whitespace-nowrap">{{ bytes(s.in) }}</td>
-                <td class="text-right whitespace-nowrap">{{ bytes(s.out) }}</td>
-                <td class="text-right">
-                  <button type="button" class="btn-secondary !px-2 !py-1 !text-xs" @click="disconnect(s.addr)">Disconnect</button>
-                </td>
-              </tr>
-              <tr v-if="!d.sessions.length">
-                <td colspan="8" class="py-6 text-center text-slate-500">No active connections.</td>
-              </tr>
-            </tbody>
-          </table>
+        <section id="my-logins" class="max-md:space-y-3 md:card">
+          <h2 class="text-sm font-semibold md:p-4 md:pb-2">My logins</h2>
+          <PortalLogins :me="d" :profiles="profilesOf" :editable="!d.emergency" @saved="load" />
         </section>
 
-        <RulesEditor v-if="!d.emergency" :me="d" :profiles="profilesOf" :profiles-note="profilesNote" @saved="load" />
-        <section v-else id="my-logins" class="card">
-          <h2 class="p-4 pb-2 text-sm font-semibold">My logins</h2>
-          <LoginsTable :logins="d.logins" :profiles="profilesOf" :profiles-note="profilesNote" />
+        <section class="max-md:space-y-3 md:card">
+          <div class="flex items-center justify-between md:p-4 md:pb-2">
+            <h2 class="text-sm font-semibold">Active connections</h2>
+            <span class="text-xs text-slate-500">{{ d.sessions.length }} of {{ d.session_limit }}</span>
+          </div>
+          <div class="hidden overflow-x-auto md:block">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Protocol</th>
+                  <th>Login</th>
+                  <th>From</th>
+                  <th>VPN address</th>
+                  <th>Connected</th>
+                  <th class="text-right">Received</th>
+                  <th class="text-right">Sent</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="s in d.sessions" :key="s.addr">
+                  <td>{{ protoName(s.proto) }}</td>
+                  <td class="font-mono text-xs">{{ s.login }}</td>
+                  <td class="font-mono text-xs">{{ s.from }}</td>
+                  <td class="font-mono text-xs">{{ s.addr }}</td>
+                  <td :title="utc(s.since)">
+                    <template v-if="s.since">{{ ago(s.since) }}</template>
+                    <StateChip v-else state="warn">connecting</StateChip>
+                  </td>
+                  <td class="text-right whitespace-nowrap">{{ bytes(s.in) }}</td>
+                  <td class="text-right whitespace-nowrap">{{ bytes(s.out) }}</td>
+                  <td class="text-right">
+                    <button type="button" class="btn-secondary !px-2 !py-1 !text-xs" @click="disconnect(s.addr)">Disconnect</button>
+                  </td>
+                </tr>
+                <tr v-if="!d.sessions.length">
+                  <td colspan="8" class="py-6 text-center text-slate-500">None.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="space-y-3 md:hidden">
+            <div v-for="s in d.sessions" :key="s.addr" class="space-y-2 rounded-lg border border-slate-200 p-3 text-sm dark:border-slate-800">
+              <dl class="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-3 gap-y-1">
+                <dt class="text-slate-500">Login</dt>
+                <dd class="font-mono text-xs">{{ s.login }}</dd>
+                <dt class="text-slate-500">Protocol</dt>
+                <dd>{{ protoName(s.proto) }}</dd>
+                <dt class="text-slate-500">From</dt>
+                <dd class="font-mono text-xs">{{ s.from }}</dd>
+                <dt class="text-slate-500">Address</dt>
+                <dd class="font-mono text-xs">{{ s.addr }}</dd>
+                <dt class="text-slate-500">Connected</dt>
+                <dd :title="utc(s.since)">
+                  <template v-if="s.since">{{ ago(s.since) }} · ↓ {{ bytes(s.in) }} ↑ {{ bytes(s.out) }}</template>
+                  <StateChip v-else state="warn">connecting</StateChip>
+                </dd>
+              </dl>
+              <button type="button" class="btn-secondary w-full justify-center" @click="disconnect(s.addr)">Disconnect</button>
+            </div>
+            <p v-if="!d.sessions.length" class="text-sm text-slate-500">None.</p>
+          </div>
         </section>
         <p class="text-center font-mono text-[11px] text-slate-400">vpngw {{ session.info?.version }}</p>
       </template>

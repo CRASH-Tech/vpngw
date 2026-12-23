@@ -207,7 +207,7 @@ func TestRulesAPI(t *testing.T) {
 	if rec := c.do("GET", "/api/me/rules", "", &got); rec.Code != http.StatusOK || !got.Rules.IsZero() || len(got.Logins) != 3 {
 		t.Fatalf("no rules: %d %+v", rec.Code, got)
 	}
-	good := `{"exclude":[{"entry":"192.168.1.0/24"}],"logins":[{"group":"vpn-internet","entries":["youtube.com","googlevideo.com"]}]}`
+	good := `{"logins":[{"group":"","entries":["!192.168.1.0/24"]},{"group":"vpn-internet","entries":["youtube.com","googlevideo.com"]}]}`
 	got = meRules{}
 	if rec := c.do("POST", "/api/me/rules/preview", good, &got); rec.Code != http.StatusOK || len(got.Notes) != 0 {
 		t.Fatalf("preview: %d %+v", rec.Code, got)
@@ -249,12 +249,12 @@ func TestRulesAPI(t *testing.T) {
 				t.Errorf("dc login: %+v", l)
 			}
 		case "vpn-internet":
-			if !l.Only || strings.Join(l.Names, ",") != "googlevideo.com,youtube.com" || strings.Join(l.Excluded, ",") != "192.168.1.0/24" {
+			if !l.Only || strings.Join(l.Names, ",") != "googlevideo.com,youtube.com" || len(l.Excluded) != 0 {
 				t.Errorf("internet login: %+v", l)
 			}
 		}
 	}
-	if c.do("GET", "/api/me/rules", "", &got); len(got.Rules.Exclude) != 1 || len(got.Rules.Logins) != 1 {
+	if c.do("GET", "/api/me/rules", "", &got); len(got.Rules.Exclude) != 0 || len(got.Rules.Logins) != 2 {
 		t.Fatalf("saved: %+v", got.Rules)
 	}
 	// The internet less excluded names: the gateway's DNS, the nearest exit.

@@ -19,7 +19,7 @@ func TestRulesOf(t *testing.T) {
 		t.Fatalf("no profile: %+v", r)
 	}
 	// The internet less a home network and Russian sites.
-	p, _ := group().WithRules(policy.Rules{Exclude: []policy.Exclusion{{Entry: "192.168.1.0/24"}, {Entry: "!*.ru"}}})
+	p, _ := group().WithRules(policy.Rules{Logins: []policy.LoginRules{{Group: "vpn-internet", Entries: []string{"!192.168.1.0/24", "!*.ru"}}}})
 	bypass := []netip.Addr{netip.MustParseAddr("77.88.55.88")}
 	r := RulesOf(p, p, bypass)
 	if r == nil || r.Only || r.Changed || !slices.Equal(r.Excluded, []string{"192.168.1.0/24"}) || !slices.Equal(r.Names, []string{"!ru"}) ||

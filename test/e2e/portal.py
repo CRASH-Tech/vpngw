@@ -85,7 +85,7 @@ class Portal:
         return self.api("GET", "/api/me/rules")
 
     def set_rules(self, rules):
-        """Saves the user's rules ({"exclude": [...], "logins": [...]});
+        """Saves the user's rules ({"logins": [{"group", "entries", "own_dns"}]});
         rules with errors raise APIError (422)."""
         return self.api("PUT", "/api/me/rules", rules)
 

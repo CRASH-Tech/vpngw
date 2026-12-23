@@ -59,7 +59,7 @@ func TestProfilesOfInternetLessANetwork(t *testing.T) {
 		}
 		return p
 	}
-	p, _ := internet().WithRules(policy.Rules{Exclude: []policy.Exclusion{{Entry: "192.168.1.0/24"}}})
+	p, _ := internet().WithRules(policy.Rules{Logins: []policy.LoginRules{{Group: "vpn-internet", Entries: []string{"!192.168.1.0/24"}}}})
 	if !p.Internet || p.FullTunnel {
 		t.Fatalf("profile %+v", p)
 	}
@@ -78,7 +78,7 @@ func TestProfilesOfInternetLessANetwork(t *testing.T) {
 		t.Fatalf("windows:\n%s", ps)
 	}
 	// Its own DNS: the other VPN's resolvers stay first on Windows.
-	own, _ := internet().WithRules(policy.Rules{Exclude: []policy.Exclusion{{Entry: "10.8.0.0/16", OwnDNS: true}}})
+	own, _ := internet().WithRules(policy.Rules{Logins: []policy.LoginRules{{Group: "vpn-internet", Entries: []string{"!10.8.0.0/16"}, OwnDNS: true}}})
 	if !own.OwnDNS || strings.Contains(string(WindowsScript("vpn.example.com", "alice@vpn-internet", own)), "IpInterfaceMetric") {
 		t.Fatalf("own DNS: %+v", own)
 	}

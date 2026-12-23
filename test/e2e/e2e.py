@@ -213,7 +213,7 @@ def personal_rules(p, password, logins):
     saved = p.rules()["rules"]
     try:
         try:
-            p.set_rules({"exclude": [{"entry": POOL_NET}]})
+            p.set_rules({"logins": [{"group": RULES_GROUP, "entries": ["!" + POOL_NET]}]})
             refused = ""
         except APIError as e:
             refused = str(e)
@@ -238,12 +238,12 @@ def personal_rules(p, password, logins):
             disconnect(c)
             c.stop()
 
-        # A full tunnel less a home network (every login) and a VPN network
-        # (this login): never routed into the tunnel, the firewall drops the
-        # VPN network even with a route added by hand.
+        # A full tunnel less a home network and a VPN network: never routed
+        # into the tunnel, the firewall drops the VPN network even with a
+        # route added by hand.
         home = ".".join(HOME.split(".")[:3]) + ".0/24" if HOME else ""
-        excl = [{"entry": home}] if home else []
-        out = p.set_rules({"exclude": excl, "logins": [{"group": RULES_GROUP, "entries": ["!" + excluded]}]})
+        excl = ["!" + home] if home else []
+        out = p.set_rules({"logins": [{"group": RULES_GROUP, "entries": excl + ["!" + excluded]}]})
         row = next((l for l in out["logins"] if l["login"] == rlogin), {})
         step("rules: exclusions keep the login's internet", bool(row.get("internet")) and excluded in row.get("excluded", []), json.dumps(row.get("excluded")))
         for proto in ("openvpn", "anyconnect", "ikev2"):
@@ -268,7 +268,7 @@ def personal_rules(p, password, logins):
 
         # A site excluded from the full tunnel: its real address, sent to the
         # internet from this node, not through the login's exit.
-        p.set_rules({"exclude": [{"entry": site}]})
+        p.set_rules({"logins": [{"group": RULES_GROUP, "entries": ["!" + site]}]})
         for proto in ("openvpn", "anyconnect", "ikev2"):
             c = Client("xs-" + proto)
             ip = connect(c, proto, rlogin, password)

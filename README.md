@@ -19,7 +19,7 @@ application generates it, starts the servers and reloads them.
   of all groups except `0.0.0.0/0`: internet through the VPN only with an
   explicit group.
 - Personal rules: on the portal each user narrows what goes through the
-  VPN — networks and sites kept outside it for every login (a home network,
+  VPN, login by login — networks and sites kept outside it (a home network,
   another VPN, a bank), or a login that sends only what it lists (a few
   sites, one network). Rules never give more than the groups, nor another
   exit; excluded networks are never routed into the tunnel and the firewall

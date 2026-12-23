@@ -141,12 +141,14 @@ type meLogin struct {
 	Notes     []policy.Note `json:"notes,omitempty"`
 	Warnings  []string      `json:"warnings,omitempty"`
 	Downloads []string      `json:"downloads"`
-	// Exit: where its internet goes (vpnGateway, or the nearest exit).
-	// DNSGateway: the client asks this gateway's DNS server. Bypass:
+	// Exit: where its internet goes (vpnGateway, or the nearest exit);
+	// without the internet, the node the portal runs on. ExitCC: that
+	// node's country. DNSGateway: the client asks this gateway's DNS server. Bypass:
 	// addresses of excluded names that leave from here now (live
 	// sessions). Reconnect: protocols of live sessions whose routes are
 	// older than the rules.
 	Exit       string   `json:"exit,omitempty"`
+	ExitCC     string   `json:"exit_cc,omitempty"`
 	DNSGateway bool     `json:"dns_gateway,omitempty"`
 	Bypass     []string `json:"bypass,omitempty"`
 	Reconnect  []string `json:"reconnect,omitempty"`
@@ -223,6 +225,7 @@ func (s *Server) me(sess *Session) Me {
 	for _, o := range opts {
 		l := loginView(o, d.Protocols, sess.Emergency)
 		s.liveView(&l, sessions)
+		s.exitView(&l)
 		d.Logins = append(d.Logins, l)
 		d.LoginNames = append(d.LoginNames, o.Login)
 	}
@@ -275,7 +278,7 @@ func loginView(o core.LoginOption, protocols map[string]bool, emergency bool) me
 	case p.Gateway != "":
 		l.Exit = p.Gateway
 	default:
-		l.Exit = "the nearest internet exit"
+		l.Exit = "nearest"
 	}
 	l.Internet, l.Only, l.Names, l.OwnDNS = p.Internet, p.Only, p.Names, p.OwnDNS
 	// The excluded networks this login would otherwise reach.
@@ -289,6 +292,20 @@ func loginView(o core.LoginOption, protocols map[string]bool, emergency bool) me
 		l.Downloads = append(l.Downloads, "ps1", "mobileconfig", "sswan", "swanctl")
 	}
 	return l
+}
+
+// exitView names the node of a login without the internet (this one)
+// and the exit's country.
+func (s *Server) exitView(l *meLogin) {
+	if l.Error != "" {
+		return
+	}
+	if l.Exit == "" {
+		l.Exit = s.Cfg.NodeName()
+	}
+	if s.NodeCountry != nil {
+		l.ExitCC = s.NodeCountry(l.Exit)
+	}
 }
 
 // liveView adds what the login's live sessions show: addresses that
@@ -340,6 +357,7 @@ func (s *Server) rulesView(sess *Session, chk core.RulesCheck) meRules {
 	for _, o := range chk.Logins {
 		l := loginView(o, protos, sess.Emergency)
 		s.liveView(&l, live)
+		s.exitView(&l)
 		out.Logins = append(out.Logins, l)
 	}
 	return out

@@ -184,20 +184,15 @@ rules on the user page (*Networks*, with *Reset rules*) and the sessions
 they connected with. The design and its reasons: [user-rules.md](user-rules.md).
 
 An entry is a network (`192.168.1.0/24`), a name with its subdomains
-(`google.com`; `*.ru` for a top-level domain) or `*`, every name. A user has
-two lists:
+(`example.com`; `*.com` for a top-level domain) or `*`, every name. Each
+login (`alice`, `alice@vpn-internet`; *My logins → Rules*) has its own list:
+an entry without `!` means "only this through the VPN" — one such entry
+makes the login a whitelist; `!entry` goes direct (a home network, a network
+behind another VPN, a site). *Use VPN DNS* off keeps the client's own
+resolvers usable (below).
 
-- **Not through the VPN** (portal card of that name): exclusions for every
-  login — a home network, a network behind another VPN, a site. A network
-  may be marked *has its own DNS* (below).
-- **A login's rules** (`alice`, `alice@vpn-internet`; *My logins → Rules*):
-  an entry without `!` means "only this through the VPN" — one such entry
-  makes the login a whitelist; `!entry` excludes.
-
-Both lists form one list per login in which, as in `vpnRoutes`, the most
-specific entry decides (on a tie the `!`): `10.0.0.0/8` excluded for every
-login and `10.4.0.0/16` in a login's list leave 10.4.0.0/16 through the
-VPN. Limits: 100 networks and 500 names per user. Every change is previewed
+As in `vpnRoutes`, the most specific entry decides (on a tie the `!`):
+`!10.0.0.0/8` and `10.4.0.0/16` leave 10.4.0.0/16 through the VPN. Limits: 100 networks and 500 names per user. Every change is previewed
 on the portal before it is saved; errors (an exclusion over the VPN pools or
 `VPN_DOMAIN_POOL`, a whitelisted network the login does not give at all,
 rules with which a login reaches nothing, the limits) refuse the save,
@@ -233,8 +228,8 @@ are excluded with the network, not as names.
 
 **DNS.** An internet login uses the gateway's DNS (`block-outside-dns` for
 OpenVPN on Windows, `IncludeAllNetworks` in the Apple profile). Both break
-another VPN's DNS for its own names, so an excluded network marked *has its
-own DNS* turns them off for that user, and the Windows script sets no VPN
+another VPN's DNS for its own names, so *Use VPN DNS* off turns them off
+for that login, and the Windows script sets no VPN
 interface metric: the other VPN's client resolves its names (macOS, iOS,
 systemd-resolved, Windows NRPT); Windows may then also ask the home
 provider's resolvers.

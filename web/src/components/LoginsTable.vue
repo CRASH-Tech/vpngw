@@ -100,7 +100,7 @@ const noteClass = (n: Note) => (n.error ? 'text-red-700 dark:text-red-300' : 'te
             <td :colspan="cols - 1" class="!pt-0 text-xs">
               <p v-if="r.reconnect" class="text-emerald-700 dark:text-emerald-300">{{ r.reconnect }}</p>
               <p v-for="(n, i) in r.notes" :key="i" :class="noteClass(n)">
-                <template v-if="n.entry && !n.text.includes(n.entry)"><span class="font-mono">{{ n.entry }}</span>: </template>{{ n.text }}<span v-if="n.all" class="text-slate-500"> (every login)</span>
+                <template v-if="n.entry && !n.text.includes(n.entry)"><span class="font-mono">{{ n.entry }}</span>: </template>{{ n.text }}
               </p>
               <p v-for="w in r.l.warnings" :key="w" class="text-amber-700 dark:text-amber-300">{{ w }}</p>
             </td>

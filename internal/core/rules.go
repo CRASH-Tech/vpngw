@@ -17,7 +17,8 @@ import (
 var ErrRulesInvalid = errors.New("the rules have errors")
 
 // UserRules returns a user's own rules (none for the emergency
-// administrator, nil).
+// administrator, nil). Rules saved with the old list for every login get
+// it in each of the user's logins.
 func UserRules(u *store.User) policy.Rules {
 	var r policy.Rules
 	if u == nil || u.Rules == "" {
@@ -27,7 +28,19 @@ func UserRules(u *store.User) policy.Rules {
 		slog.Warn("invalid saved rules", "user", u.Username, "err", err)
 		return policy.Rules{}
 	}
-	return r
+	return r.Fold(loginGroups(u))
+}
+
+// loginGroups are the groups of a user's logins, "" the plain login (as
+// AvailableLogins lists them).
+func loginGroups(u *store.User) []string {
+	claim, _ := policy.ParseClaim(json.RawMessage(u.VPNClaim))
+	avail := policy.Available(claim)
+	var out []string
+	if claim.Default != nil || len(avail) > 0 {
+		out = append(out, "")
+	}
+	return append(out, policy.GroupNames(avail)...)
 }
 
 // RulesCheck is what a user's rules do: in canonical form, their notes,
@@ -103,19 +116,16 @@ func rulesSummary(r policy.Rules) string {
 		return "own rules removed"
 	}
 	var parts []string
-	if len(r.Exclude) > 0 {
-		var ex []string
-		for _, x := range r.Exclude {
-			ex = append(ex, x.Entry)
-		}
-		parts = append(parts, "not through the VPN: "+strings.Join(ex, ", "))
-	}
 	for _, l := range r.Logins {
 		name := l.Group
 		if name == "" {
 			name = "the login without a group"
 		}
-		parts = append(parts, fmt.Sprintf("%s: %s", name, strings.Join(l.Entries, ", ")))
+		s := strings.Join(l.Entries, ", ")
+		if l.OwnDNS {
+			s = strings.TrimPrefix(s+", without VPN DNS", ", ")
+		}
+		parts = append(parts, fmt.Sprintf("%s: %s", name, s))
 	}
 	s := "own rules: " + strings.Join(parts, "; ")
 	if len(s) > 1000 {

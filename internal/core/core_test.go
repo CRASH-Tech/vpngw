@@ -336,7 +336,7 @@ func TestOwnRulesKeepSessions(t *testing.T) {
 	u, pw := e.Login(t)
 	inet := connect(t, e, config.AnyConnect, "alice@vpn-internet", pw)
 	before := inet.Profile.ID
-	r := policy.Rules{Exclude: []policy.Exclusion{{Entry: "192.168.1.0/24"}}}
+	r := policy.Rules{Logins: []policy.LoginRules{{Group: "vpn-internet", Entries: []string{"!192.168.1.0/24"}}}}
 	if _, err := e.Core.SaveRules(u, r, "alice", "rules.changed", "203.0.113.7"); err != nil {
 		t.Fatal(err)
 	}
@@ -349,19 +349,33 @@ func TestOwnRulesKeepSessions(t *testing.T) {
 	}
 	// Saved: the next connection gets it, and the store has it.
 	stored, _ := e.Store.UserByID(u.ID)
-	if got := core.UserRules(stored); len(got.Exclude) != 1 {
+	if got := core.UserRules(stored); len(got.Logins) != 1 || len(got.Logins[0].Entries) != 1 {
 		t.Fatalf("stored rules: %+v", got)
 	}
 	// Rules with errors are refused and change nothing.
-	bad := policy.Rules{Exclude: []policy.Exclusion{{Entry: "10.250.0.0/16"}}}
+	bad := policy.Rules{Logins: []policy.LoginRules{{Group: "vpn-internet", Entries: []string{"!10.250.0.0/16"}}}}
 	if chk, err := e.Core.SaveRules(u, bad, "alice", "rules.changed", ""); !errors.Is(err, core.ErrRulesInvalid) || !policy.HasErrors(chk.Notes) {
 		t.Fatalf("an exclusion of the VPN pool: %v %+v", err, chk.Notes)
 	}
 	// Revalidation keeps the rules (SaveUser does not write them).
 	e.Core.RevalidateUser(context.Background(), u.ID)
 	stored, _ = e.Store.UserByID(u.ID)
-	if got := core.UserRules(stored); len(got.Exclude) != 1 {
+	if got := core.UserRules(stored); len(got.Logins) != 1 {
 		t.Fatalf("rules after revalidation: %+v", got)
+	}
+	// Rules saved with the old list for every login: each login gets it.
+	if err := e.Store.SetUserRules(u.ID, `{"exclude":[{"entry":"192.168.7.0/24","own_dns":true}]}`); err != nil {
+		t.Fatal(err)
+	}
+	stored, _ = e.Store.UserByID(u.ID)
+	got := core.UserRules(stored)
+	if len(got.Exclude) != 0 || len(got.Logins) < 2 {
+		t.Fatalf("old rules folded: %+v", got)
+	}
+	for _, l := range got.Logins {
+		if !l.OwnDNS || len(l.Entries) != 1 || l.Entries[0] != "!192.168.7.0/24" {
+			t.Fatalf("old rules folded: %+v", got)
+		}
 	}
 	// Reset.
 	if _, err := e.Core.SaveRules(stored, policy.Rules{}, "admin", "rules.reset", ""); err != nil {
@@ -402,7 +416,7 @@ func TestOwnRulesLoadIKEv2Profiles(t *testing.T) {
 	pp := &preparer{Backend: &testutil.Backend{Proto: config.IKEv2}, loaded: map[string]bool{}}
 	e.Core.RegisterBackend(pp)
 	u, _ := e.Login(t)
-	r := policy.Rules{Exclude: []policy.Exclusion{{Entry: "192.168.1.0/24"}}}
+	r := policy.Rules{Logins: []policy.LoginRules{{Group: "vpn-internet", Entries: []string{"!192.168.1.0/24"}}}}
 	if _, err := e.Core.SaveRules(u, r, "alice", "rules.changed", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -421,9 +435,9 @@ func TestOwnRulesLoadIKEv2Profiles(t *testing.T) {
 func TestTooManyExclusionsForAnyConnectIKEv2(t *testing.T) {
 	e := testutil.NewEnv(t, nil)
 	u, pw := e.Login(t)
-	var r policy.Rules
+	r := policy.Rules{Logins: []policy.LoginRules{{Group: "vpn-internet"}}}
 	for i := 1; i <= 100; i++ {
-		r.Exclude = append(r.Exclude, policy.Exclusion{Entry: netip.PrefixFrom(netip.AddrFrom4([4]byte{45, byte(i), 3, 0}), 24).String()})
+		r.Logins[0].Entries = append(r.Logins[0].Entries, "!"+netip.PrefixFrom(netip.AddrFrom4([4]byte{45, byte(i), 3, 0}), 24).String())
 	}
 	chk, err := e.Core.SaveRules(u, r, "alice", "rules.changed", "")
 	if err != nil {
@@ -448,7 +462,7 @@ func TestTooManyExclusionsForAnyConnectIKEv2(t *testing.T) {
 		t.Fatalf("OpenVPN keeps the login: %+v", s.Profile)
 	}
 	// A few exclusions fit, and the routes never cover them.
-	r.Exclude = r.Exclude[:3]
+	r.Logins[0].Entries = r.Logins[0].Entries[:3]
 	if _, err := e.Core.SaveRules(u, r, "alice", "rules.changed", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -465,7 +479,7 @@ func TestExcludedNamesGetTheGatewaysDNS(t *testing.T) {
 	e := testutil.NewEnv(t, nil)
 	u, pw := e.Login(t)
 	own := connect(t, e, config.OpenVPN, "alice@vpn-internet", pw).Profile.DNS[0]
-	r := policy.Rules{Exclude: []policy.Exclusion{{Entry: "*.ru"}}}
+	r := policy.Rules{Logins: []policy.LoginRules{{Group: "vpn-internet", Entries: []string{"!*.ru"}}}}
 	if _, err := e.Core.SaveRules(u, r, "alice", "rules.changed", ""); err != nil {
 		t.Fatal(err)
 	}

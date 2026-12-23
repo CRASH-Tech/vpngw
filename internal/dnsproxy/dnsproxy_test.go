@@ -204,7 +204,7 @@ func TestExcludedNamesBypass(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, _ = p.WithRules(policy.Rules{Exclude: []policy.Exclusion{{Entry: "*.ru"}}})
+	p, _ = p.WithRules(policy.Rules{Logins: []policy.LoginRules{{Group: "inet", Entries: []string{"!*.ru"}}}})
 	p = p.WithDomainProxy(netip.MustParsePrefix("198.18.0.0/16"), netip.MustParseAddr("198.18.0.1"))
 	if !p.ExcludesNames() || p.DNS[0].String() != "198.18.0.1" || len(p.Resolvers) != 1 {
 		t.Fatalf("profile %+v", p)

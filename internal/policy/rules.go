@@ -3,6 +3,7 @@ package policy
 import (
 	"fmt"
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -18,35 +19,64 @@ const (
 // domain with its subdomains ("google.com" = "*.google.com"; "*.com" for a
 // top-level domain) or "*": every name.
 type Rules struct {
-	// Exclude: not through the VPN, on every login.
-	Exclude []Exclusion `json:"exclude,omitempty"`
-	// Logins: the rules of single logins. An entry without "!" means "only
+	// Logins: the rules of each login. An entry without "!" means "only
 	// this through the VPN" (the login becomes a whitelist), "!entry"
-	// excludes.
+	// keeps it outside.
 	Logins []LoginRules `json:"logins,omitempty"`
+	// Exclude: rules saved before each login kept its own; Fold moves
+	// them into the logins.
+	Exclude []Exclusion `json:"exclude,omitempty"`
 }
 
-// Exclusion is an entry of Rules.Exclude.
+// Exclusion is an entry of the old list for every login.
 type Exclusion struct {
-	Entry string `json:"entry"`
-	// OwnDNS: a network whose names its own DNS resolves (another VPN):
-	// the client's other resolvers stay usable.
-	OwnDNS bool `json:"own_dns,omitempty"`
+	Entry  string `json:"entry"`
+	OwnDNS bool   `json:"own_dns,omitempty"`
 }
 
 // LoginRules are the rules of one login: Group is its group, "" for the
-// plain login.
+// plain login. OwnDNS: the client's own resolvers stay usable on a login
+// with the internet (no block-outside-dns, no IncludeAllNetworks); the
+// portal shows it as "Use VPN DNS" off.
 type LoginRules struct {
 	Group   string   `json:"group"`
 	Entries []string `json:"entries"`
+	OwnDNS  bool     `json:"own_dns,omitempty"`
+}
+
+// Fold moves the old list for every login into the logins of groups
+// ("" the plain login): each gets its entries with "!" and OwnDNS when one
+// of them had it.
+func (r Rules) Fold(groups []string) Rules {
+	if len(r.Exclude) == 0 {
+		return r
+	}
+	out := Rules{}
+	for _, l := range r.Logins {
+		out.Logins = append(out.Logins, LoginRules{Group: l.Group, Entries: slices.Clone(l.Entries), OwnDNS: l.OwnDNS})
+	}
+	own := false
+	for _, x := range r.Exclude {
+		own = own || x.OwnDNS
+	}
+	for _, g := range groups {
+		i := slices.IndexFunc(out.Logins, func(l LoginRules) bool { return strings.EqualFold(l.Group, g) })
+		if i < 0 {
+			out.Logins = append(out.Logins, LoginRules{Group: g})
+			i = len(out.Logins) - 1
+		}
+		for _, x := range r.Exclude {
+			out.Logins[i].Entries = append(out.Logins[i].Entries, "!"+strings.TrimPrefix(strings.TrimSpace(x.Entry), "!"))
+		}
+		out.Logins[i].OwnDNS = out.Logins[i].OwnDNS || own
+	}
+	return out
 }
 
 // Note is a problem of a user's rules. Error: the rules cannot be saved
-// so. All: the entry is in the list for every login. Group names the
-// login it is about ("" the plain one, or none).
+// so. Group names the login it is about ("" the plain one, or none).
 type Note struct {
 	Error bool   `json:"error,omitempty"`
-	All   bool   `json:"all,omitempty"`
 	Group string `json:"group,omitempty"`
 	Entry string `json:"entry,omitempty"`
 	Text  string `json:"text"`
@@ -65,14 +95,14 @@ func HasErrors(notes []Note) bool {
 // IsZero reports whether the rules are empty.
 func (r Rules) IsZero() bool { return len(r.Exclude) == 0 && len(r.Logins) == 0 }
 
-// Login returns the entries of the login with group g.
-func (r Rules) Login(g string) []string {
+// Login returns the rules of the login with group g.
+func (r Rules) Login(g string) LoginRules {
 	for _, l := range r.Logins {
 		if strings.EqualFold(l.Group, g) {
-			return l.Entries
+			return l
 		}
 	}
-	return nil
+	return LoginRules{Group: g}
 }
 
 // ruleEntry is a parsed entry: a network or a normalized domain.
@@ -129,8 +159,8 @@ func parseEntry(s string) (ruleEntry, error) {
 }
 
 // Normalize checks rules as a user saves them: entries in their canonical
-// form, each once, empty lists dropped. Notes are errors: invalid entries,
-// "only through the VPN" in the list for every login, the limits.
+// form, each once, empty logins dropped. Notes are errors: invalid
+// entries, the limits. Call Fold first: the old list is dropped here.
 func (r Rules) Normalize() (Rules, []Note) {
 	var out Rules
 	var notes []Note
@@ -142,26 +172,6 @@ func (r Rules) Normalize() (Rules, []Note) {
 			names++
 		}
 	}
-	seen := map[string]bool{}
-	for _, x := range r.Exclude {
-		e, err := parseEntry(x.Entry)
-		if err != nil {
-			notes = append(notes, Note{Error: true, All: true, Entry: x.Entry, Text: err.Error()})
-			continue
-		}
-		if e.name == "*" {
-			notes = append(notes, Note{Error: true, All: true, Entry: x.Entry, Text: "*: every name goes through the VPN or none; it belongs in a login's list"})
-			continue
-		}
-		e.not = false
-		k := e.String()
-		if seen[k] {
-			continue
-		}
-		seen[k] = true
-		count(e)
-		out.Exclude = append(out.Exclude, Exclusion{Entry: k, OwnDNS: x.OwnDNS && e.net.IsValid()})
-	}
 	groups := map[string]bool{}
 	for _, l := range r.Logins {
 		g := strings.TrimSpace(l.Group)
@@ -170,7 +180,7 @@ func (r Rules) Normalize() (Rules, []Note) {
 			continue
 		}
 		groups[strings.ToLower(g)] = true
-		lr := LoginRules{Group: g}
+		lr := LoginRules{Group: g, OwnDNS: l.OwnDNS}
 		seen := map[string]bool{}
 		for _, s := range l.Entries {
 			e, err := parseEntry(s)
@@ -186,7 +196,7 @@ func (r Rules) Normalize() (Rules, []Note) {
 			count(e)
 			lr.Entries = append(lr.Entries, k)
 		}
-		if len(lr.Entries) > 0 {
+		if len(lr.Entries) > 0 || lr.OwnDNS {
 			out.Logins = append(out.Logins, lr)
 		}
 	}
@@ -212,15 +222,9 @@ func (r Rules) CheckReserved(reserved []netip.Prefix) []Note {
 		}
 		if hit := Intersect([]netip.Prefix{e.net}, reserved); len(hit) > 0 {
 			n.Error, n.Entry = true, s
-			if n.All {
-				n.Entry = e.net.String()
-			}
 			n.Text = fmt.Sprintf("%s takes in %s, which the VPN itself needs", e.net, hit[0])
 			notes = append(notes, n)
 		}
-	}
-	for _, x := range r.Exclude {
-		check("!"+x.Entry, Note{All: true})
 	}
 	for _, l := range r.Logins {
 		for _, s := range l.Entries {
@@ -230,43 +234,35 @@ func (r Rules) CheckReserved(reserved []netip.Prefix) []Note {
 	return notes
 }
 
-// WithRules narrows the profile of a login to a user's rules: the
-// login's entries and the exclusions for every login. Among them the most
-// specific entry decides. Entries without "!" make the login a whitelist:
+// WithRules narrows the profile of a login to the login's rules. Among
+// its entries the most specific one decides. Entries without "!" make the login a whitelist:
 // only those networks and names, within what the group gives. The
 // profile never gets more than the group gives. Notes tell what the rules
-// do not do as written; errors among them are for the login's own entries
-// (a network the group does not give).
+// do not do as written, errors among them (a network the group does not
+// give) included.
 //
 // Call it before WithDomainProxy and WithFullTunnelDNS.
 func (p *Profile) WithRules(r Rules) (*Profile, []Note) {
 	var entries []ruleEntry
-	own := false
-	for _, x := range r.Exclude {
-		if e, err := parseEntry(x.Entry); err == nil {
-			e.not = true
-			entries = append(entries, e)
-			own = own || x.OwnDNS && e.net.IsValid()
-		}
-	}
-	nAll := len(entries)
-	for _, s := range r.Login(p.Group) {
+	lr := r.Login(p.Group)
+	for _, s := range lr.Entries {
 		if e, err := parseEntry(s); err == nil {
 			entries = append(entries, e)
 		}
 	}
+	if len(entries) == 0 && !lr.OwnDNS {
+		return p, nil
+	}
 	if len(entries) == 0 {
+		if p.Internet && !p.OwnDNS {
+			p.OwnDNS = true
+			p.ID = p.hash()
+		}
 		return p, nil
 	}
 	var notes []Note
 	note := func(i int, n Note) {
-		n.Group = p.Group
-		if i < nAll {
-			n.All = true
-			n.Entry = entries[i].String()[1:]
-		} else {
-			n.Entry = entries[i].String()
-		}
+		n.Group, n.Entry = p.Group, entries[i].String()
 		notes = append(notes, n)
 	}
 	only := false
@@ -297,7 +293,7 @@ func (p *Profile) WithRules(r Rules) (*Profile, []Note) {
 	posNames.all = slicesContains(names, "*")
 	for i, e := range entries {
 		switch {
-		case only && e.not && i >= nAll && (e.net.IsValid() && !Overlaps(posNets, []netip.Prefix{e.net}) || !e.net.IsValid() && !posNames.Match(e.name)):
+		case only && e.not && (e.net.IsValid() && !Overlaps(posNets, []netip.Prefix{e.net}) || !e.net.IsValid() && !posNames.Match(e.name)):
 			note(i, Note{Text: "has no effect: the login sends only what is listed"})
 		case !e.net.IsValid():
 		case !e.not:
@@ -315,7 +311,7 @@ func (p *Profile) WithRules(r Rules) (*Profile, []Note) {
 	p.Only = only
 	p.Names = uniqDomains(append(names, excluded...))
 	p.Keep = Subtract(excl, allow)
-	p.OwnDNS = own && p.Internet && !only
+	p.OwnDNS = lr.OwnDNS && p.Internet && !only
 	p.Allow = allow
 	p.FullTunnel = len(allow) == 1 && allow[0].Bits() == 0
 	if only {

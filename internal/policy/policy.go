@@ -141,7 +141,8 @@ type Profile struct {
 	// The user's own rules (WithRules). Reach: the group's networks before
 	// them. Only: the user listed what goes through the VPN. Names: the
 	// user's domains ("!name" excluded). Keep: networks the user excluded,
-	// which routes must never cover. OwnDNS: one of them has its own DNS.
+	// which routes must never cover. OwnDNS: the client keeps its own
+	// resolvers usable (the login's "Use VPN DNS" off).
 	Reach  []netip.Prefix `json:"reach,omitempty"`
 	Only   bool           `json:"only,omitempty"`
 	Names  []string       `json:"names,omitempty"`
