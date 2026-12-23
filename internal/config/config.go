@@ -69,6 +69,7 @@ var Defs = []Def{
 	{Key: "OIDC_CLIENT_ID", Group: "OIDC", Restart: true},
 	{Key: "OIDC_CLIENT_SECRET", Kind: Secret, Group: "OIDC", Restart: true},
 	{Key: "ADMIN_GROUP", Group: "OIDC", Help: "IdP group with admin panel access."},
+	{Key: "PASSWORD_LIFETIME", Default: "30d", Kind: Duration, Group: "OIDC", Help: "How long a VPN password lives, for every user: 30d, 12h. It ends sooner, with the user's sessions, when the IdP blocks or removes the user, or the user leaves the VPN groups. The IdP's refresh tokens must live at least as long."},
 
 	{Key: "EMERGENCY_USER", Required: true, Group: "Admin", Restart: true, Help: "Local administrator, works without the IdP."},
 	{Key: "EMERGENCY_PASS", Required: true, Kind: Secret, Group: "Admin", Restart: true},
@@ -283,8 +284,8 @@ func Validate(d *Def, v string) error {
 		}
 		return nil
 	case Duration:
-		if _, err := time.ParseDuration(v); err != nil {
-			return errors.New("a duration such as 5m or 1h")
+		if d, err := ParseDuration(v); err != nil || d <= 0 {
+			return errors.New("a duration such as 30d, 12h or 90m")
 		}
 		return nil
 	}
@@ -427,11 +428,32 @@ func (c *Config) Bool(key string) bool {
 
 func (c *Config) Dur(key string) time.Duration {
 	v, _ := c.Resolve(key)
-	d, err := time.ParseDuration(v)
+	d, err := ParseDuration(v)
 	if err != nil || d <= 0 {
-		d, _ = time.ParseDuration(defIndex[key].Default)
+		d, _ = ParseDuration(defIndex[key].Default)
 	}
 	return d
+}
+
+// ParseDuration is time.ParseDuration that also takes days: 30d, 1d12h.
+func ParseDuration(v string) (time.Duration, error) {
+	v = strings.TrimSpace(v)
+	if i := strings.IndexByte(v, 'd'); i > 0 {
+		days, err := strconv.Atoi(v[:i])
+		if err != nil {
+			return 0, fmt.Errorf("bad duration %q", v)
+		}
+		d := time.Duration(days) * 24 * time.Hour
+		if rest := v[i+1:]; rest != "" {
+			r, err := time.ParseDuration(rest)
+			if err != nil {
+				return 0, err
+			}
+			d += r
+		}
+		return d, nil
+	}
+	return time.ParseDuration(v)
 }
 
 // List splits a comma/space separated setting.

@@ -11,6 +11,7 @@ import { access, type JournalEntry, type Login, type PastSession, type TrafficBu
 import { act } from '@/lib/actions'
 import { ago, bytes, duration, proto, utc, when } from '@/lib/format'
 import type { LoginView } from '@/lib/rules'
+import { passwordEnd } from '@/lib/password'
 import { liveRow, profileView } from '@/lib/sessions'
 import { useTab } from '@/lib/tabs'
 
@@ -111,6 +112,7 @@ async function resetRules() {
   if (ok) void load()
 }
 const levelClass = (l: string) => (l === 'error' ? '!bg-red-100 dark:!bg-red-900/50' : l === 'warn' ? '!bg-amber-100 dark:!bg-amber-900/50' : '')
+const pwEnd = computed(() => (u.value ? passwordEnd(u.value.password_expires, u.value.session_ends) : null))
 const left = (t?: string) => (t ? duration(Date.parse(t) - Date.now()) : '')
 </script>
 
@@ -119,7 +121,7 @@ const left = (t?: string) => (t ? duration(Date.parse(t) - Date.now()) : '')
     <template #chips>
       <template v-if="u">
         <StateChip v-if="u.live.length" state="ok">online</StateChip>
-        <StateChip :state="u.status === 'active' ? '' : u.status === 'revoked' ? 'bad' : 'warn'">{{ u.status === 'active' ? 'password' : u.status === 'revoked' ? 'revoked' : 'no password' }}</StateChip>
+        <StateChip :state="u.status === 'active' ? '' : u.status === 'revoked' ? 'bad' : 'warn'">{{ u.status === 'active' ? 'password' : u.status === 'none' ? 'no password' : u.status }}</StateChip>
         <StateChip v-if="hasRules">own rules</StateChip>
         <StateChip v-if="u.admin">admin</StateChip>
         <StateChip v-if="u.idp_fail_since" state="warn">IdP failing</StateChip>
@@ -159,7 +161,9 @@ const left = (t?: string) => (t ? duration(Date.parse(t) - Date.now()) : '')
       </div>
       <div>
         <dt class="text-xs text-slate-500">Password</dt>
-        <dd :title="`issued ${utc(u.password_issued)}`">{{ u.session_ends ? `${left(u.session_ends)} left` : u.password_issued ? when(u.password_issued) : '—' }}</dd>
+        <dd :title="pwEnd?.byIdP ? `Issued ${utc(u.password_issued)}; ends with the IdP session` : `Issued ${utc(u.password_issued)}`">
+          {{ u.status !== 'active' ? '—' : pwEnd ? `${left(new Date(pwEnd.at).toISOString())} left` : u.password_issued ? when(u.password_issued) : '—' }}
+        </dd>
       </div>
       <div>
         <dt class="text-xs text-slate-500">IdP check</dt>

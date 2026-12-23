@@ -117,7 +117,7 @@ export interface User {
   email?: string
   full_name?: string
   admin?: boolean
-  status: 'active' | 'revoked' | 'none'
+  status: 'active' | 'revoked' | 'expired' | 'none'
   groups: string[]
   last_check?: string
   last_check_ok?: string
@@ -172,6 +172,7 @@ export interface Login {
 export interface UserDetail extends User {
   sub: string
   password_issued?: string
+  password_expires?: string
   session_ends?: string
   idp_groups: string[]
   logins: Login[]

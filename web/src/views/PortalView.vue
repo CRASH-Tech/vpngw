@@ -9,6 +9,7 @@ import StateChip from '@/components/StateChip.vue'
 import { me, type Me } from '@/api/me'
 import { session, signOut } from '@/api/session'
 import { act } from '@/lib/actions'
+import { passwordEnd } from '@/lib/password'
 import { ago, bytes, duration, proto as protoName, utc } from '@/lib/format'
 import { notify } from '@/lib/notify'
 import { detectPlatform, downloadURL, platforms, type Platform } from '@/lib/portal'
@@ -84,8 +85,13 @@ const disconnect = async (addr: string) => {
 }
 const validity = computed(() => {
   const p = d.value?.password
-  if (!p) return ''
-  return p.session_ends ? `${duration(Date.parse(p.session_ends) - Date.now())} left` : 'while signed in'
+  const end = p ? passwordEnd(p.expires, p.session_ends) : null
+  return end ? `${duration(end.at - Date.now())} left` : ''
+})
+const validityTitle = computed(() => {
+  const p = d.value?.password
+  const end = p ? passwordEnd(p.expires, p.session_ends) : null
+  return `Issued ${utc(p?.issued)}${end?.byIdP ? '; ends with your sign-in at the identity provider' : ''}`
 })
 // The profiles of a login for the protocol and platform chosen in Connect.
 const ikeKind: Record<Platform, [string, string]> = {
@@ -172,9 +178,9 @@ const segClass = (on: boolean) => [
                 <span class="font-mono text-xs wrap-anywhere">{{ shown ? password : '••••••••••••' }}</span>
                 <button type="button" class="btn-secondary !p-0.5" :aria-label="shown ? 'Hide the password' : 'Show the password'" :title="shown ? 'Hide' : 'Show'" @click="toggleShow"><Icon :name="shown ? 'eye-off' : 'eye'" class="!h-3.5 !w-3.5" /></button>
                 <button type="button" class="btn-secondary !p-0.5" aria-label="Copy the password" title="Copy" @click="copyPassword"><Icon name="copy" class="!h-3.5 !w-3.5" /></button>
-                <span class="text-xs text-slate-500" :title="utc(d.password.issued)">{{ validity }}</span>
+                <span class="text-xs text-slate-500" :title="validityTitle">{{ validity }}</span>
               </template>
-              <span v-else class="text-slate-500">None: sign out and in again</span>
+              <span v-else class="text-slate-500">None</span>
               <button v-if="!d.emergency" type="button" class="btn-secondary !px-1.5 !py-0.5 !text-xs" @click="reissue">New</button>
             </template>
           </ConnectGuide>

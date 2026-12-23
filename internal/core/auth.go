@@ -165,6 +165,9 @@ func (c *Core) Authorize(cr Credentials, p *Principal) (*Session, error) {
 		if !u.HasPassword() {
 			return nil, errBadCredentials
 		}
+		if exp := c.PasswordExpires(u); !exp.IsZero() && time.Now().After(exp) {
+			return nil, deny("VPN password expired %s", fmtTime(exp))
+		}
 		maxAge := config.RevalidateInterval + config.GracePeriod
 		if u.LastCheckOKAt.IsZero() || time.Since(u.LastCheckOKAt) > maxAge {
 			return nil, deny("identity provider session not verified since %s", fmtTime(u.LastCheckOKAt))

@@ -288,7 +288,7 @@ type APIUser struct {
 	Email          string    `json:"email,omitempty"`
 	FullName       string    `json:"full_name,omitempty"`
 	Admin          bool      `json:"admin,omitempty"`
-	Status         string    `json:"status"` // active, revoked, or none (no password yet)
+	Status         string    `json:"status"` // active, revoked, expired, or none (no password yet)
 	Groups         []string  `json:"groups"` // VPN groups
 	LastCheck      time.Time `json:"last_check,omitzero"`
 	LastCheckOK    time.Time `json:"last_check_ok,omitzero"`
@@ -302,7 +302,7 @@ type APIUser struct {
 
 func (a *Admin) apiUserOf(u *store.User) APIUser {
 	status := u.Status
-	if status != store.StatusActive && status != store.StatusRevoked {
+	if status != store.StatusActive && status != store.StatusRevoked && status != store.StatusExpired {
 		status = "none"
 	}
 	groups := a.Core.VPNGroups(u)
@@ -369,7 +369,8 @@ type APIUserDetail struct {
 	APIUser
 	Sub         string        `json:"sub"`
 	PwIssued    time.Time     `json:"password_issued,omitzero"`
-	SessionEnds time.Time     `json:"session_ends,omitzero"` // the IdP session (refresh token)
+	PwExpires   time.Time     `json:"password_expires,omitzero"` // PASSWORD_LIFETIME after it was issued
+	SessionEnds time.Time     `json:"session_ends,omitzero"`     // the IdP session (refresh token)
 	IdPGroups   []string      `json:"idp_groups"`
 	Logins      []APILogin    `json:"logins"`
 	Live        []LiveSession `json:"live"`
@@ -464,7 +465,7 @@ func (a *Admin) apiUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now()
-	out := APIUserDetail{APIUser: a.apiUserOf(u), Sub: u.Sub, PwIssued: u.PwIssuedAt, SessionEnds: u.SessionExpiresAt,
+	out := APIUserDetail{APIUser: a.apiUserOf(u), Sub: u.Sub, PwIssued: u.PwIssuedAt, PwExpires: a.Core.PasswordExpires(u), SessionEnds: u.SessionExpiresAt,
 		IdPGroups: u.Groups, Logins: []APILogin{}, Live: []LiveSession{}, Claim: core.ClaimJSON(u.VPNClaim), RuleNotes: []policy.Note{}}
 	if out.IdPGroups == nil {
 		out.IdPGroups = []string{}

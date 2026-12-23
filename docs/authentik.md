@@ -150,9 +150,13 @@ vpngw reads the user name from `preferred_username`, the groups from
    (`openid`, `email`, `profile`) and add
    - `authentik default OAuth Mapping: OpenID 'offline_access'`
    - `vpngw: vpn`
-3. **Refresh Token validity**: how long a user stays connected without
-   visiting the portal again, e.g. `days=30`. When it expires, the VPN password
-   is revoked and the user has to log in to the portal again.
+3. **Refresh Token validity**: at least vpngw's `PASSWORD_LIFETIME` (30 days
+   by default), e.g. `days=30` or longer. vpngw checks every password against
+   it every 5 minutes: a user Authentik deactivates or deletes loses the
+   password and the sessions at the next check. The password itself ends
+   after `PASSWORD_LIFETIME`; a refresh token that ends sooner ends it too
+   (the panel warns about it), and the user has to sign in to the portal
+   again.
 4. **Access code / Access token validity**: defaults are fine (`minutes=5`).
 5. **Signing Key** (recommended): select a certificate (for example
    `authentik Self-signed Certificate`) so ID tokens are signed with RS256.

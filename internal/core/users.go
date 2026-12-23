@@ -176,6 +176,35 @@ func (c *Core) ReissuePassword(userID int64, actor, ip string) (string, error) {
 	return pw, nil
 }
 
+// PasswordExpires is when the user's VPN password ends (PASSWORD_LIFETIME
+// after it was issued, the same for every user); zero without a password.
+func (c *Core) PasswordExpires(u *store.User) time.Time {
+	if !u.HasPassword() || u.PwIssuedAt.IsZero() {
+		return time.Time{}
+	}
+	return u.PwIssuedAt.Add(c.Cfg.Dur("PASSWORD_LIFETIME"))
+}
+
+// expirePassword ends a password that outlived PASSWORD_LIFETIME and its
+// sessions. The IdP session (refresh token) stays: a new password from the
+// portal is checked against it as before.
+func (c *Core) expirePassword(u *store.User) {
+	n := c.DisconnectUser(u.ID, false, "VPN password expired", "")
+	if u.TLSKeySerial > 0 {
+		_ = c.Store.RevokeTLSKey(u.ID, u.TLSKeySerial)
+	}
+	u.Status = store.StatusExpired
+	u.PwHash = ""
+	u.PwSeed = nil
+	u.NTHash = nil
+	if err := c.Store.SaveUser(u); err != nil {
+		slog.Error("save user", "err", err)
+		return
+	}
+	c.Audit("info", "password.expired", "", u.Username, "", "", fmt.Sprintf("VPN password expired after %s; %d session(s) terminated", c.Cfg.Str("PASSWORD_LIFETIME"), n))
+	go c.SyncProfiles()
+}
+
 // RevokeUser annuls the password and terminates every session.
 func (c *Core) RevokeUser(userID int64, reason, actor string) error {
 	u, err := c.Store.UserByID(userID)

@@ -494,3 +494,43 @@ func TestExcludedNamesGetTheGatewaysDNS(t *testing.T) {
 		t.Fatal("name rules")
 	}
 }
+
+func TestPasswordLifetime(t *testing.T) {
+	e := testutil.NewEnv(t, map[string]string{"PASSWORD_LIFETIME": "2d"})
+	u, pw := e.Login(t)
+	if exp := e.Core.PasswordExpires(u); time.Until(exp) < 47*time.Hour || time.Until(exp) > 49*time.Hour {
+		t.Fatalf("expires %v, want in 2 days", exp)
+	}
+	connect(t, e, config.OpenVPN, "alice@vpn-dc1", pw)
+	if n := e.Core.ExpirePasswords(time.Now().Add(47 * time.Hour)); n != 0 || len(e.Core.Sessions()) != 1 {
+		t.Fatalf("expired %d before its time", n)
+	}
+	// Past the lifetime a connection is refused even before the loop runs.
+	u2, _ := e.Store.UserByID(u.ID)
+	u2.PwIssuedAt = time.Now().Add(-49 * time.Hour)
+	_ = e.Store.SaveUser(u2)
+	_, err := e.Core.AuthenticatePassword(core.Credentials{Protocol: config.AnyConnect, Login: "alice@vpn-dc1"}, pw)
+	var de *core.DenyError
+	if !errors.As(err, &de) || !strings.Contains(de.Reason, "expired") {
+		t.Fatalf("connection with an expired password: %v", err)
+	}
+	if n := e.Core.ExpirePasswords(time.Now()); n != 1 || len(e.Core.Sessions()) != 0 {
+		t.Fatalf("expired %d, %d sessions left", n, len(e.Core.Sessions()))
+	}
+	u3, _ := e.Store.UserByID(u.ID)
+	if u3.HasPassword() || u3.Status != store.StatusExpired {
+		t.Fatalf("status %s", u3.Status)
+	}
+	// The IdP session stays: the next portal login gets a new password that is checked as before.
+	res, err := e.Core.PortalLogin(e.IdP.Identity(), "")
+	if err != nil || res.NewPassword == "" {
+		t.Fatalf("relogin: %v", err)
+	}
+	connect(t, e, config.OpenVPN, "alice@vpn-dc1", res.NewPassword)
+	// Blocked in the IdP before its end: the password and the sessions end at the next check.
+	e.IdP.Set("invalid_grant", nil)
+	e.Core.RevalidateUser(context.Background(), u.ID)
+	if u4, _ := e.Store.UserByID(u.ID); u4.HasPassword() || len(e.Core.Sessions()) != 0 {
+		t.Fatal("a user the IdP refuses must lose the password and the sessions")
+	}
+}

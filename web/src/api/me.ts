@@ -51,7 +51,7 @@ export interface Me {
   emergency?: boolean
   admin: boolean
   groups: string[]
-  password?: { active: boolean; issued?: string; session_ends?: string; last_ok?: string; last_error?: string; next_check?: string }
+  password?: { active: boolean; issued?: string; expires?: string; session_ends?: string; last_ok?: string; last_error?: string; next_check?: string }
   self_signed?: boolean
   routes_widened?: boolean
   no_routes?: boolean

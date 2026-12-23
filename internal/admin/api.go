@@ -206,6 +206,21 @@ func (a *Admin) summary(ctx context.Context) Summary {
 			add("services", "error", "Identity provider unreachable", err.Error())
 		}
 	}
+	if a.Cfg.VPNEnabled() && a.Store != nil {
+		// A password cannot outlive the IdP session it is checked against.
+		if users, err := a.Store.UsersWithPassword(); err == nil {
+			short := 0
+			for _, u := range users {
+				if exp := a.Core.PasswordExpires(u); !exp.IsZero() && !u.SessionExpiresAt.IsZero() && u.SessionExpiresAt.Before(exp.Add(-time.Hour)) {
+					short++
+				}
+			}
+			if short > 0 {
+				add("settings", "warning", fmt.Sprintf("The IdP session of %d user(s) ends before the VPN password", short),
+					"Their passwords end with it. Give the IdP's refresh tokens at least PASSWORD_LIFETIME ("+a.Cfg.Str("PASSWORD_LIFETIME")+").")
+			}
+		}
+	}
 	if a.TLS != nil {
 		// Renewal is the deployment's job: only a certificate that does not work counts.
 		if info := a.TLS.Info(); info.Error != "" {

@@ -12,6 +12,7 @@ const (
 	StatusNone    = "none"    // logged in once, no VPN password
 	StatusActive  = "active"  // password valid
 	StatusRevoked = "revoked" // password revoked by IdP or admin
+	StatusExpired = "expired" // password outlived PASSWORD_LIFETIME
 )
 
 // User is a portal user known from the IdP.

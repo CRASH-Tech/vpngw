@@ -33,7 +33,7 @@ var titles = map[string]string{
 	"NODE_NAME": "Node name", "GEOIP_DB": "Country database", "PORTAL_PORT": "Portal port", "PORTAL_HTTP_LISTEN": "Plain HTTP listener", "LOG_LEVEL": "Log level",
 
 	"OIDC_ISSUER": "Issuer URL", "OIDC_CLIENT_ID": "Client ID", "OIDC_CLIENT_SECRET": "Client secret",
-	"ADMIN_GROUP": "Admin group",
+	"ADMIN_GROUP": "Admin group", "PASSWORD_LIFETIME": "Password lifetime",
 
 	"EMERGENCY_USER": "Username", "EMERGENCY_PASS": "Password",
 

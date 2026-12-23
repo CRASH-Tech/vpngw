@@ -12,7 +12,9 @@ application generates it, starts the servers and reloads them.
 ## Features
 
 - Portal sign-in through OIDC (tested with Authentik); VPN password derived
-  from the IdP session, shown on the portal, valid while the IdP session lives.
+  from the IdP session, shown on the portal, valid for `PASSWORD_LIFETIME`
+  (30 days, the same for every user). It ends sooner, with the user's
+  sessions, when the IdP blocks or removes the user (checked every 5 minutes).
 - Logins `user@group` choose the network: routes (`vpnRoutes`), exclusions
   (`!cidr`, the most specific entry decides), DNS and an optional egress
   tunnel (`vpnGateway`) per group. The plain login `user` gets the networks
@@ -165,6 +167,7 @@ Defaults:
 | `VPN_POOLS` | `10.250.0.0/18` | client address ranges: one for all protocols, or per protocol with several each (`anyconnect=10.250.0.0/24 10.250.3.0/24, openvpn=10.250.1.0/24`); a group's `vpnPool` takes precedence, see [docs/addressing.md](docs/addressing.md) |
 | `VPN_DNS`, `VPN_DNS_DOMAIN` | | defaults when a full-tunnel group has no DNS (without them: 1.1.1.1 and 1.0.0.1, as clients' own resolvers are usually in their home network, which a full tunnel does not reach). Split-tunnel logins get no DNS at all: clients keep their own resolvers |
 | `SESSION_LIMIT` | `3` | sessions per user |
+| `PASSWORD_LIFETIME` | `30d` | how long a VPN password lives (`30d`, `12h`); the IdP's refresh tokens must live at least as long |
 | `CLIENT_TO_CLIENT` | `false` | traffic between VPN clients |
 | `OPENVPN_PORT` / `PORTAL_PORT` | `1194` / `8443` | ports |
 | `OPENVPN_PROTO` | `udp` | OpenVPN transport (`udp`, `tcp`); clients get MTU 1420 (MSS clamped to 1360) |

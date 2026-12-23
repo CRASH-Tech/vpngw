@@ -105,6 +105,7 @@ type Me struct {
 type mePassword struct {
 	Active      bool      `json:"active"`
 	Issued      time.Time `json:"issued,omitzero"`
+	Expires     time.Time `json:"expires,omitzero"`      // PASSWORD_LIFETIME after it was issued
 	SessionEnds time.Time `json:"session_ends,omitzero"` // end of the IdP session; zero: unknown
 	LastOK      time.Time `json:"last_ok,omitzero"`
 	LastError   string    `json:"last_error,omitempty"`
@@ -213,7 +214,7 @@ func (s *Server) me(sess *Session) Me {
 		if d.Groups == nil {
 			d.Groups = []string{}
 		}
-		pw := &mePassword{Active: u.HasPassword(), Issued: u.PwIssuedAt, SessionEnds: u.SessionExpiresAt, LastOK: u.LastCheckOKAt, LastError: u.LastCheckError}
+		pw := &mePassword{Active: u.HasPassword(), Issued: u.PwIssuedAt, Expires: s.Core.PasswordExpires(u), SessionEnds: u.SessionExpiresAt, LastOK: u.LastCheckOKAt, LastError: u.LastCheckError}
 		if !u.LastCheckAt.IsZero() {
 			pw.NextCheck = u.LastCheckAt.Add(config.RevalidateInterval)
 		}

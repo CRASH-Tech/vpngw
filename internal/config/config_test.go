@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestResolveOrder(t *testing.T) {
@@ -216,5 +217,18 @@ func TestSecretFiles(t *testing.T) {
 	environ := []string{"LOG_LEVEL_FILE=/x", "EMERGENCY_PASS_FILE=/run/secrets/pass"}
 	if got := strings.Join(CheckEnv(environ), "\n"); !strings.Contains(got, "LOG_LEVEL_FILE: only secret settings") || strings.Contains(got, "EMERGENCY_PASS_FILE") {
 		t.Fatalf("CheckEnv %q", got)
+	}
+}
+
+func TestParseDuration(t *testing.T) {
+	for in, want := range map[string]time.Duration{"30d": 720 * time.Hour, "1d12h": 36 * time.Hour, "90m": 90 * time.Minute} {
+		if d, err := ParseDuration(in); err != nil || d != want {
+			t.Errorf("%s: %v %v", in, d, err)
+		}
+	}
+	for _, in := range []string{"xd", "d", "30", "1d1x"} {
+		if _, err := ParseDuration(in); err == nil {
+			t.Errorf("%s: no error", in)
+		}
 	}
 }

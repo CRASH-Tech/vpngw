@@ -88,6 +88,9 @@ func (c *Core) revalidateRound(ctx context.Context, all bool) {
 	}
 	var due []*store.User
 	for _, u := range users {
+		if c.expired(u, now) {
+			continue
+		}
 		if all || c.due(u, now) {
 			due = append(due, u)
 		}
@@ -213,6 +216,31 @@ func (c *Core) BackchannelLogout(lc *oidc.LogoutClaims) int {
 		}
 	}
 	return len(users)
+}
+
+// expired ends u's password when it outlived PASSWORD_LIFETIME.
+func (c *Core) expired(u *store.User, now time.Time) bool {
+	if exp := c.PasswordExpires(u); exp.IsZero() || !now.After(exp) {
+		return false
+	}
+	c.expirePassword(u)
+	return true
+}
+
+// ExpirePasswords ends every password that outlived PASSWORD_LIFETIME at
+// now (the revalidation loop does it on its rounds); it returns how many.
+func (c *Core) ExpirePasswords(now time.Time) int {
+	users, err := c.Store.UsersWithPassword()
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, u := range users {
+		if c.expired(u, now) {
+			n++
+		}
+	}
+	return n
 }
 
 // RevalidateUser checks one user against the IdP immediately.

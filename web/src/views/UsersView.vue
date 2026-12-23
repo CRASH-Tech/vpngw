@@ -42,7 +42,7 @@ const sort = useSort(
 const failing = computed(() => rows.value.filter((u) => u.idp_fail_since).length)
 const online = computed(() => rows.value.filter((u) => u.sessions > 0).length)
 
-const statusText = (u: User) => (u.status === 'revoked' ? 'revoked' : u.status === 'none' ? 'no password' : '')
+const statusText = (u: User) => (u.status === 'none' ? 'no password' : u.status === 'active' ? '' : u.status)
 // ↓ to the user, ↑ from them (x: received, sent by the gateway).
 const traffic = (x: [number, number]) => (x[0] + x[1] ? `↓${bytes(x[1])} ↑${bytes(x[0])}` : '—')
 const revalidate = () => act(null, () => access.revalidate())
