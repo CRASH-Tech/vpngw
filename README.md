@@ -168,7 +168,7 @@ Defaults:
 | `TUNNEL_EXPORTS` | | networks behind this host, offered to the mesh (`0.0.0.0/0` = internet exit); after a network `backup` (used by others only while no node offers it without the mark), `transit` (its hosts use this node as gateway into the mesh), `transit via a,b` (and leave for the internet through those nodes), see [docs/tunnels.md](docs/tunnels.md) |
 | `TUNNEL_*`, `TUNNEL_PEER_<NAME>_*` | | the mesh node and its links, see [docs/tunnels.md](docs/tunnels.md) |
 | `ROUTED_SOURCES` | | sources (VPN pools, routed hosts of any node) that reach this node's networks with their own addresses; the LAN routes them back here, see [docs/tunnels.md](docs/tunnels.md#routed-sources-no-nat) |
-| `VPN_DOMAIN_POOL` | `198.18.0.0/16` | addresses for `vpnDomains` names (domain proxy, see [docs/authentik.md](docs/authentik.md)); the first one is the gateway's DNS server for such logins |
+| `VPN_DOMAIN_POOL` | `198.18.0.0/15` | addresses for names that go through the VPN by name (`vpnDomains`, users' rules; see [docs/authentik.md](docs/authentik.md)); the first one is the gateway's DNS server for such logins |
 | `TUNNEL_TRANSIT_DOMAINS` / `_GATEWAY` / `_DNS` | | domain proxy for the transit hosts, see [docs/tunnels.md](docs/tunnels.md) |
 | `LOG_LEVEL` | `info` | |
 

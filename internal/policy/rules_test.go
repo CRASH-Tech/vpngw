@@ -230,3 +230,38 @@ func TestRulesReserved(t *testing.T) {
 		t.Fatalf("reserved: %+v", notes)
 	}
 }
+
+func TestRulesEveryName(t *testing.T) {
+	r := Rules{
+		Exclude: []Exclusion{{Entry: "10.171.121.0/24"}},
+		Logins:  []LoginRules{{Group: "vpn-inet", Entries: []string{"*", "!*.ru", "!rhost.io"}}},
+	}
+	if _, notes := r.Normalize(); len(notes) != 0 {
+		t.Fatalf("notes: %+v", notes)
+	}
+	p, notes := inetProfile(t).WithRules(r)
+	if len(notes) != 0 || !p.Only || p.Internet || len(p.Allow) != 0 || !p.Proxied() {
+		t.Fatalf("every name: %+v %+v", p, notes)
+	}
+	nr := p.NameRules()
+	if !nr.Proxy("www.google.com") || nr.Proxy("ya.ru") || nr.Proxy("vpn-test.rhost.io") || !nr.Proxy("rhost.io.example.com") {
+		t.Fatal("names")
+	}
+	p = p.WithDomainProxy(netip.MustParsePrefix("198.18.0.0/15"), netip.MustParseAddr("198.18.0.1"))
+	if !reflect.DeepEqual(strs(p.Allow), []string{"198.18.0.0/15"}) {
+		t.Fatalf("only the pool is routed: %v", p.Allow)
+	}
+	for _, bad := range []Rules{{Exclude: []Exclusion{{Entry: "*"}}}, {Logins: []LoginRules{{Group: "g", Entries: []string{"!*"}}}}} {
+		if _, notes := bad.Normalize(); !HasErrors(notes) {
+			t.Errorf("%+v accepted", bad)
+		}
+	}
+}
+
+func TestRulesNoEffect(t *testing.T) {
+	r := Rules{Logins: []LoginRules{{Group: "vpn-inet", Entries: []string{"10.1.0.0/16", "youtube.com", "!10.171.0.0/16", "!rhost.io", "!10.1.5.0/24", "!music.youtube.com"}}}}
+	_, notes := inetProfile(t).WithRules(r)
+	if len(notes) != 2 || notes[0].Entry != "!10.171.0.0/16" || notes[1].Entry != "!rhost.io" || !strings.Contains(notes[0].Text, "no effect") {
+		t.Fatalf("notes: %+v", notes)
+	}
+}

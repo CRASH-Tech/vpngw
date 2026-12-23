@@ -44,7 +44,7 @@ through again. Excluded names are resolved and reached as usual.
 
 With `vpnDomains` the client gets the gateway's own DNS server. It answers
 the listed names with addresses from `VPN_DOMAIN_POOL` (default
-`198.18.0.0/16`, routed to the client), resolves the real addresses with
+`198.18.0.0/15`, routed to the client), resolves the real addresses with
 `vpnDNS` through `vpnGateway`, and the gateway forwards the connections
 there. Other names are resolved by the gateway's resolvers (`VPN_DNS` or
 the host's) and their traffic does not enter the tunnel. `vpnDNS` is not

@@ -14,9 +14,9 @@ const (
 )
 
 // Rules are a user's own choices of what goes through the VPN (portal).
-// An entry is an IPv4 network ("192.168.1.0/24", an address is a /32) or a
+// An entry is an IPv4 network ("192.168.1.0/24", an address is a /32), a
 // domain with its subdomains ("google.com" = "*.google.com"; "*.com" for a
-// top-level domain).
+// top-level domain) or "*": every name.
 type Rules struct {
 	// Exclude: not through the VPN, on every login.
 	Exclude []Exclusion `json:"exclude,omitempty"`
@@ -101,6 +101,12 @@ func parseEntry(s string) (ruleEntry, error) {
 	if t == "" {
 		return ruleEntry{}, fmt.Errorf("an empty entry")
 	}
+	if t == "*" {
+		if not {
+			return ruleEntry{}, fmt.Errorf("!*: list what goes through the VPN instead")
+		}
+		return ruleEntry{name: "*"}, nil
+	}
 	if p, err := parsePrefix(t); err == nil {
 		if !p.Addr().Is4() {
 			return ruleEntry{}, fmt.Errorf("%s: IPv6 is not supported", t)
@@ -139,6 +145,10 @@ func (r Rules) Normalize() (Rules, []Note) {
 		e, err := parseEntry(x.Entry)
 		if err != nil {
 			notes = append(notes, Note{Error: true, All: true, Entry: x.Entry, Text: err.Error()})
+			continue
+		}
+		if e.name == "*" {
+			notes = append(notes, Note{Error: true, All: true, Entry: x.Entry, Text: "*: every name goes through the VPN or none; it belongs in a login's list"})
 			continue
 		}
 		e.not = false
@@ -277,8 +287,13 @@ func (p *Profile) WithRules(r Rules) (*Profile, []Note) {
 		rules = append(rules, netRule{netip.MustParsePrefix("0.0.0.0/0"), false})
 	}
 	allow := Intersect(reach, paint(rules))
+	posNets := Intersect(rules2prefixes(rules, false), reach)
+	posNames := NewDomainSet(names)
+	posNames.all = slicesContains(names, "*")
 	for i, e := range entries {
 		switch {
+		case only && e.not && i >= nAll && (e.net.IsValid() && !Overlaps(posNets, []netip.Prefix{e.net}) || !e.net.IsValid() && !posNames.Match(e.name)):
+			note(i, Note{Text: "has no effect: the login sends only what is listed"})
 		case !e.net.IsValid():
 		case !e.not:
 			got := Intersect(reach, []netip.Prefix{e.net})
@@ -316,6 +331,25 @@ func (p *Profile) WithRules(r Rules) (*Profile, []Note) {
 	}
 	p.ID = p.hash()
 	return p, notes
+}
+
+func rules2prefixes(rules []netRule, not bool) []netip.Prefix {
+	var out []netip.Prefix
+	for _, r := range rules {
+		if r.Not == not {
+			out = append(out, r.Prefix)
+		}
+	}
+	return out
+}
+
+func slicesContains(ss []string, x string) bool {
+	for _, s := range ss {
+		if s == x {
+			return true
+		}
+	}
+	return false
 }
 
 func prefixList(ps []netip.Prefix) string {
@@ -364,8 +398,10 @@ func (p *Profile) NameRules() *NameRules {
 		nr.group = NewDomainSet(p.Domains)
 	}
 	if len(p.Names) > 0 || p.Only {
+		// "*" is every name: the most specific "!name" still wins.
 		nr.user = NewDomainSet(p.Names)
-		nr.user.all = !p.Only
+		nr.user.all = !p.Only || slicesContains(p.Names, "*")
+		delete(nr.user.inc, "*")
 	}
 	return nr
 }

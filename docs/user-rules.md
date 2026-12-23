@@ -6,9 +6,10 @@ more networks, never another exit.
 
 ## Rules
 
-Each user has two kinds of lists. An entry is a network (`192.168.1.0/24`)
-or a domain with its subdomains (`google.com` = `*.google.com`; `*.com`
-for a top-level domain).
+Each user has two kinds of lists. An entry is a network (`192.168.1.0/24`),
+a domain with its subdomains (`google.com` = `*.google.com`; `*.com`
+for a top-level domain) or `*`, every name (only in a login's list,
+without `!`).
 
 - **Not through the VPN, for every login**: exclusions only (home
   networks, a network behind another VPN, sites). An excluded network can
@@ -66,21 +67,33 @@ firewall does not let them through either.
 
 ### Excluded domains
 
+The client routes by address, never by name: the gateway's DNS chooses
+the address it answers, not the way the client sends it. Addresses are
+not resolved ahead into routes (they change, they are shared, they eat
+the route limits). So:
+
 - Split tunnel or whitelist: the gateway's DNS gives the real address,
-  the client does not route it: outside the VPN. Works today.
-- Internet access (full tunnel): when the session starts the gateway
-  resolves the excluded names and removes their addresses from the routes
-  (/32 each, within the route limits above): they go through the user's
-  own provider. When an address changed since, or did not fit, the packet
-  still enters the tunnel; the gateway knows from its DNS answers that the
-  address is an excluded name and sends it to the internet from the node
-  the user is connected to, not through `vpnGateway` (a set of client and
-  address the DNS server fills, with a timeout, which steering skips).
-  The portal lists the addresses that bypass the VPN and says "reconnect"
-  when they are out of date.
+  the client does not route it: outside the VPN.
+- Internet access (full tunnel, no entry without `!`): the client gets
+  the gateway's DNS server when the user excludes names. An excluded
+  name's packets still enter the tunnel; the gateway knows from its DNS
+  answers that the address is an excluded name and sends it to the
+  internet from the node the user is connected to, not through
+  `vpnGateway` (a set of client and address the DNS server fills, with a
+  timeout, which steering skips). Nothing leaks: traffic without DNS
+  stays in the tunnel too.
+- Every name through the VPN, the excluded ones through the user's own
+  provider: `*` with `!*.ru`. Only the domain pool (and the networks
+  listed) is routed; the gateway answers every name with a pool address
+  except the excluded ones, which get their real address. The price:
+  traffic without DNS (addresses typed in, some games and calls, browsers
+  with their own DNS over HTTPS) goes outside the VPN.
 - Excluded networks need no such thing: their packets never reach the
   gateway. Names of a private network (home, another VPN) are excluded
   with the network, not as domains.
+
+With `*` every name a user visits holds a pool address for an hour:
+`VPN_DOMAIN_POOL` is now `198.18.0.0/15` by default (131 072 addresses).
 
 ### DNS
 
@@ -133,7 +146,20 @@ the IdP work as today.
   *Connect*). A row opens to edit the login's list, with the result shown
   before saving. *Connect* keeps the instructions.
 - Notes on rows: "reconnect", "download again", "AnyConnect and IKEv2:
-  too many exclusions".
+  too many exclusions", the notes of the rules ("has no effect", "of …
+  the login gives only …").
+- **How to set it up**, beside the lists: what an entry can be, what `!`
+  and `*` do, the most specific entry, and ready examples to copy:
+  - *Home networks outside the VPN* (every login): `192.168.1.0/24`.
+  - *Everything through the VPN except Russian sites*: `!*.ru` — they
+    leave from the node you connect to, nothing leaks.
+  - *Every site through the VPN, Russian ones through your provider*:
+    `*`, `!*.ru` — traffic without DNS goes outside the VPN.
+  - *Only YouTube through the VPN*: `youtube.com`, `googlevideo.com`,
+    `ytimg.com`, `ggpht.com` — the rest goes outside it.
+  - *Work network and a few sites*: `10.1.0.0/16`, `youtube.com`.
+  And the limits: which logins have the internet (a whitelist of sites
+  needs one), browsers' own DNS over HTTPS, reconnecting.
 
 ### Admin panel
 
@@ -192,11 +218,10 @@ master.
 
 ### R4 — Excluded domains with internet access
 
-- Resolution when a session starts, /32 exclusions within the limits.
+- The gateway's DNS server for internet logins with excluded names.
 - DNS server: excluded names answered with real addresses and put in the
   client's bypass set; steering sends that set to the internet from this
   node.
-- The addresses that bypass now, in the API.
 
 ### R5 — Portal and admin pages
 

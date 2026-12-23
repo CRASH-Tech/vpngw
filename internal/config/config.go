@@ -74,7 +74,7 @@ var Defs = []Def{
 	{Key: "EMERGENCY_PASS", Required: true, Kind: Secret, Group: "Admin", Restart: true},
 
 	{Key: "VPN_POOLS", Default: DefaultPools, Group: "Network", Restart: true, Help: "Client address ranges: one for all protocols, or per protocol with several each (anyconnect=10.250.0.0/24 10.250.3.0/24, openvpn=10.250.1.0/24); the next range is used when one is full. An IdP group's vpnPool takes precedence."},
-	{Key: "VPN_DOMAIN_POOL", Default: "198.18.0.0/16", Group: "Network", Restart: true, Help: "Addresses the gateway's DNS gives to vpnDomains names; the first one is the DNS server."},
+	{Key: "VPN_DOMAIN_POOL", Default: "198.18.0.0/15", Group: "Network", Restart: true, Help: "Addresses the gateway's DNS gives to names that go through the VPN by name (vpnDomains, users' rules); the first one is the DNS server."},
 	{Key: "VPN_DNS", Group: "Network", Help: "DNS servers for clients without group DNS."},
 	{Key: "VPN_DNS_DOMAIN", Group: "Network", Help: "DNS search domain."},
 	{Key: "CLIENT_TO_CLIENT", Default: "false", Kind: Bool, Group: "Network", Help: "Allow traffic between VPN clients."},
@@ -311,7 +311,7 @@ func Validate(d *Def, v string) error {
 	case "VPN_DOMAIN_POOL":
 		p, err := netip.ParsePrefix(v)
 		if err != nil || !p.Addr().Is4() || p.Bits() < 8 || p.Bits() > 24 {
-			return errors.New("an IPv4 network from /8 to /24, e.g. 198.18.0.0/16")
+			return errors.New("an IPv4 network from /8 to /24, e.g. 198.18.0.0/15")
 		}
 	case "TUNNEL_TRANSIT_DOMAINS":
 		for _, item := range SplitList(v) {
