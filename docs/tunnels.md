@@ -84,6 +84,8 @@ addresses, the **destination** lists the sources its LAN routes back to it:
 ROUTED_SOURCES="10.241.0.0/16 10.221.0.0/24"   # on the node whose LAN routes these back to it
 ```
 
+In the panel it is *No NAT for* in the node's Settings tab (*Mesh → Nodes → this node*).
+
 - Every node announces in its record its VPN pools in use (site pools,
   group pools with sessions), its transit networks and its
   `ROUTED_SOURCES`. A node sending to another one skips its NAT for the
@@ -99,7 +101,7 @@ ROUTED_SOURCES="10.241.0.0/16 10.221.0.0/24"   # on the node whose LAN routes th
   its LAN reach it there; replies to the sources' connections go back into
   the tunnel they came from anyway (conntrack mark). New connections from
   the LAN to VPN clients stay closed (the clients' own node drops them).
-- *Mesh → Networks* (Routes the LANs need) shows the route the LAN routers need ("10.241.0.0/16 via
+- *Mesh → Networks* (LAN routes) shows the route the LAN routers need ("10.241.0.0/16 via
   <this host's address on that LAN>") and two problems: a listed range two
   nodes announce (the LAN can route it to one place only: give the nodes
   different pools; the default `10.250.0.0/18` is the same everywhere) and
@@ -573,8 +575,8 @@ jitter, so they do not form a fixed heartbeat):
   handshake (TCP transports: unknown key); TLS errors; probes no longer
   answered.
 - **Refused connections**, as the listening side sees them, are listed in
-  *Tunnels* with the address they came from: *unknown key* (with the key, and
-  a button to add it as a site) or *not for this node's key* (the other side
+  *Mesh → Links* (Refused) with the address they came from: *unknown key* (with the key, and
+  a button to add it as a link) or *not for this node's key* (the other side
   has another public key for this node). Clock differences above 90 s are
   refused too (replay protection): keep NTP running.
 - **Older nodes** (before probes) are linked as before; their sessions show
