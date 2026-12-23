@@ -122,7 +122,7 @@ async function disconnect() {
 
       <section class="card p-4">
         <h2 class="mb-3 text-sm font-semibold" title="The drop counters are for the whole gateway: refresh while the client pings and see which one grows">Firewall</h2>
-        <dl class="grid grid-cols-[8rem_1fr] gap-x-3 gap-y-2 text-sm">
+        <dl class="grid grid-cols-[12rem_minmax(0,1fr)] gap-x-3 gap-y-2 text-sm">
           <dt class="text-slate-500">Entry</dt>
           <dd>
             <StateChip :state="check.firewall.present ? 'ok' : 'bad'">{{ check.firewall.present ? 'present' : 'missing' }}</StateChip>

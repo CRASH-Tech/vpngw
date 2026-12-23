@@ -138,7 +138,7 @@ const left = (t?: string) => (t ? duration(Date.parse(t) - Date.now()) : '')
   </p>
   <p v-if="!u && !error" class="text-sm text-slate-500">Loading…</p>
   <template v-if="u">
-    <dl class="card mb-4 grid grid-cols-2 gap-x-4 gap-y-3 p-4 text-sm sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-8">
+    <dl class="card mb-4 grid grid-cols-2 gap-x-4 gap-y-3 p-4 text-sm sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-9">
       <div v-if="u.full_name || u.email" class="col-span-2 sm:col-span-3 lg:col-span-2">
         <dt class="text-xs text-slate-500">Name</dt>
         <dd class="min-w-0 wrap-anywhere">
@@ -167,7 +167,7 @@ const left = (t?: string) => (t ? duration(Date.parse(t) - Date.now()) : '')
           {{ u.last_check ? ago(u.last_check) : 'never' }}<template v-if="u.idp_fail_since"> · failing</template>
         </dd>
       </div>
-      <div>
+      <div class="xl:col-span-2">
         <dt class="text-xs text-slate-500" title="↓ to the user, ↑ from them">24h · 30d</dt>
         <dd class="font-mono text-xs">↓{{ bytes(u.day[1]) }} ↑{{ bytes(u.day[0]) }}<br />↓{{ bytes(u.month[1]) }} ↑{{ bytes(u.month[0]) }}</dd>
       </div>

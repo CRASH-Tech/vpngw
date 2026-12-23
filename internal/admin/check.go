@@ -16,14 +16,14 @@ import (
 
 // counterLabels name the firewall's drop counters for people.
 var counterLabels = map[string]string{
-	"dropped":           "Blocked by profile",
-	"c2c_dropped":       "Blocked client to client",
-	"inbound_dropped":   "Blocked inbound to clients",
-	"tunnel_in_dropped": "Blocked from sites",
-	"domain_unmapped":   "Domain addresses not resolved",
-	"local_dropped":     "Blocked to this gateway",
-	"routed_kept":       "Routed sources kept their address (no NAT)",
-	"bypassed":          "Excluded names, around the exit (from here)",
+	"dropped":           "Dropped: not allowed",
+	"c2c_dropped":       "Dropped: client to client",
+	"inbound_dropped":   "Dropped: inbound",
+	"tunnel_in_dropped": "Dropped: from sites",
+	"domain_unmapped":   "Dropped: unresolved domain",
+	"local_dropped":     "Dropped: to the gateway",
+	"routed_kept":       "Kept: no NAT",
+	"bypassed":          "Bypassed: excluded names",
 }
 
 func (a *Admin) counters() map[string][2]uint64 {
