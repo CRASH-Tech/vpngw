@@ -207,11 +207,14 @@ func (a *Admin) summary(ctx context.Context) Summary {
 		}
 	}
 	if a.Cfg.VPNEnabled() && a.Store != nil {
-		// A password cannot outlive the IdP session it is checked against.
+		// A password cannot outlive the IdP session it is checked against:
+		// warn when the IdP's refresh tokens live shorter than
+		// PASSWORD_LIFETIME from the sign-in (not when a password renewed
+		// later simply ends with the session).
 		if users, err := a.Store.UsersWithPassword(); err == nil {
-			short := 0
+			life, short := a.Cfg.Dur("PASSWORD_LIFETIME"), 0
 			for _, u := range users {
-				if exp := a.Core.PasswordExpires(u); !exp.IsZero() && !u.SessionExpiresAt.IsZero() && u.SessionExpiresAt.Before(exp.Add(-time.Hour)) {
+				if !u.SessionExpiresAt.IsZero() && !u.LastLoginAt.IsZero() && u.SessionExpiresAt.Sub(u.LastLoginAt) < life-time.Hour {
 					short++
 				}
 			}
