@@ -96,9 +96,12 @@ func TestStarBecomesMesh(t *testing.T) {
 		s := nodeStatus(b.Node, "C")
 		return s.Reachable && s.Hops == 1 && s.Via == "C"
 	})
-	if s := nodeStatus(a.Node, "C"); !s.Reachable || s.Hops != 2 {
-		t.Fatalf("A's view of C without a direct link: %+v", s)
-	}
+	// B's record with its new link to C reaches A a moment later: until
+	// then A sees C through H, three hops.
+	waitFor(t, "A reaches C in two hops", 5*time.Second, func() bool {
+		s := nodeStatus(a.Node, "C")
+		return s.Reachable && s.Hops == 2
+	})
 	expectPacket(t, a.devs.get(t, "gp-c"), c.devs.get(t, "gp-a"), "a to c around the missing link")
 
 	h.halt()
