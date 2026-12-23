@@ -4,7 +4,7 @@ import type { Profile } from '@/api/access'
 import { siteLabel } from '@/lib/rules'
 
 // A profile's own rules in short: only what is listed, what stays outside.
-const props = defineProps<{ p: Profile }>()
+const props = defineProps<{ p: Pick<Profile, 'only' | 'names' | 'excluded'> }>()
 const only = computed(() => (props.p.names ?? []).filter((n) => !n.startsWith('!')).map(siteLabel))
 const out = computed(() => [...(props.p.excluded ?? []), ...(props.p.names ?? []).filter((n) => n.startsWith('!')).map((n) => siteLabel(n.slice(1)))])
 </script>

@@ -11,6 +11,7 @@ import (
 
 	"vpngw/internal/mesh"
 	"vpngw/internal/mesh/keys"
+	"vpngw/internal/policy"
 	"vpngw/internal/store"
 )
 
@@ -29,11 +30,51 @@ type MeshSession struct {
 	From     string    `json:"from,omitempty"`  // the client's own address
 	Country  string    `json:"cc,omitempty"`    // From's country, as the asking node looks it up
 	Allow    []string  `json:"allow,omitempty"` // what the user may reach (vpnRoutes)
-	Since    time.Time `json:"since"`
-	In       uint64    `json:"in"`
-	Out      uint64    `json:"out"`
-	RateIn   float64   `json:"rate_in"`
-	RateOut  float64   `json:"rate_out"`
+	// Internet: the login has the internet (less the user's exclusions,
+	// when Allow is their complement).
+	Internet bool          `json:"internet,omitempty"`
+	Rules    *SessionRules `json:"rules,omitempty"` // the user's own rules on it; nil: none
+	Since    time.Time     `json:"since"`
+	In       uint64        `json:"in"`
+	Out      uint64        `json:"out"`
+	RateIn   float64       `json:"rate_in"`
+	RateOut  float64       `json:"rate_out"`
+}
+
+// SessionRules are the user's own rules a session follows now (the
+// firewall and the DNS server take new ones at once).
+type SessionRules struct {
+	Only     bool     `json:"only,omitempty"`     // only what is listed goes through the VPN
+	Names    []string `json:"names,omitempty"`    // the user's domains, "!name" excluded
+	Excluded []string `json:"excluded,omitempty"` // networks kept outside the VPN
+	OwnDNS   bool     `json:"own_dns,omitempty"`
+	// Bypass: addresses of excluded names that leave around the exit now.
+	Bypass []string `json:"bypass,omitempty"`
+	// Changed: the client's routes came with another profile (earlier
+	// rules or groups): a reconnect takes the new ones.
+	Changed bool `json:"changed,omitempty"`
+}
+
+// RulesOf describes the user's own rules of a session's profile now
+// (cur) for the map; routed is the profile its routes came with, bypass
+// the addresses of excluded names leaving around its exit. Nil when the
+// profile has no rules of the user and the routes are current.
+func RulesOf(cur, routed *policy.Profile, bypass []netip.Addr) *SessionRules {
+	if cur == nil {
+		return nil
+	}
+	r := &SessionRules{Only: cur.Only, Names: cur.Names, OwnDNS: cur.OwnDNS,
+		Changed: routed != nil && routed.ID != cur.ID}
+	for _, p := range policy.Intersect(cur.Keep, cur.Reach) {
+		r.Excluded = append(r.Excluded, p.String())
+	}
+	for _, a := range bypass {
+		r.Bypass = append(r.Bypass, a.String())
+	}
+	if !r.Only && len(r.Names) == 0 && len(r.Excluded) == 0 && !r.Changed {
+		return nil
+	}
+	return r
 }
 
 // queryTimeout bounds a query of the panel to another node.

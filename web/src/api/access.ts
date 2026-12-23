@@ -55,11 +55,23 @@ export interface MeshSession {
   from?: string
   cc?: string // the country of from
   allow?: string[] // what the user may reach
+  internet?: boolean // the internet (allow: its complement less the user's exclusions)
+  rules?: SessionRules // the user's own rules on it
   since: string
   in: number
   out: number
   rate_in: number
   rate_out: number
+}
+
+// SessionRules are the user's own rules a session follows now.
+export interface SessionRules {
+  only?: boolean
+  names?: string[] // "!name" excluded
+  excluded?: string[]
+  own_dns?: boolean
+  bypass?: string[] // addresses of excluded names leaving around the exit now
+  changed?: boolean // the routes came with another profile: a reconnect takes the new ones
 }
 
 export interface MeshSessions {

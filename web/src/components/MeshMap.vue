@@ -4,7 +4,6 @@ import type { MeshMap, MapLink, MapNode, Trace, UserPaths } from '@/api/mesh'
 import type { MeshSession } from '@/api/access'
 import { linkState, roleInfo, usedRole } from '@/api/mesh'
 import {
-  BOX_H,
   CHIP_H,
   H,
   HEAD_H,
@@ -18,17 +17,16 @@ import {
   cardBox,
   cards,
   clientWays,
-  contains,
   flowSeconds,
   laneWidth,
   lanes,
   layout,
-  netState,
   netWays,
-  networks,
+  noWays,
   nodeWays,
-  placeNetworks,
+  overlaps,
   rowBoxes,
+  rowKey,
   rowY,
   traceLabels,
   traceWays,
@@ -36,18 +34,20 @@ import {
   userRate,
   visible,
   type Box,
+  type CardRow,
   type ChipIn,
   type Pt,
   type Ways,
 } from '@/lib/meshmap'
 import { brate, ms, pct } from '@/lib/format'
 import { countryName, flag } from '@/lib/geo'
+import { siteLabel } from '@/lib/rules'
 
 // The mesh map: nodes as cards (drag to place them) with where they are and
-// the ranges behind them, links with their round trip and traffic each way,
-// the networks several nodes offer, users beside their node, and the ways of
-// what is selected. Ctrl + wheel or the buttons zoom, dragging the
-// background pans.
+// the ranges behind them (a network is a row of every node offering it,
+// lit in all of them on hover), links with their round trip and traffic
+// each way, users beside their node, and the ways of what is selected.
+// Ctrl + wheel or the buttons zoom, dragging the background pans.
 
 export type Selection =
   | { kind: 'node'; id: string } // key
@@ -90,7 +90,8 @@ const cs = computed(() => cards(props.map, !!props.nets))
 const cardsAt = computed(() => Object.fromEntries(Object.keys(cs.value).flatMap((k) => (placed.value[k] ? [[k, cardBox(placed.value[k]!, cs.value[k]!)]] : []))) as Record<string, Box>)
 const cardAt = (key: string): Box | undefined => (placed.value[key] && cs.value[key] ? cardBox(placed.value[key]!, cs.value[key]!) : undefined)
 
-const chipW = (s: MeshSession) => 16 + (s.cc ? 21 : 0) + s.user.length * 6.6 + (s.addr.length + 3) * 6.7 + RATE_W
+const MARK_W = 14 // the mark of a user's own rules
+const chipW = (s: MeshSession) => 16 + (s.cc ? 21 : 0) + s.user.length * 6.6 + (s.addr.length + 3) * 6.7 + (s.rules ? MARK_W : 0) + RATE_W
 const usersByNode = computed(() => {
   const out: Record<string, ChipIn[]> = {}
   for (const s of props.sessions ?? []) {
@@ -107,10 +108,7 @@ function toggleOpen(key: string) {
   open.value = s
 }
 const people = computed(() => userChips(placed.value, cs.value, usersByNode.value, open.value))
-const nets = computed(() => (props.nets ? networks(props.map) : new Map()))
-const shared = computed(() => placeNetworks(props.map, placed.value, nets.value, cs.value, [...Object.values(people.value.chips), ...Object.values(people.value.bubbles)]))
 const rows = computed(() => rowBoxes(placed.value, cs.value))
-const boxes = computed(() => ({ ...rows.value, ...shared.value }))
 
 // Where a user is drawn: their chip, or their node's bubble.
 const userAt = (id: string): Box | undefined => {
@@ -123,29 +121,29 @@ const userAt = (id: string): Box | undefined => {
 const mid = (b: Box): Pt => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 })
 
 const ways = computed<Ways | null>(() => {
-  if (props.trace) return traceWays(props.map, placed.value, boxes.value, props.trace)
+  if (props.trace) return traceWays(props.map, placed.value, props.trace)
   const s = props.selected
   if (!s) return null
   if (s.kind === 'node') return nodeWays(props.map, placed.value, s.id)
-  if (s.kind === 'net') return netWays(props.map, placed.value, boxes.value, s.id)
+  if (s.kind === 'net') return netWays(props.map, placed.value, s.id)
   if (s.kind === 'user') {
-    const out: Ways = { segs: [], rings: [] }
+    const out = noWays()
     const sess = props.sessions?.find((x) => userId(x) === s.id)
     const ingress = sess && keyOfName(sess.node)
     const u = userAt(s.id)
     if (!ingress || !placed.value[ingress]) return out
     if (u) out.segs.push({ a: mid(u), b: placed.value[ingress]! })
-    return props.paths ? clientWays(props.map, placed.value, boxes.value, ingress, props.paths, out) : out
+    return props.paths ? clientWays(props.map, placed.value, ingress, props.paths, out) : out
   }
   return null
 })
 
 // The source address on each stretch of the way shown.
 const labels = computed(() => {
-  if (props.trace) return traceLabels(props.map, placed.value, boxes.value, props.trace.node, { trace: props.trace }, cardsAt.value)
+  if (props.trace) return traceLabels(props.map, placed.value, rows.value, props.trace.node, { trace: props.trace }, cardsAt.value)
   const s = props.selected
   if (s?.kind !== 'user' || !props.paths) return []
-  return traceLabels(props.map, placed.value, boxes.value, props.paths.node, { paths: props.paths }, cardsAt.value)
+  return traceLabels(props.map, placed.value, rows.value, props.paths.node, { paths: props.paths }, cardsAt.value)
 })
 
 const isSel = (kind: string, id: string) => props.selected?.kind === kind && props.selected.id === id
@@ -155,7 +153,20 @@ const selUser = computed(() => (props.selected?.kind === 'user' ? props.sessions
 const reach = (prefix: string): '' | 'lit' | 'dim' => {
   const u = selUser.value
   if (!u) return ''
-  return (u.allow ?? []).some((a) => contains(a, prefix) || contains(prefix, a)) ? 'lit' : 'dim'
+  return (u.allow ?? []).some((a) => overlaps(a, prefix)) ? 'lit' : 'dim'
+}
+// The network under the pointer, lit in every card that has it.
+const hoverNet = ref('')
+const rowCls = (key: string, prefix?: string) => {
+  if (!prefix) return []
+  const w = ways.value?.rows[rowKey(key, prefix)]
+  return [
+    'pick',
+    isSel('net', prefix) ? 'sel' : '',
+    hoverNet.value && overlaps(hoverNet.value, prefix) ? 'hl' : '',
+    w === undefined ? '' : w ? 'way backup' : 'way',
+    reach(prefix),
+  ]
 }
 
 // --- links ---
@@ -178,7 +189,9 @@ interface LinkDraw {
 const draws = computed<LinkDraw[]>(() => {
   const out: LinkDraw[] = []
   // Labels go where they cover no card, network or other label, else nowhere (the tooltip and the panel tell).
-  const taken: Box[] = [...Object.keys(placed.value).map((k) => cardAt(k)).filter((b): b is Box => !!b), ...Object.values(shared.value)]
+  const taken: Box[] = Object.keys(placed.value)
+    .map((k) => cardAt(k))
+    .filter((b): b is Box => !!b)
   for (const l of props.map.links) {
     const pa = placed.value[l.a]
     const pb = placed.value[l.b]
@@ -238,12 +251,43 @@ const nodeTitle = (n: MapNode) =>
   ]
     .filter(Boolean)
     .join('\n')
+// A row's tooltip: what the range is; a network's role here, the nodes
+// that offer it too.
+const rowTitle = (n: MapNode, r: CardRow) => {
+  if (r.kind === 'pool') return `${r.text}: its VPN clients`
+  if (r.kind === 'hosts') return `${r.text}: hosts routed through it`
+  const role = roleInfo[r.role!]?.text ?? r.role
+  if (r.kind === 'exit') return `internet exit: ${role}`
+  const also = props.map.nodes.filter((x) => x.key !== n.key && x.exports?.some((e) => e.prefix === r.prefix)).map((x) => x.name)
+  return `${r.text} at ${n.name}: ${role}${also.length ? `\nalso offered by ${also.join(', ')}` : ''}`
+}
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s)
 
 // --- users ---
 const shownUsers = computed(() => (props.sessions ?? []).filter((s) => people.value.chips[userId(s)]))
+const reachText = (s: MeshSession) => {
+  if (s.internet) return `may reach the internet${s.rules?.excluded?.length ? ` less ${s.rules.excluded.join(', ')}` : ''}`
+  const a = s.allow ?? []
+  return a.length ? `may reach ${a.slice(0, 6).join(', ')}${a.length > 6 ? ` and ${a.length - 6} more` : ''}` : ''
+}
+const rulesText = (s: MeshSession) => {
+  const r = s.rules
+  if (!r) return ''
+  const only = (r.names ?? []).filter((n) => !n.startsWith('!'))
+  const out = [...(r.excluded ?? []), ...(r.names ?? []).filter((n) => n.startsWith('!')).map((n) => n.slice(1))]
+  return [
+    'own rules',
+    r.only ? `only listed${only.length ? `: ${only.map(siteLabel).join(', ')}` : ''}` : '',
+    out.length ? `not through the VPN: ${out.map(siteLabel).join(', ')}` : '',
+    r.changed ? 'the routes are of earlier rules: a reconnect takes the new ones' : '',
+  ]
+    .filter(Boolean)
+    .join('\n  ')
+}
 const userTitle = (s: MeshSession) =>
-  [`${s.user} · ${s.proto}`, `VPN address ${s.addr}`, `now ↓ ${brate(s.rate_out)} · ↑ ${brate(s.rate_in)}`, s.from ? `from ${s.from}${s.cc ? ` (${countryName(s.cc)})` : ''}` : '', s.allow?.length ? `may reach ${s.allow.join(', ')}` : ''].filter(Boolean).join('\n')
+  [`${s.user} · ${s.proto}`, `VPN address ${s.addr}`, `now ↓ ${brate(s.rate_out)} · ↑ ${brate(s.rate_in)}`, s.from ? `from ${s.from}${s.cc ? ` (${countryName(s.cc)})` : ''}` : '', reachText(s), rulesText(s)]
+    .filter(Boolean)
+    .join('\n')
 const bubbleList = computed(() => Object.entries(people.value.bubbles))
 const foldAt = computed(() => {
   // A fold button above each opened column of many users.
@@ -265,7 +309,7 @@ const drawn = computed(() => {
     const b = cardAt(k)
     if (b) all.push(b)
   }
-  all.push(...Object.values(shared.value), ...Object.values(people.value.chips), ...Object.values(people.value.bubbles), ...foldAt.value.map((f) => f.at))
+  all.push(...Object.values(people.value.chips), ...Object.values(people.value.bubbles), ...foldAt.value.map((f) => f.at))
   // The labels of the way shown (beside the cards they may reach past everything else).
   for (const l of labels.value) {
     const w = l.text.length * 7.9
@@ -441,26 +485,6 @@ onBeforeUnmount(() => {
         </g>
       </g>
 
-      <g v-if="nets" class="net-ties">
-        <template v-for="[prefix, by] in nets" :key="prefix">
-          <template v-if="shared[prefix]">
-            <template v-for="x in by" :key="x.node.key">
-              <line
-                v-if="placed[x.node.key]"
-                :x1="placed[x.node.key]!.x"
-                :y1="placed[x.node.key]!.y"
-                :x2="shared[prefix]!.x + shared[prefix]!.w / 2"
-                :y2="shared[prefix]!.y + shared[prefix]!.h / 2"
-                class="tie"
-                :class="[rowRole(x.exp.role), x.exp.role === 'backup' || x.exp.role === 'down' ? 'dash' : '', x.exp.role === 'host' ? 'dot' : '', reach(prefix)]"
-              >
-                <title>{{ x.node.name }} offers {{ prefix }}: {{ roleInfo[x.exp.role]?.text ?? x.exp.role }}</title>
-              </line>
-            </template>
-          </template>
-        </template>
-      </g>
-
       <!-- users' ties to their node -->
       <g v-if="sessions" class="user-ties">
         <template v-for="s in shownUsers" :key="userId(s)">
@@ -477,24 +501,6 @@ onBeforeUnmount(() => {
 
       <g v-if="ways" class="paths">
         <line v-for="(s, i) in ways.segs" :key="`s${i}`" :x1="s.a.x" :y1="s.a.y" :x2="s.b.x" :y2="s.b.y" class="path" :class="{ backup: s.backup }" />
-      </g>
-
-      <!-- networks several nodes offer -->
-      <g v-if="nets" class="nets">
-        <template v-for="[prefix, by] in nets" :key="prefix">
-          <g
-            v-if="shared[prefix]"
-            class="mnet"
-            :class="[netState(by), isSel('net', prefix) ? 'sel' : '', reach(prefix)]"
-            :transform="`translate(${shared[prefix]!.x},${shared[prefix]!.y})`"
-            data-hit
-            @click="emit('select', { kind: 'net', id: prefix })"
-          >
-            <title>{{ prefix }} · offered by {{ by.map((x: { node: MapNode }) => x.node.name).join(', ') }}</title>
-            <rect :width="shared[prefix]!.w" :height="BOX_H" rx="7" />
-            <text :x="shared[prefix]!.w / 2" y="16.5">{{ prefix }}</text>
-          </g>
-        </template>
       </g>
 
       <!-- nodes -->
@@ -528,15 +534,18 @@ onBeforeUnmount(() => {
             v-for="(r, i) in cs[n.key]!.rows"
             :key="r.kind + r.text"
             class="crow"
-            :class="[r.prefix ? 'pick' : '', r.prefix && isSel('net', r.prefix) ? 'sel' : '', r.prefix ? reach(r.prefix) : '']"
+            :class="rowCls(n.key, r.prefix)"
             :transform="`translate(6,${rowY(cs[n.key]!, i)})`"
             :data-row="r.prefix"
+            @pointerenter="r.prefix && (hoverNet = r.prefix)"
+            @pointerleave="hoverNet === r.prefix && (hoverNet = '')"
           >
             <rect :width="cs[n.key]!.w - 12" :height="ROW_H" rx="4" class="rbg" />
             <circle cx="8" :cy="ROW_H / 2" r="3.2" class="rdot" :class="rowRole(r.role)" />
             <text x="17" y="13" class="rk">{{ rowLabel[r.kind] }}</text>
             <text x="66" y="13" class="rv">{{ r.text }}</text>
-            <title>{{ r.kind === 'net' ? `${r.text}: ${roleInfo[r.role!]?.text ?? r.role}` : r.kind === 'pool' ? `${r.text}: its VPN clients` : r.kind === 'hosts' ? `${r.text}: hosts routed through it` : `internet exit: ${roleInfo[r.role!]?.text ?? r.role}` }}</title>
+            <text v-if="r.note" :x="cs[n.key]!.w - 18" y="13" class="rn" :class="rowRole(r.role)">{{ r.note }}</text>
+            <title>{{ rowTitle(n, r) }}</title>
           </g>
           <text v-if="cs[n.key]!.more" x="23" :y="rowY(cs[n.key]!, cs[n.key]!.rows.length) + 13" class="rk">+{{ cs[n.key]!.more }} more</text>
         </g>
@@ -582,6 +591,13 @@ onBeforeUnmount(() => {
           <rect :width="people.chips[userId(s)]!.w" :height="CHIP_H" :rx="CHIP_H / 2" />
           <text v-if="s.cc" x="8" y="14" class="flag">{{ flag(s.cc) }}</text>
           <text :x="s.cc ? 29 : 8" y="13.5"><tspan class="un">{{ s.user }}</tspan><tspan class="ua"> · {{ s.addr }}</tspan></text>
+          <path
+            v-if="s.rules"
+            :transform="`translate(${people.chips[userId(s)]!.w - RATE_W - MARK_W / 2 - 1},${CHIP_H / 2})`"
+            d="M-4.5 -4H4.5L1.2 0.4V4.2L-1.2 3V0.4Z"
+            class="umark"
+            :class="{ changed: s.rules.changed }"
+          />
           <text :x="people.chips[userId(s)]!.w - 9" y="13.5" class="ur" :class="{ idle: !userRate(s.rate_out, s.rate_in) }">{{ userRate(s.rate_out, s.rate_in) || 'idle' }}</text>
         </g>
         <g
@@ -845,8 +861,23 @@ onBeforeUnmount(() => {
 .crow.sel .rbg {
   fill: color-mix(in oklab, var(--way) 22%, transparent);
 }
+.crow.hl .rbg {
+  fill: color-mix(in oklab, var(--way) 16%, transparent);
+  stroke: color-mix(in oklab, var(--way) 55%, transparent);
+}
 .crow.lit .rbg {
   fill: color-mix(in oklab, var(--ok) 18%, transparent);
+}
+/* the end of a way shown: in use, or a backup */
+.crow.way .rbg {
+  fill: color-mix(in oklab, var(--way) 22%, transparent);
+  stroke: var(--way);
+  stroke-width: 1.6;
+}
+.crow.way.backup .rbg {
+  fill: transparent;
+  stroke: var(--fg2);
+  stroke-dasharray: 4 3;
 }
 .crow.dim {
   opacity: 0.4;
@@ -862,6 +893,14 @@ onBeforeUnmount(() => {
 .crow .rv {
   fill: var(--fg);
   font: 12px var(--font-mono);
+}
+.crow .rn {
+  fill: var(--fg2);
+  font-size: 10.5px;
+  text-anchor: end;
+}
+.crow .rn.bad {
+  fill: var(--bad);
 }
 .rdot {
   fill: var(--ok);
@@ -924,76 +963,14 @@ onBeforeUnmount(() => {
   fill: var(--fg2);
   opacity: 0.7;
 }
-.users .bubble rect {
-  fill: color-mix(in oklab, var(--way) 10%, var(--bg));
-}
-
-/* shared networks and their ties */
-.tie {
-  stroke: var(--ok);
-  stroke-width: 1.6;
-  opacity: 0.75;
-}
-.tie.self {
-  stroke: var(--way);
-}
-.tie.bad {
-  stroke: var(--bad);
-}
-.tie.off {
-  stroke: var(--off);
-}
-.tie.backup,
-.tie.dash {
-  stroke-dasharray: 6 5;
-}
-.tie.backup {
-  stroke: var(--fg2);
-}
-.tie.dot {
-  stroke-dasharray: 1.5 5;
-  stroke-linecap: round;
-}
-.tie.dim {
-  opacity: 0.2;
-}
-.mnet {
-  cursor: pointer;
-}
-.mnet rect {
-  fill: var(--bg2);
-  stroke: var(--ok);
-  stroke-width: 1.6;
-}
-.mnet.off rect {
-  stroke: var(--off);
-  stroke-dasharray: 3 3;
-}
-.mnet.bad rect {
-  stroke: var(--bad);
-}
-.mnet:not(.ok):not(.off):not(.bad) rect {
-  stroke: var(--fg2);
-  stroke-dasharray: 6 4;
-}
-.mnet text {
-  fill: var(--fg);
-  font: 12.5px var(--font-mono);
-  text-anchor: middle;
+.users .umark {
+  fill: var(--way);
   pointer-events: none;
 }
-.mnet.off text {
-  fill: var(--fg2);
+.users .umark.changed {
+  fill: var(--warn);
 }
-.mnet.sel rect {
-  stroke: var(--way);
-  stroke-width: 2.4;
-  filter: drop-shadow(0 0 5px var(--way));
-}
-.mnet.lit rect {
-  fill: color-mix(in oklab, var(--ok) 18%, var(--bg2));
-}
-.mnet.dim {
-  opacity: 0.35;
+.users .bubble rect {
+  fill: color-mix(in oklab, var(--way) 10%, var(--bg));
 }
 </style>

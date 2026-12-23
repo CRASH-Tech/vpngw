@@ -18,12 +18,13 @@ import {
   flowSeconds,
   lanes,
   layout,
-  netState,
+  netWays,
   networks,
   nodeWays,
   parsePrefix,
-  placeNetworks,
   rowBoxes,
+  rowKey,
+  rowsAt,
   seenLabels,
   traceLabels,
   traceWays,
@@ -67,28 +68,41 @@ describe('the map', () => {
     expect(again.gone).toBeUndefined()
   })
 
-  it("puts a network only one node offers on its card, a shared one between the nodes, not the internet", () => {
+  it('puts a network on the card of every node offering it, not the internet', () => {
     const nets = networks(map)
     expect([...nets.keys()].sort()).toEqual(['10.1.0.0/24', '10.210.0.0/24'])
-    expect(netState(nets.get('10.210.0.0/24')!)).toBe('ok')
     const p = layout(map.nodes, {})
     const cs = cards(map, true)
     expect(cs.ka!.rows.map((r) => r.text)).toEqual(['10.1.0.0/24'])
-    expect(cs.kb!.rows).toEqual([{ kind: 'exit', text: 'internet', role: 'host' }])
-    expect(cs.kc!.rows).toEqual([]) // 10.210.0.0/24 is shared with d
+    expect(cs.ka!.rows[0]!.note).toBeUndefined() // its own: nothing to tell
+    expect(cs.kb!.rows).toEqual([{ kind: 'exit', text: 'internet', role: 'host', note: 'not used' }])
+    // A shared network is a row of both nodes, each with its role there.
+    expect(cs.kc!.rows).toEqual([{ kind: 'net', text: '10.210.0.0/24', prefix: '10.210.0.0/24', role: 'active', note: 'in use' }])
+    expect(cs.kd!.rows.map((r) => r.note)).toEqual(['backup'])
     expect(cards(map, false).ka!.rows).toEqual([])
-    expect(cs.ka!.h).toBeGreaterThan(cs.kc!.h)
-    const shared = placeNetworks(map, p, nets, cs)
-    expect(Object.keys(shared)).toEqual(['10.210.0.0/24'])
-    const b = shared['10.210.0.0/24']!
-    for (const k of Object.keys(p)) expect(boxesMeet(b, cardBox(p[k]!, cs[k]!), 0)).toBe(false)
-    expect(b.x).toBeGreaterThanOrEqual(4)
-    expect(b.x + b.w).toBeLessThanOrEqual(W - 4)
-    // The row of a's network is inside a's card.
-    const row = rowBoxes(p, cs)['10.1.0.0/24']!
-    const ca = cardBox(p.ka!, cs.ka!)
-    expect(row.y).toBeGreaterThan(ca.y)
-    expect(row.y + row.h).toBeLessThanOrEqual(ca.y + ca.h)
+    // A long range keeps its room: the role goes.
+    const long = cards({ ...map, nodes: [{ ...map.nodes[2]!, exports: [{ prefix: '100.100.100.128/25', role: 'backup' }] }] }, true)
+    expect(long.kc!.rows[0]!.note).toBeUndefined()
+    // The rows are inside their cards, by node and prefix.
+    const rows = rowBoxes(p, cs)
+    expect(Object.keys(rows).sort()).toEqual([rowKey('ka', '10.1.0.0/24'), rowKey('kc', '10.210.0.0/24'), rowKey('kd', '10.210.0.0/24')])
+    for (const k of ['kc', 'kd']) {
+      const row = rows[rowKey(k, '10.210.0.0/24')]!
+      const c = cardBox(p[k]!, cs[k]!)
+      expect(row.y).toBeGreaterThan(c.y)
+      expect(row.y + row.h).toBeLessThanOrEqual(c.y + c.h)
+    }
+    // A route's prefix finds the rows it overlaps.
+    expect(rowsAt(map, 'kd', '10.210.0.5/32')).toEqual([rowKey('kd', '10.210.0.0/24')])
+    expect(rowsAt(map, 'kd', '10.1.0.0/24')).toEqual([])
+    expect(rowsAt(map, 'kb', '0.0.0.0/0')).toEqual([])
+  })
+
+  it('lights the rows a network is used through', () => {
+    const p = layout(map.nodes, {})
+    const w = netWays(map, p, '10.210.0.0/24')
+    expect(w.rows).toEqual({ [rowKey('kc', '10.210.0.0/24')]: false })
+    expect(w.segs).toEqual([{ a: p.ka, b: p.kc, backup: false }])
   })
 
   it('cards tell where a node is and what is behind it', () => {
@@ -100,8 +114,8 @@ describe('the map', () => {
     const c = cards({ ...map, nodes: [n] }, true).k!
     expect(c.rows.map((r) => `${r.kind} ${r.text}`)).toEqual(['pool 10.250.0.0/18', 'hosts 10.221.0.0/24'])
     // Many ranges: the last row says how many more.
-    const many = cards({ ...map, nodes: [{ ...n, pools: ['10.1.0.0/24', '10.2.0.0/24', '10.3.0.0/24', '10.4.0.0/24', '10.5.0.0/24', '10.6.0.0/24'] }] }, true).k!
-    expect(many.rows).toHaveLength(5)
+    const many = cards({ ...map, nodes: [{ ...n, pools: ['10.1.0.0/24', '10.2.0.0/24', '10.3.0.0/24', '10.4.0.0/24', '10.5.0.0/24', '10.6.0.0/24', '10.7.0.0/24', '10.8.0.0/24'] }] }, true).k!
+    expect(many.rows).toHaveLength(7)
     expect(many.more).toBe(2)
   })
 
@@ -171,16 +185,18 @@ describe('the map', () => {
         { node: 'd', path: ['c', 'd'], reachable: true, in: 0, out: 0 },
       ],
     }
-    const w = clientWays(map, p, {}, 'ka', up)
+    const w = clientWays(map, p, 'ka', up)
     // a–c drawn once as a backup, again in use on the way to d.
     expect(w.segs.filter((s) => s.a === p.ka && s.b === p.kc).map((s) => s.backup)).toEqual([true, false])
     expect(w.rings).toEqual([{ at: p.kb, key: 'kb', backup: false }])
+    // The network's row at the exit in use is lit, the backup's dashed.
+    expect(w.rows).toEqual({ [rowKey('kd', '10.210.0.0/24')]: false, [rowKey('kc', '10.210.0.0/24')]: true })
   })
 
   it('draws a trace from its node', () => {
     const p = layout(map.nodes, {})
     const t: Trace = { node: 'a', subject: 'u', prefix: '0.0.0.0/0', exits: [{ node: 'b', role: 'in use', path: ['b'], reachable: true }], steps: [] }
-    const w = traceWays(map, p, {}, t)
+    const w = traceWays(map, p, t)
     expect(w.rings).toEqual([
       { at: p.ka, key: 'ka', start: true },
       { at: p.kb, key: 'kb', backup: false },
@@ -213,7 +229,7 @@ describe('labels of the way', () => {
   it('labels the address in the mesh and at the destination', () => {
     const placed = layout(map.nodes, {})
     const cs = cards(map, true)
-    const boxes = { ...rowBoxes(placed, cs), ...placeNetworks(map, placed, networks(map), cs) }
+    const boxes = rowBoxes(placed, cs)
     const tr: Trace = {
       node: 'a',
       subject: 'alice',
@@ -237,10 +253,17 @@ describe('labels of the way', () => {
         },
       ],
     }
-    const ls = traceLabels(map, placed, boxes, 'a', { trace: tr })
+    const at = Object.fromEntries(Object.keys(cs).map((k) => [k, cardBox(placed[k]!, cs[k]!)]))
+    const ls = traceLabels(map, placed, boxes, 'a', { trace: tr }, at)
     expect(ls.map((l) => l.text).sort()).toEqual(['10.210.0.1', '10.255.0.1'])
     const m = ls.find((l) => l.text === '10.255.0.1')!
     expect(m.at.x).toBeCloseTo((placed.ka!.x + placed.kc!.x) / 2)
+    // At the destination: beside d's row of the network.
+    const d = ls.find((l) => l.text === '10.210.0.1')!
+    const row = boxes[rowKey('kd', '10.210.0.0/24')]!
+    expect(d.at.y).toBeGreaterThan(row.y)
+    expect(d.at.y).toBeLessThan(row.y + row.h + 6)
+    expect(d.anchor === 'start' ? d.at.x > at.kd!.x + at.kd!.w : d.at.x < at.kd!.x).toBe(true)
     // The internet: below the exit; a routed source says it is kept.
     const inet: Trace = { ...tr, prefix: '0.0.0.0/0', exits: [{ node: 'b', role: 'in use', path: ['b'], reachable: true }],
       seen_as: [{ source: '10.240.0.0/20', exit: 'b', arrives: '10.240.0.0/20', addr: '10.240.0.0/20', routed: true, done: true, chain: [] }] }
@@ -258,7 +281,7 @@ describe('labels of the way', () => {
     const card = at.ka!
     const l = ls[0]!
     expect(l.anchor === 'start' ? l.at.x > card.x + card.w : l.at.x < card.x).toBe(true)
-    const row = rowBoxes(placed, cs)['10.1.0.0/24']!
+    const row = rowBoxes(placed, cs)[rowKey('ka', '10.1.0.0/24')]!
     expect(l.at.y).toBeGreaterThan(row.y)
     expect(l.at.y).toBeLessThan(row.y + row.h + 6)
   })

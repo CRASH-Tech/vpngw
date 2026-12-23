@@ -401,7 +401,7 @@ func run() error {
 	tun.LocalSessions = func() []tunnels.MeshSession {
 		var out []tunnels.MeshSession
 		for _, s := range c.Sessions() {
-			out = append(out, meshSession(s))
+			out = append(out, meshSession(s, fw.Bypassed))
 		}
 		return out
 	}
@@ -410,7 +410,7 @@ func run() error {
 		if !ok {
 			return tunnels.LocalUser{}, false
 		}
-		u := tunnels.LocalUser{Session: meshSession(s)}
+		u := tunnels.LocalUser{Session: meshSession(s, fw.Bypassed)}
 		if s.Profile != nil {
 			u.Gateway, u.Allow = s.Profile.Gateway, s.Profile.Allow
 		}
@@ -934,14 +934,17 @@ func (slogWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// meshSession describes a VPN session for the mesh map.
-func meshSession(s core.Session) tunnels.MeshSession {
+// meshSession describes a VPN session for the mesh map; bypassed lists
+// the addresses leaving around a client's exit now.
+func meshSession(s core.Session, bypassed func(netip.Addr) []netip.Addr) tunnels.MeshSession {
 	ms := tunnels.MeshSession{User: s.Username, Login: s.Login, Group: s.Group, Protocol: s.Protocol, Addr: s.VPNIP.String(),
 		From: s.ClientIP, Since: s.StartedAt, In: s.BytesIn, Out: s.BytesOut, RateIn: s.RateIn, RateOut: s.RateOut}
-	if s.Profile != nil {
-		for _, p := range s.Profile.Allow {
-			ms.Allow = append(ms.Allow, p.String())
+	if p := s.Profile; p != nil {
+		for _, a := range p.Allow {
+			ms.Allow = append(ms.Allow, a.String())
 		}
+		ms.Internet = p.Internet || p.FullTunnel
+		ms.Rules = tunnels.RulesOf(p, s.Routed, bypassed(s.VPNIP))
 	}
 	return ms
 }

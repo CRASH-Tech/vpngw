@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import PageHeader from '@/components/PageHeader.vue'
+import RuleSummary from '@/components/RuleSummary.vue'
 import StateChip from '@/components/StateChip.vue'
 import MeshMap, { type Selection } from '@/components/MeshMap.vue'
 import Spark from '@/components/Spark.vue'
@@ -12,7 +13,7 @@ import { session } from '@/api/session'
 import { ago, brate, bytes, ms, pct, plural, proto } from '@/lib/format'
 import { countryName, flag } from '@/lib/geo'
 import { useStream } from '@/lib/live'
-import { contains, networks } from '@/lib/meshmap'
+import { networks, overlaps } from '@/lib/meshmap'
 import { notify } from '@/lib/notify'
 
 // The map: the mesh as this node sees it, live. Nodes, links, networks and
@@ -220,15 +221,16 @@ const linkDirs = computed(() => {
     { from: b, to: a, rate: l.ba ?? 0 },
   ]
 })
-// The networks of the mesh a user may reach, and the rest of what they may.
+// The networks of the mesh a user may reach, and the rest of what they may
+// (the internet in one word: with exclusions it is their complement).
 const userNets = computed(() => {
   const u = selUser.value
   if (!u || !m.value) return { nets: [] as string[], other: [] as string[] }
   const all = [...networks(m.value).keys()]
   const allow = u.allow ?? []
   return {
-    nets: all.filter((p) => allow.some((a) => contains(a, p) || contains(p, a))),
-    other: allow.filter((a) => isDefault(a) || !all.some((p) => contains(a, p) || contains(p, a))),
+    nets: all.filter((p) => allow.some((a) => overlaps(a, p))),
+    other: u.internet ? ['0.0.0.0/0'] : allow.filter((a) => isDefault(a) || !all.some((p) => overlaps(a, p))),
   }
 })
 const upCount = computed(() => m.value?.nodes.filter((n) => n.self || n.reachable).length ?? 0)
@@ -257,7 +259,8 @@ const upCount = computed(() => m.value?.nodes.filter((n) => n.self || n.reachabl
         <span><i class="lg bg-amber-500" /> degraded or losing packets</span>
         <span><i class="lg dashed border-red-600" /> down</span>
         <span><i class="lg dashed border-slate-400" /> disabled</span>
-        <span>network: solid in use, dashed backup, dotted not used here</span>
+        <span>a network is a row of every node offering it: <i class="dot bg-emerald-500" /> in use, <i class="dot ring" /> backup; hover one to find it on every node</span>
+        <span v-if="showUsers"><svg class="inline-block align-middle" width="11" height="10" viewBox="-5.5 -5 11 10"><path d="M-4.5 -4H4.5L1.2 0.4V4.2L-1.2 3V0.4Z" class="fill-sky-500" /></svg> a user's own rules (amber: the routes are of earlier ones)</span>
         <span>a lane each way: width and flow by traffic, amber from 70 % of the capacity, red from 90 %</span>
         <span v-if="anyFlag && m.geo?.source === 'db-ip'"><a href="https://db-ip.com" target="_blank" rel="noopener" class="hover:underline">IP geolocation by DB-IP</a></span>
         <span v-else-if="m.geo?.error && m.geo.source !== 'off'" :title="m.geo.error">no countries: {{ m.geo.error }}</span>
@@ -474,7 +477,18 @@ const upCount = computed(() => m.value?.nodes.filter((n) => n.self || n.reachabl
         <div v-else class="flex flex-wrap gap-1.5">
           <button v-for="p in userNets.nets" :key="p" type="button" class="font-mono text-xs hover:underline" @click="select({ kind: 'net', id: p })">{{ p }}</button>
           <span v-for="p in userNets.other" :key="p" class="font-mono text-xs text-slate-500">{{ isDefault(p) ? 'internet' : p }}</span>
+          <span v-if="selUser.internet && selUser.rules?.excluded?.length" class="text-xs text-slate-500">less {{ selUser.rules.excluded.join(', ') }}</span>
         </div>
+        <template v-if="selUser.rules">
+          <h3 class="mt-4 mb-1 font-medium">Own rules</h3>
+          <RuleSummary :p="selUser.rules" />
+          <p v-if="!selUser.rules.only && !selUser.rules.names?.length && !selUser.rules.excluded?.length" class="text-slate-500">none now</p>
+          <p v-if="selUser.rules.own_dns" class="text-xs text-slate-500">an excluded network has its own DNS: the client's other resolvers stay usable</p>
+          <p v-if="selUser.rules.bypass?.length" class="mt-1 text-xs text-slate-500" :title="selUser.rules.bypass.join(', ')">
+            around the exit now: {{ selUser.rules.bypass.slice(0, 4).join(', ') }}<template v-if="selUser.rules.bypass.length > 4"> and {{ selUser.rules.bypass.length - 4 }} more</template>
+          </p>
+          <p v-if="selUser.rules.changed" class="mt-1 text-amber-700 dark:text-amber-300">changed since the client connected: the firewall and the DNS server follow the new rules, the routes come with a reconnect</p>
+        </template>
         <h3 class="mt-4 mb-1 font-medium">Ways</h3>
         <p v-if="!paths" class="text-slate-500">asking {{ selUser.node }}…</p>
         <p v-else-if="paths.error" class="text-slate-500">not available: {{ paths.error }}</p>
@@ -508,6 +522,17 @@ const upCount = computed(() => m.value?.nodes.filter((n) => n.self || n.reachabl
   margin-right: 4px;
   vertical-align: middle;
   border-radius: 2px;
+}
+.dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 2px;
+  vertical-align: middle;
+  border-radius: 9999px;
+}
+.dot.ring {
+  border: 1.4px solid var(--color-slate-500);
 }
 .lg.dashed {
   height: 0;

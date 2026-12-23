@@ -22,20 +22,27 @@ export interface Box {
 
 // --- nodes as cards ---
 
-export const CARD_W = 220
+export const CARD_W = 240
 export const HEAD_H = 30 // flag, name, sessions
 export const ADDR_H = 16 // where it is
 export const ROW_H = 18 // a range behind it
-export const MAX_ROWS = 6
+export const MAX_ROWS = 8
 
-// A range behind a node, a row of its card: a network only it offers, its
-// VPN clients' pool, its routed hosts, the internet exit.
+// A range behind a node, a row of its card: a network it offers (every
+// node offering it has the row), its VPN clients' pool, its routed hosts,
+// the internet exit.
 export interface CardRow {
   kind: 'net' | 'pool' | 'hosts' | 'exit'
   text: string
   prefix?: string // a network (selectable)
   role?: ExportRole
+  note?: string // the role in short, when it fits
 }
+
+// What a network's role is in a row, in short.
+export const roleShort: Record<string, string> = { active: 'in use', backup: 'backup', down: 'down', host: 'not used' }
+const VALUE_X = 66 // where a row's range starts
+const fits = (c: number, text: string, note: string) => VALUE_X + text.length * 7.2 + 8 + note.length * 6.2 <= c - 18
 
 export interface Card {
   w: number
@@ -59,16 +66,19 @@ export function addrLine(n: MapNode): string {
   return n.seen || name
 }
 
-// cardOf: the card of a node; own lists the networks only it offers (the
-// shared ones are boxes between the nodes); nets: with its ranges.
-export function cardOf(n: MapNode, own: Set<string>, nets: boolean): Card {
+// cardOf: the card of a node; nets: with its ranges.
+export function cardOf(n: MapNode, nets: boolean): Card {
   const rows: CardRow[] = []
+  const role = (r: CardRow): CardRow => {
+    const note = roleShort[r.role ?? ''] ?? ''
+    return note && fits(CARD_W, r.text, note) ? { ...r, note } : r
+  }
   if (nets) {
-    for (const e of n.exports ?? []) if (!isDefault(e.prefix) && own.has(e.prefix)) rows.push({ kind: 'net', text: e.prefix, prefix: e.prefix, role: e.role })
+    for (const e of n.exports ?? []) if (!isDefault(e.prefix)) rows.push(role({ kind: 'net', text: e.prefix, prefix: e.prefix, role: e.role }))
     for (const p of n.pools ?? []) rows.push({ kind: 'pool', text: p })
     for (const p of n.transit ?? []) rows.push({ kind: 'hosts', text: p })
     const inet = (n.exports ?? []).find((e) => isDefault(e.prefix))
-    if (inet) rows.push({ kind: 'exit', text: 'internet', role: inet.role })
+    if (inet) rows.push(role({ kind: 'exit', text: 'internet', role: inet.role }))
   }
   const shown = rows.slice(0, rows.length > MAX_ROWS ? MAX_ROWS - 1 : MAX_ROWS)
   const more = rows.length - shown.length
@@ -79,9 +89,7 @@ export function cardOf(n: MapNode, own: Set<string>, nets: boolean): Card {
 
 // cards of every node; nets: with the ranges behind them.
 export function cards(map: MeshMap, nets: boolean): Record<string, Card> {
-  const own = new Set<string>()
-  for (const [prefix, by] of networks(map)) if (by.length === 1) own.add(prefix)
-  return Object.fromEntries(map.nodes.map((n) => [n.key, cardOf(n, own, nets)]))
+  return Object.fromEntries(map.nodes.map((n) => [n.key, cardOf(n, nets)]))
 }
 
 export const cardBox = (p: Pt, c: Card): Box => ({ x: p.x - c.w / 2, y: p.y - c.h / 2, w: c.w, h: c.h })
@@ -89,7 +97,10 @@ export const cardBox = (p: Pt, c: Card): Box => ({ x: p.x - c.w / 2, y: p.y - c.
 // rowY: the top of row i of a card, relative to the card's top.
 export const rowY = (c: Card, i: number) => HEAD_H + (c.addr ? ADDR_H : 0) + 4 + i * ROW_H
 
-// rowBoxes: where the networks inside the cards are, by prefix (ways end there).
+// rowKey names the row of a network in a node's card.
+export const rowKey = (key: string, prefix: string) => `${key}|${prefix}`
+
+// rowBoxes: where the networks inside the cards are, by rowKey (ways end there).
 export function rowBoxes(placed: Record<string, Pt>, cs: Record<string, Card>): Record<string, Box> {
   const out: Record<string, Box> = {}
   for (const [key, c] of Object.entries(cs)) {
@@ -97,10 +108,16 @@ export function rowBoxes(placed: Record<string, Pt>, cs: Record<string, Card>): 
     if (!p) continue
     const b = cardBox(p, c)
     c.rows.forEach((r, i) => {
-      if (r.prefix) out[r.prefix] = { x: b.x + 6, y: b.y + rowY(c, i), w: c.w - 12, h: ROW_H }
+      if (r.prefix) out[rowKey(key, r.prefix)] = { x: b.x + 6, y: b.y + rowY(c, i), w: c.w - 12, h: ROW_H }
     })
   }
   return out
+}
+
+// rowsAt: the rows of node key's networks that overlap prefix.
+export function rowsAt(map: MeshMap, key: string, prefix: string): string[] {
+  const n = map.nodes.find((x) => x.key === key)
+  return (n?.exports ?? []).filter((e) => !isDefault(e.prefix) && overlaps(e.prefix, prefix)).map((e) => rowKey(key, e.prefix))
 }
 
 // layout places nodes without a place: saved positions first, the rest on an
@@ -143,17 +160,6 @@ export function networks(map: MeshMap): Map<string, NetOffer[]> {
   }
   return out
 }
-
-// netState: how a network's box is drawn.
-export function netState(by: NetOffer[]): 'ok' | '' | 'bad' | 'off' {
-  if (by.some((x) => usedRole(x.exp.role))) return 'ok'
-  if (by.some((x) => x.exp.role === 'backup')) return ''
-  if (by.every((x) => x.exp.role === 'down')) return 'bad'
-  return 'off'
-}
-
-export const BOX_H = 24 // a shared network's box
-export const boxWidth = (prefix: string) => 18 + prefix.length * 7.7
 
 // --- users ---
 
@@ -282,114 +288,7 @@ export function arrow(a: Pt, b: Pt): string {
   return ['→', '↘', '↓', '↙', '←', '↖', '↑', '↗'][i]!
 }
 
-// --- shared networks ---
-
-function clampBox(b: Box): Box {
-  b.x = Math.max(4, Math.min(W - 4 - b.w, b.x))
-  b.y = Math.max(4, Math.min(H - 4 - b.h, b.y))
-  return b
-}
-
-export function segDist(px: number, py: number, x1: number, y1: number, x2: number, y2: number): number {
-  const dx = x2 - x1
-  const dy = y2 - y1
-  const l2 = dx * dx + dy * dy
-  const t = l2 ? Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / l2)) : 0
-  return Math.hypot(px - x1 - t * dx, py - y1 - t * dy)
-}
-
-function segCross(a: Pt, b: Pt, c: Pt, d: Pt): boolean {
-  const o = (p: Pt, q: Pt, r: Pt) => Math.sign((q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x))
-  return o(a, b, c) !== o(a, b, d) && o(c, d, a) !== o(c, d, b)
-}
-
-export function segHitsBox(x1: number, y1: number, x2: number, y2: number, b: Box, pad: number): boolean {
-  const l = b.x - pad
-  const t = b.y - pad
-  const r = b.x + b.w + pad
-  const btm = b.y + b.h + pad
-  const inside = (x: number, y: number) => x >= l && x <= r && y >= t && y <= btm
-  if (inside(x1, y1) || inside(x2, y2)) return true
-  const a = { x: x1, y: y1 }
-  const c = { x: x2, y: y2 }
-  const corners = [
-    { x: l, y: t },
-    { x: r, y: t },
-    { x: r, y: btm },
-    { x: l, y: btm },
-  ]
-  for (let i = 0; i < 4; i++) if (segCross(a, c, corners[i]!, corners[(i + 1) % 4]!)) return true
-  return false
-}
-
 export const boxesMeet = (a: Box, b: Box, pad: number) => a.x < b.x + b.w + pad && b.x < a.x + a.w + pad && a.y < b.y + b.h + pad && b.y < a.y + a.h + pad
-
-// boxCost: how bad a box is at b, tied to the nodes in ties: links it
-// covers, cards, users and boxes it meets, ties that cross other cards.
-function boxCost(map: MeshMap, placed: Record<string, Pt>, cs: Record<string, Card>, avoid: Box[], boxes: Record<string, Box>, b: Box, ties: string[]): number {
-  let cost = 0
-  for (const l of map.links) {
-    const p = placed[l.a]
-    const q = placed[l.b]
-    if (p && q && segHitsBox(p.x, p.y, q.x, q.y, b, 4)) cost += 10
-  }
-  const mx = b.x + b.w / 2
-  const my = b.y + b.h / 2
-  for (const n of map.nodes) {
-    const p = placed[n.key]
-    const c = cs[n.key]
-    if (!p || !c) continue
-    const cb = cardBox(p, c)
-    if (boxesMeet(b, cb, 8)) cost += 25
-    for (const t of ties) {
-      const tp = placed[t]
-      if (t !== n.key && tp && segHitsBox(tp.x, tp.y, mx, my, cb, 2)) cost += 8
-    }
-  }
-  for (const a of avoid) if (boxesMeet(b, a, 6)) cost += 20
-  for (const k of Object.keys(boxes)) if (boxesMeet(b, boxes[k]!, 6)) cost += 25
-  if (b.x < 4 || b.y < 4 || b.x + b.w > W - 4 || b.y + b.h > H - 4) cost += 30
-  return cost
-}
-
-// placeNetworks: the networks several nodes offer go between them, where
-// they cover the least (the ones a single node offers are rows of its card).
-// avoid: users' chips and the like.
-export function placeNetworks(map: MeshMap, placed: Record<string, Pt>, nets: Map<string, NetOffer[]>, cs: Record<string, Card>, avoid: Box[] = []): Record<string, Box> {
-  const boxes: Record<string, Box> = {}
-  const shared: [string, string[]][] = []
-  for (const [prefix, by] of nets) {
-    const at = by.filter((x) => placed[x.node.key])
-    if (at.length > 1) shared.push([prefix, at.map((x) => x.node.key)])
-  }
-  shared.sort((x, y) => x[0].localeCompare(y[0]))
-  for (const [prefix, keys] of shared) {
-    let cx = 0
-    let cy = 0
-    for (const k of keys) {
-      cx += placed[k]!.x
-      cy += placed[k]!.y
-    }
-    cx /= keys.length
-    cy /= keys.length
-    const w = boxWidth(prefix)
-    let best: Box | null = null
-    let bestCost = Infinity
-    for (const d of [0, 40, 70, 100, 140, 190, 250]) {
-      for (let i = 0; i < (d ? 16 : 1); i++) {
-        const a = (2 * Math.PI * i) / 16
-        const b = { x: cx + d * Math.cos(a) - w / 2, y: cy + d * Math.sin(a) - BOX_H / 2, w, h: BOX_H }
-        const c = boxCost(map, placed, cs, avoid, boxes, b, keys) + d / 60
-        if (c < bestCost) {
-          best = b
-          bestCost = c
-        }
-      }
-    }
-    boxes[prefix] = clampBox(best!)
-  }
-  return boxes
-}
 
 // bounds: the box around everything drawn, with a margin.
 export function bounds(boxes: Box[], margin = 24): Box {
@@ -414,10 +313,20 @@ export interface Seg {
   backup?: boolean
 }
 
-// Ways: lines to highlight on the map and rings around exits.
+// Ways: lines to highlight on the map, rings around exits, and the rows of
+// the networks they end at (by rowKey: true for a backup only).
 export interface Ways {
   segs: Seg[]
   rings: { at: Pt; key: string; backup?: boolean; start?: boolean }[]
+  rows: Record<string, boolean>
+}
+
+export const noWays = (): Ways => ({ segs: [], rings: [], rows: {} })
+
+// lightRows marks the rows of node key's networks overlapping prefix; one
+// in use is not taken back by a backup.
+function lightRows(map: MeshMap, out: Ways, key: string, prefix: string, backup: boolean) {
+  for (const k of rowsAt(map, key, prefix)) out.rows[k] = backup && (out.rows[k] ?? true)
 }
 
 // hops draws the way from node key `from` along the named nodes; drawn keeps
@@ -438,33 +347,31 @@ export function hops(map: MeshMap, placed: Record<string, Pt>, from: string, nam
   return prev
 }
 
-const centre = (b: Box): Pt => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 })
 const keyOf = (map: MeshMap, name: string) => map.nodes.find((n) => n.name.toLowerCase() === name.toLowerCase())?.key
 
 // nodeWays: the way from this node to node key.
 export function nodeWays(map: MeshMap, placed: Record<string, Pt>, key: string): Ways {
-  const out: Ways = { segs: [], rings: [] }
+  const out = noWays()
   const n = map.nodes.find((x) => x.key === key)
   if (n && !n.self && n.path) hops(map, placed, map.self, n.path, false, {}, out)
   return out
 }
 
-// netWays: the ways from this node to the nodes a network is used through.
-export function netWays(map: MeshMap, placed: Record<string, Pt>, boxes: Record<string, Box>, prefix: string): Ways {
-  const out: Ways = { segs: [], rings: [] }
-  const b = boxes[prefix]
+// netWays: the ways from this node to the nodes a network is used through,
+// their rows lit.
+export function netWays(map: MeshMap, placed: Record<string, Pt>, prefix: string): Ways {
+  const out = noWays()
   for (const x of networks(map).get(prefix) ?? []) {
     if (!usedRole(x.exp.role)) continue
     if (!x.node.self && x.node.path) hops(map, placed, map.self, x.node.path, false, {}, out)
-    const p = placed[x.node.key]
-    if (b && p) out.segs.push({ a: p, b: centre(b) })
+    out.rows[rowKey(x.node.key, prefix)] = false
   }
   return out
 }
 
 // clientWays: the ways of a client of node `ingress`: through the mesh to
-// every exit (backups too), internet exits ringed, on to the networks.
-export function clientWays(map: MeshMap, placed: Record<string, Pt>, boxes: Record<string, Box>, ingress: string, up: UserPaths, out: Ways = { segs: [], rings: [] }): Ways {
+// every exit (backups too), internet exits ringed, the networks' rows lit.
+export function clientWays(map: MeshMap, placed: Record<string, Pt>, ingress: string, up: UserPaths, out: Ways = noWays()): Ways {
   const pathOf: Record<string, string[]> = {}
   for (const e of up.exits ?? []) pathOf[e.node.toLowerCase()] = e.self ? [] : (e.path ?? [])
   const drawn: Record<string, boolean> = {}
@@ -479,8 +386,7 @@ export function clientWays(map: MeshMap, placed: Record<string, Pt>, boxes: Reco
         const p = end ? placed[end] : undefined
         if (!p) continue
         if (r.internet) out.rings.push({ at: p, key: end!, backup })
-        const b = r.prefix ? boxes[r.prefix] : undefined
-        if (b) out.segs.push({ a: p, b: centre(b), backup })
+        else if (r.prefix) lightRows(map, out, end!, r.prefix, backup)
       }
     }
   }
@@ -488,12 +394,12 @@ export function clientWays(map: MeshMap, placed: Record<string, Pt>, boxes: Reco
 }
 
 // traceWays: what a trace found, from its ingress node.
-export function traceWays(map: MeshMap, placed: Record<string, Pt>, boxes: Record<string, Box>, t: Trace): Ways {
-  const out: Ways = { segs: [], rings: [] }
+export function traceWays(map: MeshMap, placed: Record<string, Pt>, t: Trace): Ways {
+  const out = noWays()
   const ingress = keyOf(map, t.node)
   if (!ingress || !placed[ingress]) return out
   out.rings.push({ at: placed[ingress]!, key: ingress, start: true })
-  if (t.ways) return clientWays(map, placed, boxes, ingress, t.ways, out)
+  if (t.ways) return clientWays(map, placed, ingress, t.ways, out)
   const drawn: Record<string, boolean> = {}
   const internet = isDefault(t.prefix)
   for (const backup of [true, false]) {
@@ -507,8 +413,7 @@ export function traceWays(map: MeshMap, placed: Record<string, Pt>, boxes: Recor
         out.rings.push({ at: p, key: end!, backup })
         continue
       }
-      const b = t.prefix ? boxes[t.prefix] : undefined
-      if (b) out.segs.push({ a: p, b: centre(b), backup })
+      if (t.prefix) lightRows(map, out, end!, t.prefix, backup)
     }
   }
   return out
@@ -534,7 +439,7 @@ export function contains(p: string, q: string): boolean {
   return ((a[0] ^ b[0]) & mask(a[1])) === 0
 }
 
-const overlaps = (p: string, q: string) => contains(p, q) || contains(q, p)
+export const overlaps = (p: string, q: string) => contains(p, q) || contains(q, p)
 
 // coverage: how this node's ranges (pools, routed hosts) arrive at a node
 // that keeps the sources routed untranslated: routed, partly, nat; '' with
@@ -561,15 +466,15 @@ export interface WayLabel {
 // seenLabels labels the way to each exit with the source address on it:
 // in the mesh (after the ingress node's NAT, or kept) and at the
 // destination (what it sees). paths names each exit's path from the
-// ingress node; prefix is the network's box ('' or the internet: below the
-// exit).
+// ingress node; prefix is the network, its row in the exit's card ('' or the
+// internet, or a row not shown: below the exit).
 export function seenLabels(
   map: MeshMap,
   placed: Record<string, Pt>,
-  boxes: Record<string, Box>,
+  rows: Record<string, Box>, // rowBoxes
   ingress: string,
   items: { exit?: string; path: string[]; prefix?: string; seen: SeenAs[] }[],
-  cardsAt?: Record<string, Box>, // the nodes' cards: labels of networks inside them go beside them
+  cardsAt?: Record<string, Box>, // the nodes' cards: labels of their networks go beside them
 ): WayLabel[] {
   const at: Record<string, { pt: Pt; texts: string[]; anchor?: 'start' | 'end' }> = {}
   const put = (k: string, pt: Pt, text: string, anchor?: 'start' | 'end') => {
@@ -587,14 +492,14 @@ export function seenLabels(
       const p = exitKey ? placed[exitKey] : undefined
       if (!p) continue
       const text = !s.done ? '?' : s.routed ? `${s.addr ?? s.source} kept` : s.addr || `${s.exit}'s address`
-      const b = it.prefix && !isDefault(it.prefix) ? boxes[it.prefix] : undefined
+      const row = it.prefix && !isDefault(it.prefix) ? rowsAt(map, exitKey!, it.prefix).find((k) => rows[k]) : undefined
+      const b = row ? rows[row] : undefined
       const cb = cardsAt?.[exitKey!]
-      if (b && cb && b.x >= cb.x && b.x + b.w <= cb.x + cb.w && b.y >= cb.y && b.y + b.h <= cb.y + cb.h) {
+      if (b && cb) {
         // A row of the exit's card: beside the card, on the side away from the middle.
         const right = cb.x + cb.w / 2 >= W / 2
-        put(`d|${exitKey}|${it.prefix}`, { x: right ? cb.x + cb.w + 8 : cb.x - 8, y: b.y + b.h / 2 + 4 }, text, right ? 'start' : 'end')
-      } else if (b) put(`d|${exitKey}|${it.prefix}`, mid(p, centre(b)), text)
-      else put(`d|${exitKey}`, { x: p.x, y: (cb ? cb.y + cb.h : p.y + R) + 18 }, text)
+        put(`d|${row}`, { x: right ? cb.x + cb.w + 8 : cb.x - 8, y: b.y + b.h / 2 + 4 }, text, right ? 'start' : 'end')
+      } else put(`d|${exitKey}`, { x: p.x, y: (cb ? cb.y + cb.h : p.y + R) + 18 }, text)
     }
   }
   return Object.values(at)
@@ -607,7 +512,7 @@ export function seenLabels(
 export function traceLabels(
   map: MeshMap,
   placed: Record<string, Pt>,
-  boxes: Record<string, Box>,
+  rows: Record<string, Box>,
   ingressName: string,
   t: { trace?: Trace | null; paths?: UserPaths | null },
   cardsAt?: Record<string, Box>,
@@ -633,5 +538,5 @@ export function traceLabels(
     }
     if (!tr.exits?.length || tr.kind === 'host') items.push({ exit: tr.node, path: [], prefix: tr.prefix, seen: tr.seen_as!.filter((s) => (s.exit ?? '').toLowerCase() === tr.node.toLowerCase()) })
   }
-  return seenLabels(map, placed, boxes, ingress, items, cardsAt)
+  return seenLabels(map, placed, rows, ingress, items, cardsAt)
 }
