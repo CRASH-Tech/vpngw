@@ -35,6 +35,7 @@ func (a *Admin) registerAccessAPI() {
 	m.HandleFunc("GET /api/users/{name}/traffic", a.api(a.apiUserTraffic))
 	m.HandleFunc("GET /api/users/{name}/sessions", a.api(a.apiUserSessions))
 	m.HandleFunc("POST /api/users/{name}/revoke", a.api(a.apiRevoke))
+	m.HandleFunc("DELETE /api/users/{name}/rules", a.api(a.apiResetRules))
 	m.HandleFunc("GET /api/journal", a.api(a.apiJournal))
 	m.HandleFunc("GET /api/journal.csv", a.api(a.auditCSV))
 	m.HandleFunc("GET /api/traffic", a.api(a.apiTraffic))
@@ -64,7 +65,11 @@ type LiveSession struct {
 	Gateway    string    `json:"gateway,omitempty"`
 	Networks   []string  `json:"networks"`
 	FullTunnel bool      `json:"full_tunnel,omitempty"`
-	Widened    bool      `json:"widened,omitempty"` // the profile grew: new routes after a reconnect
+	Widened    bool      `json:"widened,omitempty"` // the profile changed: new routes after a reconnect
+	// Current: the profile now (firewall, DNS); Routed: the one the client
+	// got its routes with, when they differ.
+	Current *apiProfile `json:"current,omitempty"`
+	Routed  *apiProfile `json:"routed,omitempty"`
 }
 
 func liveSession(s core.Session) LiveSession {
@@ -77,6 +82,10 @@ func liveSession(s core.Session) LiveSession {
 	if p := s.Profile; p != nil {
 		out.Profile, out.Gateway, out.FullTunnel = p.ID, p.Gateway, p.FullTunnel
 		out.Networks = prefixStrings(p.Networks())
+		out.Current = profileView(p)
+		if s.Routed != nil && s.Routed.ID != p.ID {
+			out.Routed = profileView(s.Routed)
+		}
 	}
 	return out
 }
@@ -318,17 +327,22 @@ type APIUserDetail struct {
 	Logins      []APILogin    `json:"logins"`
 	Live        []LiveSession `json:"live"`
 	Claim       string        `json:"claim,omitempty"` // the routes claim, indented
+	// Rules: the user's own (portal); RuleNotes what they do not do as
+	// written.
+	Rules     policy.Rules  `json:"rules"`
+	RuleNotes []policy.Note `json:"rule_notes"`
 }
 
 // APILogin is a VPN login of a user and where its traffic goes.
 type APILogin struct {
-	Login   string      `json:"login"`
-	Group   string      `json:"group,omitempty"`
-	Plain   bool        `json:"plain,omitempty"` // without @group
-	Error   string      `json:"error,omitempty"`
-	Profile *apiProfile `json:"profile,omitempty"`
-	Via     []string    `json:"via"`     // its networks behind mesh nodes
-	Default string      `json:"default"` // where everything else goes
+	Login   string        `json:"login"`
+	Group   string        `json:"group,omitempty"`
+	Plain   bool          `json:"plain,omitempty"` // without @group
+	Error   string        `json:"error,omitempty"`
+	Profile *apiProfile   `json:"profile,omitempty"`
+	Notes   []policy.Note `json:"notes,omitempty"` // of the user's rules
+	Via     []string      `json:"via"`             // its networks behind mesh nodes
+	Default string        `json:"default"`         // where everything else goes
 	// Widened: routes (or IKEv2 selectors) per protocol after widening, when
 	// the protocol's limit is exceeded.
 	Widened map[string]int `json:"widened,omitempty"`
@@ -347,6 +361,12 @@ type apiProfile struct {
 	DomainPool string   `json:"domain_pool,omitempty"`
 	ClientPool string   `json:"client_pool,omitempty"` // vpnPool; empty: the site's pools
 	Warnings   []string `json:"warnings,omitempty"`
+	// The user's rules: see the portal's meLogin.
+	Internet bool     `json:"internet,omitempty"`
+	Only     bool     `json:"only,omitempty"`
+	Excluded []string `json:"excluded,omitempty"`
+	Names    []string `json:"names,omitempty"`
+	OwnDNS   bool     `json:"own_dns,omitempty"`
 }
 
 func profileView(p *policy.Profile) *apiProfile {
@@ -364,6 +384,10 @@ func profileView(p *policy.Profile) *apiProfile {
 	if p.ClientPool.IsValid() {
 		out.ClientPool = p.ClientPool.String()
 	}
+	out.Internet, out.Only, out.Names, out.OwnDNS = p.Internet, p.Only, p.Names, p.OwnDNS
+	if ex := policy.Intersect(p.Keep, p.Reach); len(ex) > 0 {
+		out.Excluded = prefixStrings(ex)
+	}
 	return out
 }
 
@@ -374,7 +398,7 @@ func (a *Admin) apiUser(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now()
 	out := APIUserDetail{APIUser: a.apiUserOf(u), Sub: u.Sub, PwIssued: u.PwIssuedAt, SessionEnds: u.SessionExpiresAt,
-		IdPGroups: u.Groups, Logins: []APILogin{}, Live: []LiveSession{}, Claim: core.ClaimJSON(u.VPNClaim)}
+		IdPGroups: u.Groups, Logins: []APILogin{}, Live: []LiveSession{}, Claim: core.ClaimJSON(u.VPNClaim), RuleNotes: []policy.Note{}}
 	if out.IdPGroups == nil {
 		out.IdPGroups = []string{}
 	}
@@ -388,8 +412,11 @@ func (a *Admin) apiUser(w http.ResponseWriter, r *http.Request) {
 		out.Live = append(out.Live, liveSession(s))
 	}
 	out.Sessions = len(out.Live)
-	for _, o := range a.Core.AvailableLogins(u) {
-		l := APILogin{Login: o.Login, Group: o.Group, Plain: o.Plain, Error: o.Error, Via: []string{}}
+	chk := a.Core.CheckRules(u, core.UserRules(u))
+	out.Rules = chk.Rules
+	out.RuleNotes = append(out.RuleNotes, chk.Notes...)
+	for _, o := range chk.Logins {
+		l := APILogin{Login: o.Login, Group: o.Group, Plain: o.Plain, Error: o.Error, Via: []string{}, Notes: o.Notes}
 		if p := o.Profile; p != nil {
 			l.Profile = profileView(p)
 			via, def := a.profileTunnels(u.Username, p)
@@ -515,6 +542,20 @@ func (a *Admin) apiRevoke(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]string{"message": u.Username + " is disconnected and the VPN password revoked; a new one comes with the next portal sign-in."})
 }
 
+// apiResetRules removes a user's own rules: their logins get what their
+// groups give again.
+func (a *Admin) apiResetRules(w http.ResponseWriter, r *http.Request) {
+	u := a.userByName(w, r)
+	if u == nil {
+		return
+	}
+	if _, err := a.Core.SaveRules(u, policy.Rules{}, a.actor(r), "rules.reset", portal.ClientIP(r)); err != nil {
+		apiError(w, http.StatusInternalServerError, "reset the rules of "+u.Username+": "+err.Error())
+		return
+	}
+	writeJSON(w, map[string]string{"message": u.Username + "'s own rules are removed: their logins get what their groups give; new routes after a reconnect."})
+}
+
 func (a *Admin) apiRevalidate(w http.ResponseWriter, r *http.Request) {
 	a.Core.RevalidateNow()
 	a.Core.Audit("info", "admin.revalidate", a.actor(r), "", "", portal.ClientIP(r), "checking every session with the identity provider")
@@ -524,7 +565,7 @@ func (a *Admin) apiRevalidate(w http.ResponseWriter, r *http.Request) {
 // --- journal ---
 
 // journalEvents are the event prefixes the journal filters by.
-var journalEvents = []string{"portal.", "password.", "vpn.connect", "vpn.disconnect", "vpn.denied", "vpn.kill", "user.revoked", "oidc.", "auth.blocked", "policy.", "admin."}
+var journalEvents = []string{"portal.", "password.", "vpn.connect", "vpn.disconnect", "vpn.denied", "vpn.kill", "user.revoked", "oidc.", "auth.blocked", "policy.", "rules.", "admin."}
 
 // JournalEntry is a record of the journal.
 type JournalEntry struct {

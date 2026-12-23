@@ -197,10 +197,12 @@ master.
 - Tests: whitelist ∩ group, exclusions over a full tunnel, the most
   specific entry, limits, service ranges.
 
-### R2 — Storage and API
+### R2 — Storage and API (done)
 
-- `store.User.Rules` (JSON, with the user like the password); the rules
-  in the session's profile.
+- `store.User.Rules` (JSON column `rules`, written only by
+  `SetUserRules`, so a revalidation never overwrites it); the session
+  keeps the profile its routes came with (`Routed`) beside the current
+  one (`Profile`), and the admin API shows both when they differ.
 - Portal: `GET/PUT /api/me/rules`, `POST /api/me/rules/preview` (the
   logins as they would be). Admin: the rules in `GET /api/users/{name}`,
   `DELETE /api/users/{name}/rules`. Journal entries.
@@ -211,7 +213,10 @@ master.
 
 ### R3 — Protocols
 
-- OpenVPN `net_gateway` exclusions; AnyConnect and IKEv2 complements,
+- OpenVPN `net_gateway` exclusions with `redirect-gateway` (done in R2:
+  without it a client of "internet less a network" had no route to the
+  server outside the tunnel), no `block-outside-dns` with *has its own
+  DNS* (done); AnyConnect and IKEv2 complements,
   refusal over the limit; Windows script, `.sswan`, `.mobileconfig`
   (`IncludeAllNetworks`, routes) from the effective profile.
 - *Has its own DNS*: no `block-outside-dns`, no `IncludeAllNetworks`.

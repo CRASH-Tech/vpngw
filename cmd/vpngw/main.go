@@ -511,15 +511,15 @@ func run() error {
 	}
 	tun.HostSource = fw.HostSource
 	var dp *dnsproxy.Server
-	// Indexed vpnDomains: per profile, and TUNNEL_TRANSIT_DOMAINS until it
-	// changes.
-	var domainSets sync.Map // profile id → *policy.DomainSet
+	// Indexed names: per profile (vpnDomains and the user's rules), and
+	// TUNNEL_TRANSIT_DOMAINS until it changes.
+	var domainSets sync.Map // profile id → *policy.NameRules
 	var transitSet atomic.Pointer[policy.DomainSet]
-	profileDomains := func(p *policy.Profile) *policy.DomainSet {
+	profileDomains := func(p *policy.Profile) *policy.NameRules {
 		if v, ok := domainSets.Load(p.ID); ok {
-			return v.(*policy.DomainSet)
+			return v.(*policy.NameRules)
 		}
-		set := policy.NewDomainSet(p.Domains)
+		set := p.NameRules()
 		domainSets.Store(p.ID, set)
 		return set
 	}
@@ -538,7 +538,7 @@ func run() error {
 			Lookup: func(ip netip.Addr) (dnsproxy.Policy, bool) {
 				if s, ok := c.SessionByIP(ip); ok {
 					p := s.Profile
-					if p == nil || len(p.Domains) == 0 {
+					if p == nil || !p.Proxied() {
 						return dnsproxy.Policy{}, false
 					}
 					mark, exit := fw.SessionMark(ip)

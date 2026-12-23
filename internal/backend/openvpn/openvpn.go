@@ -539,15 +539,35 @@ func (b *Backend) onConnect(ev *event) {
 	if !b.nominal().Prefix().Contains(sess.VPNIP) {
 		lines = append(lines, fmt.Sprintf(`push "route-gateway %s"`, pool.Gateway()))
 	}
-	prof := sess.Profile
-	if prof.FullTunnel {
+	lines = append(lines, profileLines(sess.Profile)...)
+	cmd := fmt.Sprintf("client-auth %s %s\n%s\nEND", cid, kid, strings.Join(lines, "\n"))
+	if _, err := b.command(cmd); err != nil {
+		slog.Error("openvpn client-auth failed", "err", err)
+		b.mu.Lock()
+		delete(b.clients, cid)
+		b.mu.Unlock()
+		_ = route("del", sess.VPNIP)
+		b.Core.SessionStopped(sess.VPNIP, "client-auth failed", 0, 0)
+	}
+}
+
+// profileLines are the routes and DNS options pushed for a profile.
+func profileLines(prof *policy.Profile) []string {
+	var lines []string
+	if prof.Internet {
 		lines = append(lines, `push "redirect-gateway def1 bypass-dhcp"`)
+		// What stays outside the VPN (a user's home networks, a group's
+		// "!"): through the client's own gateway, one route each.
+		for _, r := range policy.Subtract([]netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}, prof.Allow) {
+			lines = append(lines, fmt.Sprintf(`push "route %s %s net_gateway"`, r.Addr(), net.IP(net.CIDRMask(r.Bits(), 32))))
+		}
 	} else {
 		// Clients install routes one by one (20000 take a Linux client
-		// 40 s); the firewall enforces the exact networks.
-		routes, widened := policy.Widen(prof.Routes(), config.OpenVPNRouteLimit)
-		if widened {
-			slog.Warn("OpenVPN route limit exceeded, routes widened", "profile", prof.ID, "routes", len(prof.Routes()), "limit", len(routes))
+		// 40 s); the firewall enforces the exact networks. Widening never
+		// covers networks the user excluded.
+		routes, widened, ok := policy.Fit(prof.Routes(), config.OpenVPNRouteLimit, 0, prof.Keep)
+		if widened || !ok {
+			slog.Warn("OpenVPN route limit exceeded, routes widened", "profile", prof.ID, "routes", len(prof.Routes()), "limit", len(routes), "fit", ok)
 		}
 		for _, r := range routes {
 			lines = append(lines, fmt.Sprintf(`push "route %s %s"`, r.Addr(), net.IP(net.CIDRMask(r.Bits(), 32))))
@@ -559,20 +579,13 @@ func (b *Backend) onConnect(ev *event) {
 	if prof.Domain != "" {
 		lines = append(lines, fmt.Sprintf(`push "dhcp-option DOMAIN %s"`, prof.Domain))
 	}
-	if len(prof.DNS) > 0 && (prof.Internet || prof.Proxied()) {
+	if len(prof.DNS) > 0 && (prof.Internet || prof.Proxied()) && !prof.OwnDNS {
 		// Windows: no answers from other interfaces' resolvers (for
-		// vpnDomains they would bypass the gateway).
+		// names through the gateway they would bypass it). Not when a
+		// network the user excluded has its own DNS (another VPN).
 		lines = append(lines, `push "block-outside-dns"`)
 	}
-	cmd := fmt.Sprintf("client-auth %s %s\n%s\nEND", cid, kid, strings.Join(lines, "\n"))
-	if _, err := b.command(cmd); err != nil {
-		slog.Error("openvpn client-auth failed", "err", err)
-		b.mu.Lock()
-		delete(b.clients, cid)
-		b.mu.Unlock()
-		_ = route("del", sess.VPNIP)
-		b.Core.SessionStopped(sess.VPNIP, "client-auth failed", 0, 0)
-	}
+	return lines
 }
 
 // onReauth handles TLS renegotiation: the client presents the auth token

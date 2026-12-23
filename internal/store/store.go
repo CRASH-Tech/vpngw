@@ -183,6 +183,8 @@ var migrations = []string{
 	ALTER TABLE tunnel_peers DROP COLUMN nat;
 	ALTER TABLE tunnel_peers DROP COLUMN address;
 	ALTER TABLE tunnel_peers DROP COLUMN allow;`,
+	// Users' own rules of what goes through the VPN (JSON, policy.Rules).
+	`ALTER TABLE users ADD COLUMN rules TEXT NOT NULL DEFAULT '';`,
 }
 
 // Open opens (and migrates) the database at path.

@@ -42,8 +42,8 @@ type LoginRules struct {
 }
 
 // Note is a problem of a user's rules. Error: the rules cannot be saved
-// so. All: the entry is in the list for every login; else Group names the
-// login ("" the plain one).
+// so. All: the entry is in the list for every login. Group names the
+// login it is about ("" the plain one, or none).
 type Note struct {
 	Error bool   `json:"error,omitempty"`
 	All   bool   `json:"all,omitempty"`
@@ -255,11 +255,11 @@ func (p *Profile) WithRules(r Rules) (*Profile, []Note) {
 	}
 	var notes []Note
 	note := func(i int, n Note) {
+		n.Group = p.Group
 		if i < nAll {
 			n.All = true
 			n.Entry = entries[i].String()[1:]
 		} else {
-			n.Group = p.Group
 			n.Entry = entries[i].String()
 		}
 		notes = append(notes, n)

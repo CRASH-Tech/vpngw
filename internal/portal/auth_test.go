@@ -198,3 +198,63 @@ func TestMe(t *testing.T) {
 		t.Fatalf("a download without a session goes to sign in: %d %q", rec.Code, rec.Header().Get("Location"))
 	}
 }
+
+func TestRulesAPI(t *testing.T) {
+	s, env := testServer(t)
+	u, _ := env.Login(t)
+	c := signIn(t, s, u)
+	var got meRules
+	if rec := c.do("GET", "/api/me/rules", "", &got); rec.Code != http.StatusOK || !got.Rules.IsZero() || len(got.Logins) != 3 {
+		t.Fatalf("no rules: %d %+v", rec.Code, got)
+	}
+	good := `{"exclude":[{"entry":"192.168.1.0/24"}],"logins":[{"group":"vpn-internet","entries":["youtube.com","googlevideo.com"]}]}`
+	got = meRules{}
+	if rec := c.do("POST", "/api/me/rules/preview", good, &got); rec.Code != http.StatusOK || len(got.Notes) != 0 {
+		t.Fatalf("preview: %d %+v", rec.Code, got)
+	}
+	var inet meLogin
+	for _, l := range got.Logins {
+		if l.Group == "vpn-internet" {
+			inet = l
+		}
+	}
+	if !inet.Only || inet.Internet || inet.FullTunnel || len(inet.DNS) != 1 || len(inet.Networks) != 0 {
+		t.Fatalf("the whitelisted login: %+v", inet)
+	}
+	if got = (meRules{}); c.do("GET", "/api/me/rules", "", &got) != nil && !got.Rules.IsZero() {
+		t.Fatal("a preview saved the rules")
+	}
+	bad := `{"logins":[{"group":"vpn-dc1","entries":["172.16.0.0/12"]}]}`
+	got = meRules{}
+	if rec := c.do("PUT", "/api/me/rules", bad, &got); rec.Code != http.StatusUnprocessableEntity || got.Error == "" || len(got.Notes) != 2 || !got.Notes[0].Error {
+		t.Fatalf("rules with errors: %d %+v", rec.Code, got)
+	}
+	if rec := c.do("PUT", "/api/me/rules", `{"bogus":1}`, nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("unknown fields: %d", rec.Code)
+	}
+	got = meRules{}
+	if rec := c.do("PUT", "/api/me/rules", good, &got); rec.Code != http.StatusOK || got.Message == "" {
+		t.Fatalf("save: %d %+v", rec.Code, got)
+	}
+	var me Me
+	c.do("GET", "/api/me", "", &me)
+	for _, l := range me.Logins {
+		switch l.Group {
+		case "":
+			if strings.Join(l.Excluded, ",") != "" || l.Internet {
+				t.Errorf("plain login: %+v", l)
+			}
+		case "vpn-dc1":
+			if len(l.Excluded) != 0 || len(l.Networks) == 0 {
+				t.Errorf("dc login: %+v", l)
+			}
+		case "vpn-internet":
+			if !l.Only || strings.Join(l.Names, ",") != "googlevideo.com,youtube.com" || strings.Join(l.Excluded, ",") != "192.168.1.0/24" {
+				t.Errorf("internet login: %+v", l)
+			}
+		}
+	}
+	if c.do("GET", "/api/me/rules", "", &got); len(got.Rules.Exclude) != 1 || len(got.Rules.Logins) != 1 {
+		t.Fatalf("saved: %+v", got.Rules)
+	}
+}

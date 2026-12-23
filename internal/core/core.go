@@ -82,7 +82,10 @@ type Session struct {
 	lastSample        time.Time
 	savedIn, savedOut uint64
 	missingPolls      int
-	RoutesWidened     bool // profile grew; new routes after reconnect
+	RoutesWidened     bool // profile changed; new routes after reconnect
+	// Routed is the profile the client got its routes with (Profile can
+	// change during the session: firewall and DNS follow it at once).
+	Routed *policy.Profile
 	disconnecting     bool
 	disconnectReason  string
 }
@@ -203,21 +206,29 @@ func (c *Core) CheckEmergencyPassword(pw string) bool {
 	return secret.Equal(pw, c.Cfg.Str("EMERGENCY_PASS"))
 }
 
-// ProfileFor resolves the profile of a login for a user (nil user = emergency).
+// ProfileFor resolves the profile of a login for a user (nil user =
+// emergency), with the user's own rules.
 func (c *Core) ProfileFor(u *store.User, group string) (*policy.Profile, error) {
+	p, _, err := c.profileNotes(u, group)
+	return p, err
+}
+
+// profileNotes is ProfileFor with the notes of the user's rules.
+func (c *Core) profileNotes(u *store.User, group string) (*policy.Profile, []policy.Note, error) {
 	dns := c.Cfg.DNS()
 	domain := c.Cfg.Str("VPN_DNS_DOMAIN")
 	if u == nil {
 		if group != "" {
-			return nil, fmt.Errorf("the emergency administrator has no groups; log in as %s", c.Cfg.Str("EMERGENCY_USER"))
+			return nil, nil, fmt.Errorf("the emergency administrator has no groups; log in as %s", c.Cfg.Str("EMERGENCY_USER"))
 		}
 		// Everything: the internet through this host, every network of
 		// the mesh.
 		p, err := policy.Build("", []policy.GroupRoutes{{Routes: []string{"0.0.0.0/0"}}}, dns, domain)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		return c.finish(p)
+		p, err = c.finish(p)
+		return p, nil, err
 	}
 	claim, err := policy.ParseClaim(json.RawMessage(u.VPNClaim))
 	if err != nil {
@@ -225,9 +236,11 @@ func (c *Core) ProfileFor(u *store.User, group string) (*policy.Profile, error) 
 	}
 	p, err := policy.Resolve(group, claim, dns, domain)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return c.finish(p)
+	p, notes := p.WithRules(UserRules(u))
+	p, err = c.finish(p)
+	return p, notes, err
 }
 
 // finish applies the gateway's own settings to a profile: full-tunnel DNS
@@ -249,13 +262,13 @@ func (c *Core) AvailableLogins(u *store.User) []LoginOption {
 	avail := policy.Available(claim)
 	var out []LoginOption
 	if claim.Default != nil || len(avail) > 0 {
-		if p, err := c.ProfileFor(u, ""); err == nil {
-			out = append(out, LoginOption{Login: u.Username, Profile: p, Plain: true})
+		if p, notes, err := c.profileNotes(u, ""); err == nil {
+			out = append(out, LoginOption{Login: u.Username, Profile: p, Plain: true, Notes: notes})
 		}
 	}
 	for _, g := range policy.GroupNames(avail) {
-		p, err := c.ProfileFor(u, g)
-		opt := LoginOption{Login: u.Username + "@" + g, Group: g, Profile: p}
+		p, notes, err := c.profileNotes(u, g)
+		opt := LoginOption{Login: u.Username + "@" + g, Group: g, Profile: p, Notes: notes}
 		if err != nil {
 			opt.Error = err.Error()
 		}
@@ -277,6 +290,8 @@ type LoginOption struct {
 	Profile *policy.Profile
 	Error   string
 	Plain   bool // the login without @group
+	// Notes: what the user's rules do not do as written on this login.
+	Notes []policy.Note
 }
 
 // Sessions returns snapshots of all sessions sorted by start time.

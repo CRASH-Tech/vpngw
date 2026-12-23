@@ -395,6 +395,12 @@ func NewDomainSet(domains []string) *DomainSet {
 	return d
 }
 
+// Proxy is Match (dnsproxy.Names).
+func (d *DomainSet) Proxy(name string) bool { return d.Match(name) }
+
+// Through: a listed name goes wherever it resolves (dnsproxy.Names).
+func (d *DomainSet) Through(netip.Addr) bool { return true }
+
 // Len is the number of entries.
 func (d *DomainSet) Len() int {
 	if d == nil {

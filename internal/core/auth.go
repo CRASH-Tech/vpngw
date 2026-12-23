@@ -199,7 +199,7 @@ func (c *Core) Authorize(cr Credentials, p *Principal) (*Session, error) {
 	}
 	s := &Session{
 		Username: p.Username, Login: cr.Login, Group: prof.Group, Emergency: p.Emergency, Protocol: cr.Protocol,
-		VPNIP: ip, ClientIP: cr.ClientIP, Profile: prof, State: StatePending, CreatedAt: time.Now(),
+		VPNIP: ip, ClientIP: cr.ClientIP, Profile: prof, Routed: prof, State: StatePending, CreatedAt: time.Now(),
 	}
 	if p.User != nil {
 		s.UserID, s.Email = p.User.ID, p.User.Email

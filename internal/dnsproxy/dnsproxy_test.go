@@ -40,6 +40,7 @@ func newServer(t *testing.T) (*Server, map[netip.Addr]netip.Addr, *[]query) {
 	clients := map[netip.Addr]Policy{
 		netip.MustParseAddr("10.250.0.2"): {Domains: policy.NewDomainSet([]string{"example.com", "!skip.example.com"}), Upstream: []netip.Addr{netip.MustParseAddr("8.8.8.8")}, Gateway: "lat", Mark: 0x76670001},
 		netip.MustParseAddr("10.250.0.3"): {Domains: policy.NewDomainSet([]string{"example.com"}), Gateway: "kz", Mark: 0x76670002},
+		netip.MustParseAddr("10.250.0.4"): {Domains: corpWhitelist(t), Gateway: "dc"},
 	}
 	s := &Server{
 		Pool:       netip.MustParsePrefix("198.18.0.0/16"),
@@ -167,5 +168,29 @@ func TestAllocateStable(t *testing.T) {
 	}
 	if len(s.byKey) != 5 || len(seen) != 5 {
 		t.Fatalf("full pool reuses the least recently used: %d %d", len(s.byKey), len(seen))
+	}
+}
+
+// A whitelist of names on a login with 10.4.0.0/16: the corporate name
+// translated, one outside the network answered with its real address.
+func corpWhitelist(t *testing.T) Names {
+	t.Helper()
+	p, err := policy.Build("dc", []policy.GroupRoutes{{Routes: []string{"10.4.0.0/16"}}}, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _ = p.WithRules(policy.Rules{Logins: []policy.LoginRules{{Group: "dc", Entries: []string{"example.com", "corp.lan"}}}})
+	return p.NameRules()
+}
+
+func TestWhitelistOutsideTheLogin(t *testing.T) {
+	s, nat, _ := newServer(t)
+	r := ask(s, "10.250.0.4", "www.example.com.", dns.TypeA)
+	if r.Rcode != dns.RcodeSuccess || len(r.Answer) != 1 || r.Answer[0].(*dns.A).A.String() != "93.184.216.34" || len(grants) != 0 {
+		t.Fatalf("a name outside the login's networks gets its real address: %v %v", r, grants)
+	}
+	_ = nat
+	if r := ask(s, "10.250.0.4", "other.org.", dns.TypeA); len(grants) != 0 || r.Rcode != dns.RcodeSuccess {
+		t.Fatalf("an unlisted name is forwarded: %v", r)
 	}
 }

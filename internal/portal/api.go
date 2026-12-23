@@ -2,12 +2,14 @@ package portal
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"time"
 
 	"vpngw/internal/config"
 	"vpngw/internal/core"
+	"vpngw/internal/policy"
 	"vpngw/internal/secret"
 )
 
@@ -23,6 +25,9 @@ func (s *Server) registerAPI() {
 	m.HandleFunc("GET /api/me/password", s.userAPI(s.apiPassword))
 	m.HandleFunc("POST /api/me/password", s.userAPI(s.apiReissue))
 	m.HandleFunc("POST /api/me/sessions/{ip}/disconnect", s.userAPI(s.apiDisconnect))
+	m.HandleFunc("GET /api/me/rules", s.userAPI(s.apiRules))
+	m.HandleFunc("PUT /api/me/rules", s.userAPI(s.apiSaveRules))
+	m.HandleFunc("POST /api/me/rules/preview", s.userAPI(s.apiPreviewRules))
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
@@ -113,6 +118,7 @@ type meEndpoint struct {
 // profiles: Downloads are the kinds GET /download/{kind}?login= gives.
 type meLogin struct {
 	Login      string   `json:"login"`
+	Group      string   `json:"group"` // "" for the login without a group
 	Error      string   `json:"error,omitempty"`
 	Networks   []string `json:"networks"`
 	Domains    []string `json:"domains,omitempty"`
@@ -120,8 +126,19 @@ type meLogin struct {
 	DNS        []string `json:"dns,omitempty"`
 	Domain     string   `json:"domain,omitempty"`
 	FullTunnel bool     `json:"full_tunnel,omitempty"`
-	Warnings   []string `json:"warnings,omitempty"`
-	Downloads  []string `json:"downloads"`
+	// Internet: the internet goes through the VPN (perhaps less some
+	// networks). Only: the user's rules list what goes through the VPN.
+	// Excluded: networks the user's rules keep outside the VPN. Names: the
+	// user's names ("!name" excluded, "*" every name). OwnDNS: an excluded
+	// network has its own DNS.
+	Internet  bool          `json:"internet,omitempty"`
+	Only      bool          `json:"only,omitempty"`
+	Excluded  []string      `json:"excluded,omitempty"`
+	Names     []string      `json:"names,omitempty"`
+	OwnDNS    bool          `json:"own_dns,omitempty"`
+	Notes     []policy.Note `json:"notes,omitempty"`
+	Warnings  []string      `json:"warnings,omitempty"`
+	Downloads []string      `json:"downloads"`
 }
 
 type meSession struct {
@@ -193,26 +210,7 @@ func (s *Server) me(sess *Session) Me {
 		d.NoRoutes = len(opts) == 0
 	}
 	for _, o := range opts {
-		l := meLogin{Login: o.Login, Error: o.Error, Networks: []string{}, Downloads: []string{}}
-		if p := o.Profile; p != nil {
-			for _, n := range p.Networks() {
-				l.Networks = append(l.Networks, n.String())
-			}
-			if len(p.Domains) > 0 {
-				l.Domains, l.Except = p.DomainLabels(), p.ExceptLabels()
-			}
-			for _, a := range p.DNS {
-				l.DNS = append(l.DNS, a.String())
-			}
-			l.Domain, l.FullTunnel, l.Warnings = p.Domain, p.FullTunnel, p.Warnings
-			if !sess.Emergency && d.Protocols[config.OpenVPN] {
-				l.Downloads = append(l.Downloads, "ovpn") // the login and password saved in it
-			}
-			if d.Protocols[config.IKEv2] {
-				l.Downloads = append(l.Downloads, "ps1", "mobileconfig", "sswan", "swanctl")
-			}
-		}
-		d.Logins = append(d.Logins, l)
+		d.Logins = append(d.Logins, loginView(o, d.Protocols, sess.Emergency))
 		d.LoginNames = append(d.LoginNames, o.Login)
 	}
 	if len(d.LoginNames) == 0 {
@@ -238,6 +236,125 @@ func (s *Server) me(sess *Session) Me {
 		d.Clients = append(d.Clients, mc)
 	}
 	return d
+}
+
+// loginView is a login as the portal shows it.
+func loginView(o core.LoginOption, protocols map[string]bool, emergency bool) meLogin {
+	l := meLogin{Login: o.Login, Group: o.Group, Error: o.Error, Networks: []string{}, Downloads: []string{}, Notes: o.Notes}
+	p := o.Profile
+	if p == nil {
+		return l
+	}
+	for _, n := range p.Networks() {
+		l.Networks = append(l.Networks, n.String())
+	}
+	if len(p.Domains) > 0 {
+		l.Domains, l.Except = p.DomainLabels(), p.ExceptLabels()
+	}
+	for _, a := range p.DNS {
+		l.DNS = append(l.DNS, a.String())
+	}
+	l.Domain, l.FullTunnel, l.Warnings = p.Domain, p.FullTunnel, p.Warnings
+	l.Internet, l.Only, l.Names, l.OwnDNS = p.Internet, p.Only, p.Names, p.OwnDNS
+	// The excluded networks this login would otherwise reach.
+	for _, k := range policy.Intersect(p.Keep, p.Reach) {
+		l.Excluded = append(l.Excluded, k.String())
+	}
+	if !emergency && protocols[config.OpenVPN] {
+		l.Downloads = append(l.Downloads, "ovpn") // the login and password saved in it
+	}
+	if protocols[config.IKEv2] {
+		l.Downloads = append(l.Downloads, "ps1", "mobileconfig", "sswan", "swanctl")
+	}
+	return l
+}
+
+// meRules is a user's own rules with what they do.
+type meRules struct {
+	Rules   policy.Rules  `json:"rules"`
+	Notes   []policy.Note `json:"notes"`
+	Logins  []meLogin     `json:"logins"`
+	Message string        `json:"message,omitempty"`
+	Error   string        `json:"error,omitempty"`
+}
+
+func (s *Server) rulesView(sess *Session, chk core.RulesCheck) meRules {
+	out := meRules{Rules: chk.Rules, Notes: chk.Notes, Logins: []meLogin{}}
+	if out.Notes == nil {
+		out.Notes = []policy.Note{}
+	}
+	protos := map[string]bool{
+		config.AnyConnect: s.Cfg.Bool("ENABLE_ANYCONNECT"),
+		config.OpenVPN:    s.Cfg.Bool("ENABLE_OPENVPN"),
+		config.IKEv2:      s.Cfg.Bool("ENABLE_IKEV2"),
+	}
+	for _, o := range chk.Logins {
+		out.Logins = append(out.Logins, loginView(o, protos, sess.Emergency))
+	}
+	return out
+}
+
+// readRules reads the rules of a request; false: answered already.
+func readRules(w http.ResponseWriter, r *http.Request) (policy.Rules, bool) {
+	var rules policy.Rules
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&rules); err != nil {
+		jsonError(w, http.StatusBadRequest, "invalid rules: "+err.Error())
+		return rules, false
+	}
+	return rules, true
+}
+
+// apiRules: the user's rules as saved, with what they do.
+func (s *Server) apiRules(w http.ResponseWriter, r *http.Request) {
+	sess := s.CurrentSession(r)
+	if sess.Emergency {
+		jsonError(w, http.StatusNotFound, "the local administrator reaches everything and has no rules")
+		return
+	}
+	writeJSON(w, http.StatusOK, s.rulesView(sess, s.Core.CheckRules(sess.User, core.UserRules(sess.User))))
+}
+
+// apiPreviewRules: what rules would do, without saving them.
+func (s *Server) apiPreviewRules(w http.ResponseWriter, r *http.Request) {
+	sess := s.CurrentSession(r)
+	if sess.Emergency {
+		jsonError(w, http.StatusNotFound, "the local administrator reaches everything and has no rules")
+		return
+	}
+	rules, ok := readRules(w, r)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, s.rulesView(sess, s.Core.CheckRules(sess.User, rules)))
+}
+
+// apiSaveRules saves the user's rules: 422 with the notes when they have
+// errors.
+func (s *Server) apiSaveRules(w http.ResponseWriter, r *http.Request) {
+	sess := s.CurrentSession(r)
+	if sess.Emergency {
+		jsonError(w, http.StatusNotFound, "the local administrator reaches everything and has no rules")
+		return
+	}
+	rules, ok := readRules(w, r)
+	if !ok {
+		return
+	}
+	chk, err := s.Core.SaveRules(sess.User, rules, sess.Username, "rules.changed", ClientIP(r))
+	out := s.rulesView(sess, chk)
+	switch {
+	case errors.Is(err, core.ErrRulesInvalid):
+		out.Error = "The rules have errors and were not saved."
+		writeJSON(w, http.StatusUnprocessableEntity, out)
+	case err != nil:
+		slog.Error("save rules", "user", sess.Username, "err", err)
+		jsonError(w, http.StatusInternalServerError, "the rules could not be saved")
+	default:
+		out.Message = "Saved. Sites and networks follow the rules now; reconnect for the new routes."
+		writeJSON(w, http.StatusOK, out)
+	}
 }
 
 // apiPassword shows the user's VPN password (on Show or Copy only).

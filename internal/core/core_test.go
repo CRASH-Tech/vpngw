@@ -11,6 +11,7 @@ import (
 	"vpngw/internal/config"
 	"vpngw/internal/core"
 	"vpngw/internal/oidc"
+	"vpngw/internal/policy"
 	"vpngw/internal/store"
 	"vpngw/internal/testutil"
 )
@@ -324,5 +325,48 @@ func TestGroupPool(t *testing.T) {
 	_, err = e.Core.AuthenticatePassword(core.Credentials{Protocol: config.AnyConnect, Login: "alice@vpn-lab", ClientIP: "203.0.113.7"}, pw)
 	if err == nil || !strings.Contains(err.Error(), "the group pool 10.241.0.0/29 overlaps the network") {
 		t.Fatalf("conflict: %v", err)
+	}
+}
+
+// A user's own rules narrow a live session without ending it: the
+// firewall follows at once, the routes after a reconnect.
+func TestOwnRulesKeepSessions(t *testing.T) {
+	e := testutil.NewEnv(t, nil)
+	u, pw := e.Login(t)
+	inet := connect(t, e, config.AnyConnect, "alice@vpn-internet", pw)
+	before := inet.Profile.ID
+	r := policy.Rules{Exclude: []policy.Exclusion{{Entry: "192.168.1.0/24"}}}
+	if _, err := e.Core.SaveRules(u, r, "alice", "rules.changed", "203.0.113.7"); err != nil {
+		t.Fatal(err)
+	}
+	s, ok := e.Core.SessionByIP(inet.VPNIP)
+	if !ok || !s.RoutesWidened || s.Routed.ID != before || s.Profile.ID == before || policy.Contains(s.Profile.Allow, netip.MustParseAddr("192.168.1.5")) {
+		t.Fatalf("the session keeps going with the new profile: %v %+v", ok, s.Profile)
+	}
+	if !s.Profile.Internet || len(s.Profile.DNS) == 0 {
+		t.Fatalf("still the internet: %+v", s.Profile)
+	}
+	// Saved: the next connection gets it, and the store has it.
+	stored, _ := e.Store.UserByID(u.ID)
+	if got := core.UserRules(stored); len(got.Exclude) != 1 {
+		t.Fatalf("stored rules: %+v", got)
+	}
+	// Rules with errors are refused and change nothing.
+	bad := policy.Rules{Exclude: []policy.Exclusion{{Entry: "10.250.0.0/16"}}}
+	if chk, err := e.Core.SaveRules(u, bad, "alice", "rules.changed", ""); !errors.Is(err, core.ErrRulesInvalid) || !policy.HasErrors(chk.Notes) {
+		t.Fatalf("an exclusion of the VPN pool: %v %+v", err, chk.Notes)
+	}
+	// Revalidation keeps the rules (SaveUser does not write them).
+	e.Core.RevalidateUser(context.Background(), u.ID)
+	stored, _ = e.Store.UserByID(u.ID)
+	if got := core.UserRules(stored); len(got.Exclude) != 1 {
+		t.Fatalf("rules after revalidation: %+v", got)
+	}
+	// Reset.
+	if _, err := e.Core.SaveRules(stored, policy.Rules{}, "admin", "rules.reset", ""); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := e.Core.SessionByIP(inet.VPNIP); !s.Profile.FullTunnel {
+		t.Fatalf("back to the group's profile: %+v", s.Profile)
 	}
 }

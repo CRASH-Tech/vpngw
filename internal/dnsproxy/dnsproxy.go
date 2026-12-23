@@ -3,7 +3,8 @@
 // domain pool; the gateway resolves the real address through the profile's
 // gateway with its upstream servers and the firewall translates the pool
 // address to it, so the connection leaves through that gateway. Other
-// names are forwarded to the gateway's resolvers.
+// names are forwarded to the gateway's resolvers. A name whose real
+// address its policy does not let through is answered with that address.
 package dnsproxy
 
 import (
@@ -21,16 +22,22 @@ import (
 	"time"
 
 	"github.com/miekg/dns"
-
-	"vpngw/internal/policy"
 )
 
 // Port is the local port the firewall redirects the DNS server to.
 const Port = 15053
 
+// Names decide which names go through the gateway (Proxy) and whether a
+// real address may be reached that way (Through); otherwise the client
+// gets the real address.
+type Names interface {
+	Proxy(name string) bool
+	Through(real netip.Addr) bool
+}
+
 // Policy is what the DNS server needs to know about a client.
 type Policy struct {
-	Domains  *policy.DomainSet
+	Domains  Names
 	Upstream []netip.Addr // servers for Domains; empty: Forwarders
 	Gateway  string       // vpnGateway (part of the address key)
 	Mark     uint32       // SO_MARK of upstream queries: the gateway's route
@@ -181,7 +188,7 @@ func (s *Server) ServeDNS(w dns.ResponseWriter, r *dns.Msg) {
 		return
 	}
 	q := r.Question[0]
-	if q.Qclass == dns.ClassINET && pol.Domains.Match(q.Name) {
+	if q.Qclass == dns.ClassINET && pol.Domains != nil && pol.Domains.Proxy(q.Name) {
 		switch q.Qtype {
 		case dns.TypeA:
 			s.answerA(w, r, pol, client)
@@ -227,6 +234,13 @@ func (s *Server) answerA(w dns.ResponseWriter, r *dns.Msg, pol Policy, client ne
 	m.SetReply(r)
 	m.RecursionAvailable = true
 	m.Rcode = rcode
+	if rcode == dns.RcodeSuccess && real.IsValid() && !pol.Domains.Through(real) {
+		// Not through the VPN: the client reaches it on its own.
+		m.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: q.Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: uint32(s.TTL / time.Second)},
+			A: net.IP(real.AsSlice())}}
+		_ = w.WriteMsg(m)
+		return
+	}
 	if rcode == dns.RcodeSuccess && real.IsValid() {
 		if s.Grant != nil {
 			if err := s.Grant(client, e.addr); err != nil {

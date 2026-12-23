@@ -16,13 +16,16 @@ const (
 
 // User is a portal user known from the IdP.
 type User struct {
-	ID               int64
-	Sub              string
-	Username         string
-	Email            string
-	Name             string
-	Groups           []string
-	VPNClaim         string // raw JSON of the routes claim
+	ID       int64
+	Sub      string
+	Username string
+	Email    string
+	Name     string
+	Groups   []string
+	VPNClaim string // raw JSON of the routes claim
+	// Rules: the user's own rules (JSON of policy.Rules), written only by
+	// SetUserRules: SaveUser leaves them alone.
+	Rules            string
 	IsAdmin          bool
 	RefreshToken     []byte // encrypted
 	OIDCSID          string
@@ -49,7 +52,7 @@ func (u *User) HasPassword() bool { return u.Status == StatusActive && u.PwHash 
 
 const userCols = `id, sub, username, email, name, groups_json, vpn_claim, is_admin, refresh_token, oidc_sid,
 	session_created_at, pw_hash, nt_hash, pw_issued_at, tls_key_serial, status, last_check_at, last_check_ok_at,
-	last_check_error, idp_fail_since, last_login_at, auth_time, created_at, updated_at, pw_seed, session_expires_at`
+	last_check_error, idp_fail_since, last_login_at, auth_time, created_at, updated_at, pw_seed, session_expires_at, rules`
 
 type scanner interface{ Scan(...any) error }
 
@@ -59,7 +62,7 @@ func scanUser(r scanner) (*User, error) {
 	var isAdmin int
 	var sca, pia, lca, lco, ifs, lla, at, ca, ua, sea int64
 	err := r.Scan(&u.ID, &u.Sub, &u.Username, &u.Email, &u.Name, &groups, &u.VPNClaim, &isAdmin, &u.RefreshToken, &u.OIDCSID,
-		&sca, &u.PwHash, &u.NTHash, &pia, &u.TLSKeySerial, &u.Status, &lca, &lco, &u.LastCheckError, &ifs, &lla, &at, &ca, &ua, &u.PwSeed, &sea)
+		&sca, &u.PwHash, &u.NTHash, &pia, &u.TLSKeySerial, &u.Status, &lca, &lco, &u.LastCheckError, &ifs, &lla, &at, &ca, &ua, &u.PwSeed, &sea, &u.Rules)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -166,6 +169,18 @@ func (s *Store) SaveUser(u *User) error {
 		unix(u.LastCheckOKAt), u.LastCheckError, unix(u.IdPFailSince), unix(u.LastLoginAt), unix(u.AuthTime), ts, u.PwSeed, unix(u.SessionExpiresAt), u.ID)
 	u.UpdatedAt = tm(ts)
 	return err
+}
+
+// SetUserRules saves a user's own rules ("" removes them).
+func (s *Store) SetUserRules(id int64, rules string) error {
+	res, err := s.db.Exec(`UPDATE users SET rules=?, updated_at=? WHERE id=?`, rules, now(), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func b2i(b bool) int {
