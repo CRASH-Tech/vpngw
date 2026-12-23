@@ -1,213 +1,191 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import ClientApps from './ClientApps.vue'
-import CopyButton from './CopyButton.vue'
 import FieldTable, { type Field } from './FieldTable.vue'
 import Icon from './Icon.vue'
-import ProfilesHint from './ProfilesHint.vue'
 import type { Me } from '@/api/me'
-import { downloadURL, ipsecCommand, profileName, type Platform } from '@/lib/portal'
+import { notify } from '@/lib/notify'
+import { downloadURL, ipsecCommand, type Platform } from '@/lib/portal'
 
-// How to connect with one protocol on one platform: the client apps
-// offered, profiles to download, and what to enter by hand.
+// How to connect with one protocol on one platform, in short: what the app
+// needs (a table with copy), a few steps, a command where there is one, and
+// the manual setup folded. Logins and profiles are in My logins.
 const props = defineProps<{ me: Me; host: string; proto: 'anyconnect' | 'openvpn' | 'ikev2'; platform: Platform }>()
 
-const names = computed(() => props.me.login_names)
-const first = computed(() => names.value[0] ?? props.me.username)
-const profiles = computed(() => names.value.map((l) => profileName(props.host, l)))
-const apps = computed(() => props.me.clients.filter((g) => g.protocol === props.proto).flatMap((g) => g.items.filter((i) => i.os === props.platform)))
-const password: Field = { label: 'Password', pick: 'the VPN password from this page' }
-const user = (label = 'Username'): Field => ({ label, values: names.value })
+interface Row {
+  label: string
+  text?: string
+  copy?: string // a value to type, with copy
+  to?: 'logins' | 'password' // a link to the page's own block
+  apps?: boolean // the app: the administrator's files and links, else text
+  href?: string // a download
+}
 
-// The profiles of each login are in the portal's My logins table; the
-// general OpenVPN profile (no saved credentials) is here.
+const first = computed(() => props.me.login_names[0] ?? props.me.username)
+const apps = computed(() => props.me.clients.filter((g) => g.protocol === props.proto).flatMap((g) => g.items.filter((i) => i.os === props.platform)))
 const hasOvpn = computed(() => props.me.logins.some((l) => l.downloads.includes('ovpn')))
-const ovpnGeneral = computed(() => downloadURL('ovpn', props.host))
+const login: Row = { label: 'User name', to: 'logins' }
+const password: Row = { label: 'Password', to: 'password' }
+const store = (p: Platform) => (p === 'ios' || p === 'macos' ? 'App Store' : 'Google Play')
+
+const guide = computed<{ rows: Row[]; steps: string[]; command?: string; manual?: { title: string; fields: Field[]; commands?: string[] }[] }>(() => {
+  const h = props.host
+  const p = props.platform
+  if (props.proto === 'anyconnect') {
+    if (p === 'linux')
+      return {
+        rows: [{ label: 'App', apps: true, text: 'network-manager-openconnect-gnome' }, { label: 'Gateway', copy: h }, { label: 'Protocol', text: 'Cisco AnyConnect' }, login, password],
+        steps: ['Settings → Network → VPN → + → openconnect', 'Fill in, connect'],
+        command: `sudo openconnect --protocol=anyconnect --user=${first.value} ${h}`,
+      }
+    const mobile = p === 'ios' || p === 'android'
+    return {
+      rows: [{ label: 'App', apps: true, text: mobile ? `Cisco Secure Client, ${store(p)}` : 'Cisco Secure Client' }, { label: 'Server', copy: h }, login, password],
+      steps: mobile
+        ? ['Connections → Add VPN Connection', 'Fill in, connect']
+        : p === 'macos'
+          ? ['Install, allow its system extension', 'Fill in, connect']
+          : ['Install', 'Fill in, connect'],
+    }
+  }
+  if (props.proto === 'openvpn') {
+    const rows: Row[] = [{ label: 'App', apps: true, text: p === 'linux' ? 'OpenVPN 2.6+' : `OpenVPN Connect${p === 'ios' || p === 'android' ? `, ${store(p)}` : ''}` }]
+    if (hasOvpn.value) rows.push({ label: 'Profile', to: 'logins' })
+    rows.push({ label: hasOvpn.value ? 'Plain profile' : 'Profile', href: downloadURL('ovpn', h) })
+    if (!hasOvpn.value || p === 'linux') rows.push(login, password)
+    return {
+      rows,
+      steps: p === 'linux' ? ['Download a profile', 'Connect'] : ['Import the profile', 'Connect'],
+      command: p === 'linux' ? `sudo openvpn --config ${h}.ovpn` : undefined,
+    }
+  }
+  // IKEv2
+  const id = props.me.ike_id
+  if (p === 'windows')
+    return {
+      rows: [{ label: 'App', text: 'built in' }, { label: 'Profile', to: 'logins' }, login, password],
+      steps: ['Run the downloaded script', 'Settings → Network & Internet → VPN → connect', 'Routes changed: run it again'],
+      manual: [
+        {
+          title: 'Manual setup',
+          fields: [
+            { label: 'VPN provider', pick: 'Windows (built-in)' },
+            { label: 'Connection name', values: h },
+            { label: 'Server name or address', values: h },
+            { label: 'VPN type', pick: 'IKEv2' },
+            { label: 'Type of sign-in info', pick: 'User name and password' },
+          ],
+          commands: [ipsecCommand(h)],
+        },
+      ],
+    }
+  if (p === 'macos' || p === 'ios')
+    return {
+      rows: [{ label: 'App', text: 'built in' }, { label: 'Profile', to: 'logins' }, { label: 'Remote ID', copy: id }, password],
+      steps: p === 'macos' ? ['Open the profile', 'System Settings → Privacy & Security → Profiles → Install', 'System Settings → VPN → connect'] : ['Open the profile on the device', 'Settings → Profile Downloaded → Install', 'Settings → VPN → connect'],
+      manual: [
+        {
+          title: 'Manual setup',
+          fields: [
+            ...(p === 'ios' ? [{ label: 'Type', pick: 'IKEv2' }] : []),
+            { label: 'Server', values: h },
+            { label: 'Remote ID', values: id },
+            { label: 'Local ID', pick: 'the user name' },
+            { label: 'User authentication', pick: 'Username' },
+          ],
+        },
+      ],
+    }
+  if (p === 'linux')
+    return {
+      rows: [
+        { label: 'App', apps: true, text: 'network-manager-strongswan' },
+        { label: 'Server', copy: h },
+        { label: 'Identity', copy: id },
+        { label: 'Authentication', text: 'EAP (Username/Password)' },
+        login,
+        password,
+        { label: 'swanctl.conf', to: 'logins' },
+      ],
+      steps: ['Settings → Network → VPN → + → IPsec/IKEv2 (strongswan)', 'Request an inner IP address: on', 'Fill in, connect'],
+    }
+  return {
+    rows: [{ label: 'App', apps: true, text: 'strongSwan VPN Client, Google Play' }, { label: 'Profile', to: 'logins' }, password],
+    steps: ['Open the downloaded profile', 'Connect'],
+    manual: [
+      {
+        title: 'Manual setup in strongSwan',
+        fields: [
+          { label: 'Server', values: h },
+          { label: 'VPN Type', pick: 'IKEv2 EAP (Username/Password)' },
+          { label: 'CA certificate', pick: 'Select automatically' },
+          { label: 'Server identity', values: id },
+        ],
+      },
+      {
+        title: 'Manual setup in Android settings',
+        fields: [
+          { label: 'Type', pick: 'IKEv2/IPSec MSCHAPv2' },
+          { label: 'Server address', values: h },
+          { label: 'IPSec identifier', pick: 'the user name' },
+          { label: 'IPSec CA certificate', pick: 'Use system certificates' },
+          { label: 'IPSec server identifier', values: id },
+        ],
+      },
+    ],
+  }
+})
+
+async function copy(text: string) {
+  try {
+    await navigator.clipboard.writeText(text)
+    notify('Copied.')
+  } catch {
+    notify('The browser did not let the page copy: select the text and copy it.', true)
+  }
+}
+const toHref = { logins: '#my-logins', password: '#password' }
+const toText = { logins: 'My logins', password: 'above' }
 </script>
 
 <template>
-  <div class="text-sm">
-    <ClientApps :items="apps" />
+  <div class="grid gap-x-6 gap-y-4 text-sm md:grid-cols-2">
+    <dl class="grid grid-cols-[7rem_minmax(0,1fr)] self-start">
+      <template v-for="r in guide.rows" :key="r.label">
+        <dt class="border-b border-slate-200 py-1.5 text-slate-500 dark:border-slate-800">{{ r.label }}</dt>
+        <dd class="flex min-w-0 flex-wrap items-center gap-2 border-b border-slate-200 py-1.5 dark:border-slate-800">
+          <template v-if="r.apps && apps.length">
+            <template v-for="c in apps" :key="c.file ?? c.link">
+              <a v-if="c.file" :href="`/clients/${c.file}`" download class="underline" :title="c.description"><Icon name="download" class="!h-3.5 !w-3.5 align-[-2px]" /> {{ c.name }}</a>
+              <a v-else :href="c.link" target="_blank" rel="noopener noreferrer" class="underline" :title="c.description">{{ c.store || c.description }} <Icon name="external" class="!h-3.5 !w-3.5 align-[-2px]" /></a>
+            </template>
+          </template>
+          <span v-else-if="r.text" :class="r.apps ? 'font-mono text-xs' : ''">{{ r.text }}</span>
+          <template v-if="r.copy">
+            <span class="font-mono text-xs wrap-anywhere">{{ r.copy }}</span>
+            <button type="button" class="btn-secondary !p-0.5" :aria-label="`Copy ${r.label}`" title="Copy" @click="copy(r.copy)"><Icon name="copy" class="!h-3.5 !w-3.5" /></button>
+          </template>
+          <a v-if="r.to" :href="toHref[r.to]" class="underline">{{ toText[r.to] }}</a>
+          <a v-if="r.href" :href="r.href" class="underline"><Icon name="download" class="!h-3.5 !w-3.5 align-[-2px]" /> {{ host }}.ovpn</a>
+        </dd>
+      </template>
+    </dl>
 
-    <!-- AnyConnect -->
-    <template v-if="proto === 'anyconnect'">
-      <template v-if="platform === 'windows' || platform === 'macos'">
-        <ol class="list-decimal space-y-1 pl-5">
-          <li v-if="platform === 'windows'">Install <b>Cisco Secure Client</b> (AnyConnect VPN module) from your IT department.</li>
-          <li v-else>Install <b>Cisco Secure Client</b> for macOS and allow its system extension in <i>System Settings → Privacy &amp; Security</i>.</li>
-          <li>Fill in and click <b>Connect</b>:</li>
-        </ol>
-        <FieldTable :fields="[{ label: 'Server address', values: host }, { ...user(), note: 'user@group: the group selects the network' }, password]" />
-      </template>
-      <template v-else-if="platform === 'linux'">
-        <p>
-          <b>NetworkManager</b> (package <code>network-manager-openconnect-gnome</code>): <i>Settings → Network → VPN → + → Multi-protocol VPN client (openconnect)</i>
-        </p>
-        <FieldTable :fields="[{ label: 'Name', values: profiles }, { label: 'VPN Protocol', pick: 'Cisco AnyConnect or openconnect' }, { label: 'Gateway', values: host }, user('User name'), password]" />
-        <p>Or in a terminal:</p>
-        <div class="mt-2 flex items-start gap-2">
-          <pre class="code flex-1 overflow-x-auto rounded-md bg-slate-100 p-2 dark:bg-slate-800">sudo openconnect --protocol=anyconnect --user={{ first }} {{ host }}</pre>
-          <CopyButton :text="`sudo openconnect --protocol=anyconnect --user=${first} ${host}`" what="Command" />
-        </div>
-      </template>
-      <template v-else>
-        <ol class="list-decimal space-y-1 pl-5">
-          <li>Install <b>Cisco Secure Client</b> from the {{ platform === 'ios' ? 'App Store' : 'Google Play (or OpenConnect)' }}.</li>
-          <li><i>Connections → {{ platform === 'ios' ? 'Add VPN Connection' : 'Add New VPN Connection' }}</i>:</li>
-        </ol>
-        <FieldTable :fields="[{ label: 'Description', values: profiles }, { label: 'Server Address', values: host }, user(), password]" />
-      </template>
-    </template>
-
-    <!-- OpenVPN -->
-    <template v-else-if="proto === 'openvpn'">
-      <p class="mb-2 text-slate-500">Each profile holds your personal key.</p>
-      <template v-if="hasOvpn">
-        <ProfilesHint what="Ready to connect: the login and password are saved in the profile" />
-        <p class="mt-2 text-xs text-slate-500">These files hold your VPN password: keep them private. They stop working when the password is reissued.</p>
-        <p class="mt-3">
-          <a :href="ovpnGeneral" class="btn-secondary">Download {{ host }}.ovpn</a>
-          <span class="ml-2 text-xs text-slate-500">without saved credentials: the client asks for them</span>
-        </p>
-      </template>
-      <p v-else>
-        <a :href="ovpnGeneral" class="btn-primary"><Icon name="download" class="!h-4 !w-4" />Download {{ host }}.ovpn</a>
-      </p>
-      <div class="mt-4">
-        <template v-if="platform === 'linux'">
-          <p>OpenVPN 2.6 or newer is needed (tls-crypt-v2):</p>
-          <pre class="code my-2 overflow-x-auto rounded-md bg-slate-100 p-2 dark:bg-slate-800">sudo openvpn --config {{ host }}.ovpn</pre>
-          <p class="text-slate-500">Or import it into NetworkManager: <code>nmcli connection import type openvpn file {{ host }}.ovpn</code>, then:</p>
-          <FieldTable :fields="[user('User name'), password]" />
-        </template>
-        <template v-else>
-          <ol class="list-decimal space-y-1 pl-5">
-            <li v-if="platform === 'windows'">Install <a href="https://openvpn.net/client/" rel="noopener" target="_blank" class="underline">OpenVPN Connect</a>.</li>
-            <li v-else-if="platform === 'macos'">Install <a href="https://openvpn.net/client/" rel="noopener" target="_blank" class="underline">OpenVPN Connect</a> (or Tunnelblick).</li>
-            <li v-else>Install <b>OpenVPN Connect</b> from the {{ platform === 'ios' ? 'App Store' : 'Google Play' }}.</li>
-            <li>Import the downloaded <code>.ovpn</code> file and connect. Without saved credentials, enter:</li>
-          </ol>
-          <FieldTable :fields="[user(), password]" />
-        </template>
+    <div class="min-w-0 space-y-3">
+      <ol class="list-decimal space-y-0.5 pl-5">
+        <li v-for="s in guide.steps" :key="s">{{ s }}</li>
+      </ol>
+      <div v-if="guide.command" class="flex items-center gap-2">
+        <code class="code min-w-0 flex-1 overflow-x-auto rounded-md bg-slate-100 px-2 py-1.5 whitespace-nowrap dark:bg-slate-800">{{ guide.command }}</code>
+        <button type="button" class="btn-secondary !p-1.5" aria-label="Copy the command" title="Copy" @click="copy(guide.command!)"><Icon name="copy" class="!h-3.5 !w-3.5" /></button>
       </div>
-    </template>
-
-    <!-- IKEv2 -->
-    <template v-else>
-      <p class="mb-3 text-slate-500">Built-in IKEv2 clients (EAP-MSCHAPv2). A ready profile is the easiest way; the tables say what to enter by hand. Keep the server certificate check on.</p>
-      <template v-if="platform === 'windows'">
-        <h3 class="mb-2 font-semibold">Recommended: setup script</h3>
-        <ProfilesHint what="The setup script of each login" />
-        <ol class="mt-3 list-decimal space-y-1 pl-5">
-          <li>Double-click the downloaded <code>.cmd</code> file. If Windows warns about it, choose <i>More info → Run anyway</i>.</li>
-          <li>Open <i>Settings → Network &amp; Internet → VPN</i>, connect and sign in:</li>
-        </ol>
-        <FieldTable :fields="[user('User name'), password]" />
-        <p class="text-xs text-slate-500">When this page says your routes changed, run the script again.</p>
-        <details class="mt-3">
-          <summary class="cursor-pointer font-medium">Manual setup (all traffic through the VPN)</summary>
-          <p class="mt-2"><i>Settings → Network &amp; Internet → VPN → Add VPN</i>:</p>
-          <FieldTable
-            :fields="[
-              { label: 'VPN provider', pick: 'Windows (built-in)' },
-              { label: 'Connection name', values: profiles },
-              { label: 'Server name or address', values: host },
-              { label: 'VPN type', pick: 'IKEv2' },
-              { label: 'Type of sign-in info', pick: 'User name and password' },
-              user('User name'),
-              password,
-            ]"
-          />
-          <p>Then run in PowerShell, for each connection you made (the server refuses Windows' default encryption):</p>
-          <div v-for="n in profiles" :key="n" class="mt-2 flex items-start gap-2">
-            <pre class="code flex-1 overflow-x-auto rounded-md bg-slate-100 p-2 whitespace-pre-wrap dark:bg-slate-800">{{ ipsecCommand(n) }}</pre>
-            <CopyButton :text="ipsecCommand(n)" what="Command" />
-          </div>
-        </details>
-      </template>
-      <template v-else-if="platform === 'macos' || platform === 'ios'">
-        <h3 class="mb-2 font-semibold">Recommended: profile</h3>
-        <p v-if="platform === 'ios'" class="mb-2 text-slate-500">Open this page on the iPhone or iPad and download:</p>
-        <ProfilesHint :what="`The ${platform === 'ios' ? 'iOS' : 'macOS'} profile of each login`" />
-        <ol class="mt-3 list-decimal space-y-1 pl-5">
-          <li v-if="platform === 'macos'">Open it, then install it in <i>System Settings → Privacy &amp; Security → Profiles</i>.</li>
-          <li v-else><i>Settings → Profile Downloaded → Install</i>.</li>
-          <li>Connect in <i>{{ platform === 'macos' ? 'System Settings' : 'Settings' }} → VPN</i>; enter your VPN password when asked.</li>
-        </ol>
-        <details class="mt-3">
-          <summary class="cursor-pointer font-medium">Manual setup</summary>
-          <p class="mt-2">
-            <i>{{ platform === 'macos' ? 'System Settings → VPN → Add VPN Configuration → IKEv2' : 'Settings → General → VPN & Device Management → VPN → Add VPN Configuration' }}</i>:
-          </p>
-          <FieldTable
-            :fields="[
-              ...(platform === 'ios' ? [{ label: 'Type', pick: 'IKEv2' }] : []),
-              { label: platform === 'macos' ? 'Display name' : 'Description', values: profiles },
-              { label: platform === 'macos' ? 'Server address' : 'Server', values: host },
-              { label: 'Remote ID', values: me.ike_id },
-              { label: 'Local ID', values: names, note: 'the same as the user name' },
-              { label: 'User authentication', pick: 'Username' },
-              user(),
-              password,
-            ]"
-          />
-        </details>
-      </template>
-      <template v-else-if="platform === 'linux'">
-        <p>
-          <b>NetworkManager</b> (package <code>network-manager-strongswan</code>): <i>Settings → Network → VPN → + → IPsec/IKEv2 (strongswan)</i>
-        </p>
-        <FieldTable
-          :fields="[
-            { label: 'Name', values: profiles },
-            { label: 'Server › Address', values: host },
-            { label: 'Server › Certificate', pick: 'leave empty', note: 'the system CAs check the server' },
-            { label: 'Server › Identity', values: me.ike_id },
-            { label: 'Client › Authentication', pick: 'EAP (Username/Password)' },
-            user('Client › Username'),
-            { ...password, label: 'Client › Password' },
-            { label: 'Options › Request an inner IP address', pick: 'on' },
-          ]"
-        />
-        <p>Or with swanctl:</p>
-        <ProfilesHint what="The swanctl.conf of each login" />
-      </template>
-      <template v-else>
-        <h3 class="mb-2 font-semibold">Recommended: the strongSwan app</h3>
-        <p class="mb-2 text-slate-500">Install the <b>strongSwan VPN Client</b> from Google Play, then download and open the profile:</p>
-        <ProfilesHint what="The strongSwan profile of each login" />
-        <details class="mt-3">
-          <summary class="cursor-pointer font-medium">Manual setup in the strongSwan app</summary>
-          <p class="mt-2"><i>Add VPN profile</i>:</p>
-          <FieldTable
-            :fields="[
-              { label: 'Server', values: host },
-              { label: 'VPN Type', pick: 'IKEv2 EAP (Username/Password)' },
-              user(),
-              password,
-              { label: 'CA certificate', pick: 'Select automatically' },
-              { label: 'Profile name', values: profiles },
-              { label: 'Advanced › Server identity', values: me.ike_id },
-            ]"
-          />
-        </details>
-        <details class="mt-2">
-          <summary class="cursor-pointer font-medium">Manual setup in Android settings (Android 11+)</summary>
-          <p class="mt-2"><i>Settings → Network &amp; internet → VPN → +</i>:</p>
-          <FieldTable
-            :fields="[
-              { label: 'Name', values: profiles },
-              { label: 'Type', pick: 'IKEv2/IPSec MSCHAPv2' },
-              { label: 'Server address', values: host },
-              { label: 'IPSec identifier', values: names, note: 'the same as the user name' },
-              { label: 'IPSec CA certificate', pick: 'Use system certificates' },
-              { label: 'IPSec server identifier', values: me.ike_id },
-              user(),
-              password,
-            ]"
-          />
-        </details>
-      </template>
-    </template>
+      <details v-for="m in guide.manual" :key="m.title">
+        <summary class="cursor-pointer text-slate-600 dark:text-slate-300">{{ m.title }}</summary>
+        <FieldTable :fields="m.fields" />
+        <div v-for="c in m.commands" :key="c" class="flex items-start gap-2">
+          <code class="code min-w-0 flex-1 rounded-md bg-slate-100 px-2 py-1.5 wrap-anywhere dark:bg-slate-800">{{ c }}</code>
+          <button type="button" class="btn-secondary !p-1.5" aria-label="Copy the command" title="Copy" @click="copy(c)"><Icon name="copy" class="!h-3.5 !w-3.5" /></button>
+        </div>
+      </details>
+    </div>
   </div>
 </template>

@@ -104,7 +104,10 @@ function profilesOf(l: LoginView): ProfileLink[] {
   return [{ label, href: downloadURL(kind, host.value, l.login, kind === 'ovpn') }]
 }
 const protoTabs = { anyconnect: 'AnyConnect', openvpn: 'OpenVPN', ikev2: 'IKEv2' }
-const tabClass = (on: boolean) => ['tab', on ? 'tab-active' : '']
+const segClass = (on: boolean) => [
+  'rounded-md px-2.5 py-1 text-xs font-medium',
+  on ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-slate-100' : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200',
+]
 </script>
 
 <template>
@@ -142,7 +145,7 @@ const tabClass = (on: boolean) => ['tab', on ? 'tab-active' : '']
         <p v-if="d.no_routes" class="rounded-md bg-red-50 p-3 text-sm text-red-900 dark:bg-red-900/30 dark:text-red-100">None of your groups gives VPN networks. Ask the administrator to add you to a VPN group.</p>
         <p v-if="d.password?.last_error" class="rounded-md bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-900/30 dark:text-amber-100">The identity provider check failed: {{ d.password.last_error }}</p>
 
-        <section class="card flex flex-wrap items-center gap-x-3 gap-y-2 p-4">
+        <section id="password" class="card flex flex-wrap items-center gap-x-3 gap-y-2 p-4">
           <h2 class="text-sm font-semibold">Password</h2>
           <p v-if="d.emergency" class="text-sm text-slate-500">EMERGENCY_PASS</p>
           <template v-else-if="d.password?.active">
@@ -155,32 +158,27 @@ const tabClass = (on: boolean) => ['tab', on ? 'tab-active' : '']
           <button v-if="!d.emergency" type="button" class="btn-danger !py-1 !text-xs" @click="reissue">New password</button>
         </section>
 
-        <section v-if="protos.length" class="card p-4">
-          <div class="flex flex-wrap items-center justify-between gap-2">
+        <section v-if="protos.length" class="card space-y-4 p-4">
+          <div class="flex flex-wrap items-center gap-3">
             <h2 class="text-sm font-semibold">Connect</h2>
-            <label v-if="d.endpoints.length > 1" class="flex items-center gap-2 text-sm">
+            <div class="hidden gap-0.5 rounded-lg border border-slate-200 bg-slate-50 p-0.5 sm:inline-flex dark:border-slate-800 dark:bg-slate-950" role="group" aria-label="Protocol">
+              <button v-for="p in protos" :key="p" type="button" :class="segClass(proto === p)" :aria-pressed="proto === p" @click="proto = p">{{ protoTabs[p] }}</button>
+            </div>
+            <div class="hidden gap-0.5 rounded-lg border border-slate-200 bg-slate-50 p-0.5 sm:inline-flex dark:border-slate-800 dark:bg-slate-950" role="group" aria-label="Device">
+              <button v-for="p in platforms" :key="p.id" type="button" :class="segClass(platform === p.id)" :aria-pressed="platform === p.id" @click="platform = p.id">{{ p.title }}</button>
+            </div>
+            <div class="grid w-full grid-cols-2 gap-2 sm:hidden">
+              <label class="field"><span class="text-xs text-slate-500">Protocol</span><select v-model="proto" class="input"><option v-for="p in protos" :key="p" :value="p">{{ protoTabs[p] }}</option></select></label>
+              <label class="field"><span class="text-xs text-slate-500">Device</span><select v-model="platform" class="input"><option v-for="p in platforms" :key="p.id" :value="p.id">{{ p.title }}</option></select></label>
+            </div>
+            <span class="flex-1 max-sm:hidden" />
+            <label v-if="d.endpoints.length > 1" class="flex items-center gap-2 text-sm max-sm:w-full">
               <span class="text-slate-500">Server</span>
-              <select v-model="ep" class="input !w-auto">
+              <select v-model="ep" class="input sm:!w-auto">
                 <option v-for="(e, i) in d.endpoints" :key="e.host" :value="i">{{ e.label ? `${e.label} · ${e.host}` : e.host }}</option>
               </select>
             </label>
           </div>
-          <nav class="tab-bar my-3" role="tablist" aria-label="Protocol">
-            <button v-for="p in protos" :key="p" type="button" role="tab" :class="tabClass(proto === p)" :aria-selected="proto === p" @click="proto = p">{{ protoTabs[p] }}</button>
-          </nav>
-          <nav class="mb-3 flex flex-wrap gap-1" aria-label="Platform">
-            <button
-              v-for="p in platforms"
-              :key="p.id"
-              type="button"
-              class="rounded-full px-3 py-1 text-xs"
-              :class="platform === p.id ? 'bg-accent text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'"
-              :aria-pressed="platform === p.id"
-              @click="platform = p.id"
-            >
-              {{ p.title }}
-            </button>
-          </nav>
           <ConnectGuide :me="d" :host="host" :proto="proto" :platform="platform" />
         </section>
 
