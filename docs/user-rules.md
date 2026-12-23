@@ -94,15 +94,17 @@ to the checkbox: Windows may then ask the home provider's resolvers too.
 
 ### Checks on save
 
-- Error: an exclusion that covers the VPN pools, the domain pool, a mesh
-  node's address or the gateway's own addresses; a whitelisted network
+- Error: an exclusion that covers the VPN pools or the domain pool (the
+  gateway's own addresses and the mesh's nodes may be excluded: clients
+  reach the server outside the tunnel anyway); a whitelisted network
   the login does not give at all; rules with which a login reaches
   nothing; invalid entries; over the limits.
 - Warning: a whitelisted network the login gives only in part ("of
   10.0.0.0/8 the login gives only 10.4.0.0/16"); an exclusion that
   overlaps a split tunnel's networks ("10.4.5.0/24 of this login's
   networks become unreachable"); a login that does not fit AnyConnect or
-  IKEv2.
+  IKEv2; an exclusion with no effect (in a whitelist, one outside every
+  entry it lists: "has no effect, the login sends only what is listed").
 
 Rules saved earlier never stop a login when the groups change: entries
 that no longer apply are shown with their note.
