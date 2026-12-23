@@ -53,7 +53,7 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if prof != nil && (what == "ps1" || what == "mobileconfig" || what == "sswan") {
+	if prof != nil && (what == "ps1" || what == "mobileconfig" || what == "sswan" || what == "swanctl") {
 		if _, _, ok := config.IKEv2Selectors(prof); !ok {
 			http.Error(w, "Cannot make the profile: "+config.TooManyExclusions+".", http.StatusConflict)
 			return
