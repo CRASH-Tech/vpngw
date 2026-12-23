@@ -2,7 +2,6 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import PageHeader from '@/components/PageHeader.vue'
-import RuleSummary from '@/components/RuleSummary.vue'
 import StateChip from '@/components/StateChip.vue'
 import MeshMap, { type Selection } from '@/components/MeshMap.vue'
 import Spark from '@/components/Spark.vue'
@@ -14,6 +13,9 @@ import { ago, brate, bytes, ms, pct, plural, proto } from '@/lib/format'
 import { countryName, flag } from '@/lib/geo'
 import { useStream } from '@/lib/live'
 import { networks, overlaps } from '@/lib/meshmap'
+import { routing } from '@/lib/rules'
+import { meshView } from '@/lib/sessions'
+import { act } from '@/lib/actions'
 import { notify } from '@/lib/notify'
 
 // The map: the mesh as this node sees it, live. Nodes, links, networks and
@@ -233,11 +235,14 @@ const userNets = computed(() => {
     other: u.internet ? ['0.0.0.0/0'] : allow.filter((a) => isDefault(a) || !all.some((p) => overlaps(a, p))),
   }
 })
+// What the selected session sends via the VPN and direct, as Sessions shows it.
+const userRouting = computed(() => (selUser.value ? routing(meshView(selUser.value)) : { via: [], direct: [], rest: false, dns: false }))
+const disconnectUser = (addr: string) => act({ title: `Disconnect ${addr}?`, action: 'Disconnect', danger: true }, () => access.disconnect(addr))
 const upCount = computed(() => m.value?.nodes.filter((n) => n.self || n.reachable).length ?? 0)
 </script>
 
 <template>
-  <PageHeader title="Map" :subtitle="`The mesh as ${session.info?.node ?? 'this node'} sees it, live. Drag nodes to place them; select a node, a link, a network or a user.`">
+  <PageHeader title="Map">
     <template #chips>
       <StateChip v-if="m" :state="upCount === m.nodes.length ? 'ok' : 'warn'">{{ upCount }} / {{ plural(m.nodes.length, 'node') }} up</StateChip>
       <StateChip v-if="live.error" state="warn">{{ live.error }}</StateChip>
@@ -256,12 +261,11 @@ const upCount = computed(() => m.value?.nodes.filter((n) => n.self || n.reachabl
       <MeshMap :map="m" :nets="showNets" :sessions="showUsers ? (sessions ?? []) : null" :selected="selected" :paths="userPaths" @select="select" @moved="moved" />
       <div class="flex flex-wrap gap-x-4 gap-y-1 px-2 pt-1 pb-1 text-xs text-slate-500">
         <span><i class="lg bg-emerald-500" /> up</span>
-        <span><i class="lg bg-amber-500" /> degraded or losing packets</span>
+        <span><i class="lg bg-amber-500" /> degraded</span>
         <span><i class="lg dashed border-red-600" /> down</span>
         <span><i class="lg dashed border-slate-400" /> disabled</span>
-        <span>a network is a row of every node offering it: <i class="dot bg-emerald-500" /> in use, <i class="dot ring" /> backup; hover one to find it on every node</span>
-        <span v-if="showUsers"><svg class="inline-block align-middle" width="11" height="10" viewBox="-5.5 -5 11 10"><path d="M-4.5 -4H4.5L1.2 0.4V4.2L-1.2 3V0.4Z" class="fill-sky-500" /></svg> a user's own rules (amber: the routes are of earlier ones)</span>
-        <span>a lane each way: width and flow by traffic, amber from 70 % of the capacity, red from 90 %</span>
+        <span v-if="showNets" title="Hover a network to find it on every node"><i class="dot bg-emerald-500" /> in use <i class="dot ring ml-1" /> backup</span>
+        <span v-if="showUsers" title="Amber: the routes are of earlier rules"><svg class="inline-block align-middle" width="11" height="10" viewBox="-5.5 -5 11 10"><path d="M-4.5 -4H4.5L1.2 0.4V4.2L-1.2 3V0.4Z" class="fill-sky-500" /></svg> own rules</span>
         <span v-if="anyFlag && m.geo?.source === 'db-ip'"><a href="https://db-ip.com" target="_blank" rel="noopener" class="hover:underline">IP geolocation by DB-IP</a></span>
         <span v-else-if="m.geo?.error && m.geo.source !== 'off'" :title="m.geo.error">no countries: {{ m.geo.error }}</span>
         <span class="ml-auto">updated {{ new Date(m.time).toLocaleTimeString() }}</span>
@@ -424,35 +428,52 @@ const upCount = computed(() => m.value?.nodes.filter((n) => n.self || n.reachabl
 
       <!-- a user -->
       <template v-else-if="selUser">
-        <h2 class="mb-3 text-base font-semibold">{{ selUser.user }}</h2>
-        <dl class="grid grid-cols-[8rem_1fr] gap-x-3 gap-y-1.5">
-          <dt class="text-slate-500">Connected to</dt>
-          <dd>{{ selUser.node }}</dd>
-          <template v-if="selUser.login && selUser.login !== selUser.user">
-            <dt class="text-slate-500">Login</dt>
-            <dd>{{ selUser.login }}</dd>
-          </template>
-          <template v-if="selUser.group">
-            <dt class="text-slate-500">Group</dt>
-            <dd>{{ selUser.group }}</dd>
-          </template>
-          <dt class="text-slate-500">Protocol</dt>
-          <dd>{{ proto(selUser.proto) }}</dd>
-          <dt class="text-slate-500">VPN address</dt>
-          <dd class="font-mono text-xs">{{ selUser.addr }}</dd>
+        <h2 class="mb-3 flex items-center gap-1.5 text-base font-semibold">
+          <span class="h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
+          <RouterLink :to="{ name: 'user', params: { name: selUser.user } }" class="font-mono text-sm hover:underline">{{ selUser.login || selUser.user }}</RouterLink>
+        </h2>
+        <dl class="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-3 gap-y-1.5">
+          <dt class="text-slate-500">Node</dt>
+          <dd>{{ selUser.node }} · {{ proto(selUser.proto) }}</dd>
           <dt class="text-slate-500">From</dt>
-          <dd>
-            <span class="font-mono text-xs">{{ selUser.from || '—' }}</span>
-            <span v-if="selUser.cc" class="ml-1.5 whitespace-nowrap"><span class="flag">{{ flag(selUser.cc) }}</span> {{ countryName(selUser.cc) }}</span>
+          <dd class="font-mono text-xs"><span v-if="selUser.cc" class="flag mr-1.5 font-sans text-sm" :title="countryName(selUser.cc)">{{ flag(selUser.cc) }}</span>{{ selUser.from || '—' }}</dd>
+          <dt class="text-slate-500">Address</dt>
+          <dd class="font-mono text-xs">{{ selUser.addr }}</dd>
+          <dt class="text-slate-500">Exit</dt>
+          <dd><span v-if="selUser.exit_cc" class="flag mr-1.5" :title="countryName(selUser.exit_cc)">{{ flag(selUser.exit_cc) }}</span>{{ selUser.exit || '—' }}</dd>
+          <dt class="text-slate-500">Via VPN</dt>
+          <dd class="flex flex-wrap items-center gap-1">
+            <template v-for="v in userRouting.via" :key="v">
+              <button v-if="userNets.nets.includes(v)" type="button" class="chip font-mono hover:underline" @click="select({ kind: 'net', id: v })">{{ v }}</button>
+              <span v-else class="chip font-mono">{{ v }}</span>
+            </template>
+            <span v-if="!userRouting.via.length" class="text-slate-500">—</span>
+            <span v-if="selUser.rules?.changed" class="chip !bg-amber-100 dark:!bg-amber-900/50" title="The client's routes are older than its rules or groups: a reconnect takes the new ones">reconnect</span>
           </dd>
-          <dt class="text-slate-500">Since</dt>
-          <dd>{{ ago(selUser.since) }}</dd>
-          <dt class="text-slate-500">Traffic now</dt>
-          <dd>↓ {{ brate(selUser.rate_out) }} · ↑ {{ brate(selUser.rate_in) }}</dd>
-          <dt class="text-slate-500">This session</dt>
-          <dd>↓ {{ bytes(selUser.out) }} · ↑ {{ bytes(selUser.in) }}</dd>
+          <dt class="text-slate-500">Direct</dt>
+          <dd class="flex flex-wrap items-center gap-1">
+            <span v-for="v in userRouting.direct" :key="v" class="chip font-mono">{{ v }}</span>
+            <span v-if="userRouting.rest" class="text-slate-500">rest</span>
+            <span v-else-if="!userRouting.direct.length" class="text-slate-500">—</span>
+          </dd>
+          <template v-if="selUser.rules?.bypass?.length">
+            <dt class="text-slate-500" title="Addresses of excluded names leaving around the exit now">Bypass</dt>
+            <dd class="font-mono text-xs wrap-anywhere">{{ selUser.rules.bypass.join(', ') }}</dd>
+          </template>
+          <dt class="text-slate-500">VPN DNS</dt>
+          <dd>{{ userRouting.dns ? 'Yes' : 'No' }}</dd>
+          <dt class="text-slate-500">Connected</dt>
+          <dd>{{ ago(selUser.since) }} · <span class="font-mono text-xs" title="Received / sent">↓{{ bytes(selUser.out) }} ↑{{ bytes(selUser.in) }}</span></dd>
+          <dt class="text-slate-500">Now</dt>
+          <dd class="font-mono text-xs">↓{{ brate(selUser.rate_out) }} ↑{{ brate(selUser.rate_in) }}</dd>
         </dl>
-        <h3 class="mt-4 mb-1 font-medium">Traffic history</h3>
+        <div class="mt-3 flex flex-wrap gap-2">
+          <RouterLink :to="{ name: 'user', params: { name: selUser.user } }" class="btn-secondary">User</RouterLink>
+          <RouterLink :to="{ name: 'trace', query: { node: selUser.node, client: selUser.login || selUser.user } }" class="btn-secondary">Trace</RouterLink>
+          <RouterLink v-if="selUser.node === session.info?.site" :to="{ name: 'session', params: { ip: selUser.addr } }" class="btn-secondary">Session</RouterLink>
+          <button v-if="selUser.node === session.info?.site" type="button" class="btn-danger" @click="disconnectUser(selUser.addr)">Disconnect</button>
+        </div>
+        <h3 class="mt-4 mb-1 font-medium">Traffic</h3>
         <p v-if="!traffic" class="text-slate-500">Loading…</p>
         <p v-else-if="traffic.error" class="text-slate-500">not available: {{ traffic.error }}</p>
         <template v-else-if="userTraffic">
@@ -470,24 +491,6 @@ const upCount = computed(() => m.value?.nodes.filter((n) => n.self || n.reachabl
             </template>
           </dl>
           <p v-for="[n, e] in userTraffic.errors" :key="n" class="mt-1 text-xs text-slate-500">{{ n }}: {{ e }}</p>
-          <p class="mt-1 text-xs text-slate-500">from every node of the mesh, kept by the node the sessions ran on</p>
-        </template>
-        <h3 class="mt-4 mb-1 font-medium">May reach</h3>
-        <p v-if="!selUser.allow?.length" class="text-slate-500">nothing (no vpnRoutes)</p>
-        <div v-else class="flex flex-wrap gap-1.5">
-          <button v-for="p in userNets.nets" :key="p" type="button" class="font-mono text-xs hover:underline" @click="select({ kind: 'net', id: p })">{{ p }}</button>
-          <span v-for="p in userNets.other" :key="p" class="font-mono text-xs text-slate-500">{{ isDefault(p) ? 'internet' : p }}</span>
-          <span v-if="selUser.internet && selUser.rules?.excluded?.length" class="text-xs text-slate-500">less {{ selUser.rules.excluded.join(', ') }}</span>
-        </div>
-        <template v-if="selUser.rules">
-          <h3 class="mt-4 mb-1 font-medium">Own rules</h3>
-          <RuleSummary :p="selUser.rules" />
-          <p v-if="!selUser.rules.only && !selUser.rules.names?.length && !selUser.rules.excluded?.length" class="text-slate-500">none now</p>
-          <p v-if="selUser.rules.own_dns" class="text-xs text-slate-500">an excluded network has its own DNS: the client's other resolvers stay usable</p>
-          <p v-if="selUser.rules.bypass?.length" class="mt-1 text-xs text-slate-500" :title="selUser.rules.bypass.join(', ')">
-            around the exit now: {{ selUser.rules.bypass.slice(0, 4).join(', ') }}<template v-if="selUser.rules.bypass.length > 4"> and {{ selUser.rules.bypass.length - 4 }} more</template>
-          </p>
-          <p v-if="selUser.rules.changed" class="mt-1 text-amber-700 dark:text-amber-300">changed since the client connected: the firewall and the DNS server follow the new rules, the routes come with a reconnect</p>
         </template>
         <h3 class="mt-4 mb-1 font-medium">Ways</h3>
         <p v-if="!paths" class="text-slate-500">asking {{ selUser.node }}…</p>
@@ -500,13 +503,7 @@ const upCount = computed(() => m.value?.nodes.filter((n) => n.self || n.reachabl
             {{ e.node }}
             <span class="text-xs text-slate-500">{{ e.iface ? ` ${e.iface}` : '' }} · ↓ {{ bytes(e.in) }} · ↑ {{ bytes(e.out) }}</span>
           </div>
-          <p class="mt-2 text-xs text-slate-500">counted at {{ paths.data.node }} since the session started</p>
         </template>
-        <div class="mt-4 flex flex-wrap gap-2">
-          <RouterLink :to="{ name: 'trace', query: { node: selUser.node, client: selUser.login || selUser.user } }" class="btn-secondary">Trace</RouterLink>
-          <RouterLink v-if="selUser.node === session.info?.site" :to="{ name: 'session', params: { ip: selUser.addr } }" class="btn-secondary">Session</RouterLink>
-          <RouterLink :to="{ name: 'user', params: { name: selUser.user }, query: { tab: 'traffic' } }" class="btn-secondary">User</RouterLink>
-        </div>
       </template>
 
       <p v-else class="text-slate-500">{{ selected.kind === 'user' && !sessions ? 'Loading the users…' : 'It is gone from the mesh.' }}</p>

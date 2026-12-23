@@ -14,12 +14,25 @@ import (
 
 func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 	sess := s.CurrentSession(r)
-	q := r.URL.Query()
-	what, login, epHost, saved := r.PathValue("kind"), q.Get("login"), q.Get("ep"), q.Get("saved") == "1"
+	login := r.URL.Query().Get("login")
 	if user, _ := policy.SplitLogin(login); login != "" && !strings.EqualFold(user, sess.Username) {
 		http.Error(w, "This profile belongs to another user.", http.StatusForbidden)
 		return
 	}
+	var u *store.User
+	if !sess.Emergency {
+		u = sess.User
+	}
+	s.WriteProfile(w, r, u, sess.Username, "portal.download", sess.Username)
+}
+
+// WriteProfile sends a profile of a user (nil: the local administrator)
+// named username: the kind from the path, login, ep (the endpoint) and
+// saved (OpenVPN with the login and password) from the query. The journal
+// names event and actor.
+func (s *Server) WriteProfile(w http.ResponseWriter, r *http.Request, u *store.User, username, event, actor string) {
+	q := r.URL.Query()
+	what, login, epHost, saved := r.PathValue("kind"), q.Get("login"), q.Get("ep"), q.Get("saved") == "1"
 	// The endpoint chosen on the portal; only configured endpoints are accepted.
 	eps := s.Cfg.Endpoints()
 	host := eps[0].Host
@@ -35,13 +48,9 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 			remotes = append(remotes, e.Host)
 		}
 	}
-	var u *store.User
-	if !sess.Emergency {
-		u = sess.User
-		if !u.HasPassword() {
-			http.Error(w, "You have no active VPN password.", http.StatusForbidden)
-			return
-		}
+	if u != nil && !u.HasPassword() {
+		http.Error(w, "No active VPN password.", http.StatusForbidden)
+		return
 	}
 	var prof *policy.Profile
 	var err error
@@ -73,12 +82,12 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 		if login != "" && saved && u != nil {
 			pw, err := s.Core.RevealPassword(u)
 			if err != nil {
-				http.Error(w, "You have no active VPN password.", http.StatusForbidden)
+				http.Error(w, "No active VPN password.", http.StatusForbidden)
 				return
 			}
 			saveLogin, savePassword, fname = login, pw, base+".ovpn"
 		}
-		txt, err := s.OVPNProfile(sess.Username, meta, remotes, ProfileName(host, login), saveLogin, savePassword)
+		txt, err := s.OVPNProfile(username, meta, remotes, ProfileName(host, login), saveLogin, savePassword)
 		if err != nil {
 			slog.Error("ovpn profile", "err", err)
 			http.Error(w, "Cannot generate the profile.", http.StatusInternalServerError)
@@ -97,7 +106,7 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Unknown download.", http.StatusNotFound)
 		return
 	}
-	s.Core.Audit("info", "portal.download", sess.Username, sess.Username, "", ClientIP(r), fmt.Sprintf("downloaded %s profile %s", what, fname))
+	s.Core.Audit("info", event, actor, username, "", ClientIP(r), fmt.Sprintf("downloaded %s profile %s", what, fname))
 	w.Header().Set("Content-Type", ctype)
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", fname))
 	w.Header().Set("Cache-Control", "no-store")

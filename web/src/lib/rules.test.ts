@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { directOf, loginRules, mode, notesOf, onlyOf, outside, parseEntries, reconnectNote, sameRules, through, usesVPNDNS, withLogin, type LoginView } from './rules'
+import { directOf, loginRules, notesOf, onlyOf, outside, parseEntries, reconnectNote, routing, sameRules, through, usesVPNDNS, withLogin, type LoginView } from './rules'
 
 const base: LoginView = { login: 'alice@inet', group: 'inet', networks: ['0.0.0.0/0'] }
 
@@ -26,11 +26,12 @@ describe('rules', () => {
     expect(usesVPNDNS({ ...base, dns: ['1.1.1.1'], own_dns: true })).toBe(false)
     expect(usesVPNDNS(base)).toBe(false)
   })
-  it('names the mode', () => {
-    expect(mode({ ...base, full_tunnel: true, internet: true })).toBe('all')
-    expect(mode({ ...base, internet: true })).toBe('all-less')
-    expect(mode({ ...base, only: true })).toBe('only')
-    expect(mode({ ...base, networks: ['10.4.0.0/16'] })).toBe('split')
+  it('makes a row', () => {
+    expect(routing({ ...base, internet: true, excluded: ['192.0.2.0/24'], names: ['!example.org'], dns: ['10.0.0.53'] })).toEqual({
+      via: ['internet'], direct: ['192.0.2.0/24', 'example.org'], rest: false, dns: true,
+    })
+    expect(routing({ ...base, networks: ['10.4.0.0/16'] })).toEqual({ via: ['10.4.0.0/16'], direct: [], rest: true, dns: false })
+    expect(routing({ ...base, networks: ['198.18.0.0/15'], only: true, names: ['*'] }).via).toEqual(['198.18.0.0/15', 'every site'])
   })
   it('says what goes where', () => {
     const l: LoginView = { ...base, internet: true, excluded: ['192.168.1.0/24'], names: ['!ru', '!bank.com'], bypass: ['77.88.55.88'] }

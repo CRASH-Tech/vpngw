@@ -2,8 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import ConfirmHost from '@/components/ConfirmHost.vue'
 import ConnectGuide from '@/components/ConnectGuide.vue'
-import type { ProfileLink } from '@/components/LoginsTable.vue'
-import PortalLogins from '@/components/PortalLogins.vue'
+import LoginsGrid, { type ProfileLink } from '@/components/LoginsGrid.vue'
 import Icon from '@/components/Icon.vue'
 import NotifyHost from '@/components/NotifyHost.vue'
 import StateChip from '@/components/StateChip.vue'
@@ -183,7 +182,7 @@ const segClass = (on: boolean) => [
 
         <section id="my-logins" class="max-md:space-y-3 md:card">
           <h2 class="text-sm font-semibold md:p-4 md:pb-2">My logins</h2>
-          <PortalLogins :me="d" :profiles="profilesOf" :editable="!d.emergency" @saved="load" />
+          <LoginsGrid :logins="d.logins" :live="d.sessions.map((s) => s.login)" :profiles="profilesOf" :editable="!d.emergency" @saved="load" />
         </section>
 
         <section class="max-md:space-y-3 md:card">

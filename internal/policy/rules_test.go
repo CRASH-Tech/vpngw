@@ -304,3 +304,25 @@ func TestTopLevelDomainSurvivesNormalize(t *testing.T) {
 		t.Fatalf("again: %+v", again)
 	}
 }
+
+// UsesVPNDNS is the panel's and the portal's "VPN DNS" (web/src/lib/rules
+// usesVPNDNS): the gateway's DNS for names, or DNS servers given, unless
+// the login keeps its own.
+func TestUsesVPNDNS(t *testing.T) {
+	dns := []netip.Addr{netip.MustParseAddr("10.0.0.53")}
+	for _, c := range []struct {
+		p    Profile
+		want bool
+	}{
+		{Profile{}, false},
+		{Profile{DNS: dns}, true},
+		{Profile{DNS: dns, OwnDNS: true}, false},
+		{Profile{Internet: true, Names: []string{"!example.org"}}, true},
+		{Profile{Only: true, Names: []string{"example.org"}}, true},
+		{Profile{Only: true, Names: []string{"!example.org"}}, false},
+	} {
+		if got := c.p.UsesVPNDNS(); got != c.want {
+			t.Errorf("%+v: UsesVPNDNS() = %v, want %v", c.p, got, c.want)
+		}
+	}
+}

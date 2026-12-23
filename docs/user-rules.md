@@ -171,12 +171,28 @@ helper text, no examples, no presets.
 
 ### Admin panel
 
-- User page, *Networks* tab: the same table, read-only, with the user's
-  lists and a *Reset rules* button (journal: `rules.reset`; the user's
-  changes: `rules.changed`).
-- Sessions and the session page: the rules the session connected with
-  (kept in the session's profile) and "rules changed since" when they no
-  longer match.
+Reworked 2026-12-23 in the portal's style (mockups agreed with the
+user): no subtitles or footnotes, short headers, hints as tooltips, cards
+on a phone.
+
+- User page: a line of facts (groups, signed in, how long the password
+  lasts, the IdP check, traffic of 24 hours and 30 days); *Reset rules*
+  (journal: `rules.reset`; the user's changes: `rules.changed`) and
+  *Disconnect* at the top. Tabs *Logins*, *Sessions*, *Traffic*,
+  *Activity*. *Logins* is the portal's table, read-only, with the exit
+  this node uses for each login now and every profile as a link
+  (`.ovpn` with the password saved, `.cmd`, `.mobileconfig`, `.sswan`,
+  `.conf`: `GET /api/users/{name}/download/{kind}?login=`, journal
+  `admin.download`); a row opens its details (profile id, the rules as
+  written, the networks behind other nodes, DNS, pool, widened routes).
+  *IdP* below: subject, groups, the claim.
+- Sessions (this node and the mesh), a user's sessions, the map's user
+  panel: what each session connected with as the logins show it: *Exit*
+  (with its country), *Via VPN*, *Direct*, *VPN DNS*, and "reconnect"
+  when its routes are older than its rules or groups. A mesh session
+  carries its exit and VPN DNS from its node (older nodes: none).
+- Users: *Online*, *Checked*, *24h*, *30d*; disconnecting is on the user
+  page.
 
 ### Map
 

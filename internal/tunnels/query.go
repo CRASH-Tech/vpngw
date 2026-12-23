@@ -21,24 +21,30 @@ import (
 
 // MeshSession is a VPN session of a node of the mesh.
 type MeshSession struct {
-	Node     string    `json:"node"`
-	User     string    `json:"user"`
-	Login    string    `json:"login,omitempty"`
-	Group    string    `json:"group,omitempty"`
-	Protocol string    `json:"proto"`
-	Addr     string    `json:"addr"`            // in the node's pool
-	From     string    `json:"from,omitempty"`  // the client's own address
-	Country  string    `json:"cc,omitempty"`    // From's country, as the asking node looks it up
-	Allow    []string  `json:"allow,omitempty"` // what the user may reach (vpnRoutes)
+	Node     string   `json:"node"`
+	User     string   `json:"user"`
+	Login    string   `json:"login,omitempty"`
+	Group    string   `json:"group,omitempty"`
+	Protocol string   `json:"proto"`
+	Addr     string   `json:"addr"`            // in the node's pool
+	From     string   `json:"from,omitempty"`  // the client's own address
+	Country  string   `json:"cc,omitempty"`    // From's country, as the asking node looks it up
+	Allow    []string `json:"allow,omitempty"` // what the user may reach (vpnRoutes)
 	// Internet: the login has the internet (less the user's exclusions,
 	// when Allow is their complement).
 	Internet bool          `json:"internet,omitempty"`
 	Rules    *SessionRules `json:"rules,omitempty"` // the user's own rules on it; nil: none
-	Since    time.Time     `json:"since"`
-	In       uint64        `json:"in"`
-	Out      uint64        `json:"out"`
-	RateIn   float64       `json:"rate_in"`
-	RateOut  float64       `json:"rate_out"`
+	// Exit: where its internet leaves now (ExitNamer); ExitCC: that node's
+	// country, as the asking node knows it. VPNDNS: the client is given
+	// the VPN's DNS servers.
+	Exit    string    `json:"exit,omitempty"`
+	ExitCC  string    `json:"exit_cc,omitempty"`
+	VPNDNS  bool      `json:"vpn_dns,omitempty"`
+	Since   time.Time `json:"since"`
+	In      uint64    `json:"in"`
+	Out     uint64    `json:"out"`
+	RateIn  float64   `json:"rate_in"`
+	RateOut float64   `json:"rate_out"`
 }
 
 // SessionRules are the user's own rules a session follows now (the

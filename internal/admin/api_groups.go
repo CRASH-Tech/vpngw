@@ -146,9 +146,10 @@ func (a *Admin) apiGroup(w http.ResponseWriter, r *http.Request) {
 	for _, m := range g.Members {
 		out.Members = append(out.Members, apiGroupMember{m.User, m.Active, m.Error, m.Sessions})
 	}
+	exit := a.exits()
 	for _, s := range a.Core.Sessions() {
 		if strings.EqualFold(s.Group, g.Name) {
-			out.Live = append(out.Live, liveSession(s))
+			out.Live = append(out.Live, liveSession(s, exit))
 		}
 	}
 	p := g.Profile

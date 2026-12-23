@@ -92,22 +92,6 @@ export const directOf = (l: LoginRules) => l.entries.filter((e) => e.startsWith(
 // the internet).
 export const usesVPNDNS = (l: LoginView) => (!!l.dns_gateway || !!l.dns?.length) && !l.own_dns
 
-export type Mode = 'all' | 'all-less' | 'split' | 'only'
-
-export function mode(l: LoginView): Mode {
-  if (l.full_tunnel) return 'all'
-  if (l.internet) return 'all-less'
-  if (l.only) return 'only'
-  return 'split'
-}
-
-export const modeTitle: Record<Mode, string> = {
-  all: 'all traffic',
-  'all-less': 'all traffic, less exclusions',
-  split: 'split tunnel',
-  only: 'only what is listed',
-}
-
 // through is what a login sends through the VPN: its networks (or the
 // internet), the sites.
 export function through(l: LoginView): { internet: boolean; networks: string[]; sites: string[]; everySite: boolean } {
@@ -127,6 +111,20 @@ export function through(l: LoginView): { internet: boolean; networks: string[]; 
 export function outside(l: LoginView): { networks: string[]; sites: string[]; bypass: string[] } {
   const sites = [...(l.except ?? []), ...(l.names ?? []).filter((n) => n.startsWith('!')).map((n) => siteLabel(n.slice(1)))]
   return { networks: l.excluded ?? [], sites: [...new Set(sites)], bypass: l.bypass ?? [] }
+}
+
+// routing is a login's row as the portal and the panel show it: what goes
+// via the VPN, what direct ("rest" when it is not a full tunnel: whatever
+// is not listed goes direct too) and whether the VPN DNS is used.
+export function routing(l: LoginView): { via: string[]; direct: string[]; rest: boolean; dns: boolean } {
+  const t = through(l)
+  const o = outside(l)
+  return {
+    via: [...(t.internet ? ['internet'] : []), ...t.networks, ...(t.everySite ? ['every site'] : []), ...t.sites],
+    direct: [...o.networks, ...o.sites],
+    rest: !t.internet,
+    dns: usesVPNDNS(l),
+  }
 }
 
 // siteLabel shows a top-level domain as "*.ru".

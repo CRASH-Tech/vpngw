@@ -180,8 +180,8 @@ networks).
 What a login gets from its group (`vpnRoutes`, `vpnDomains`, `vpnGateway`),
 the user may narrow on the portal: never more networks or names, never
 another exit. Nothing is set by the operator; the panel shows a user's
-rules on the user page (*Networks*, with *Reset rules*) and the sessions
-they connected with. The design and its reasons: [user-rules.md](user-rules.md).
+rules on the user page (*Logins*, with *Reset rules* and the user's
+profiles) and the settings each session connected with. The design and its reasons: [user-rules.md](user-rules.md).
 
 An entry is a network (`192.168.1.0/24`), a name with its subdomains
 (`example.com`; `*.com` for a top-level domain) or `*`, every name. Each

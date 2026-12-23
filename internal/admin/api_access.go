@@ -35,6 +35,7 @@ func (a *Admin) registerAccessAPI() {
 	m.HandleFunc("GET /api/users/{name}", a.api(a.apiUser))
 	m.HandleFunc("GET /api/users/{name}/traffic", a.api(a.apiUserTraffic))
 	m.HandleFunc("GET /api/users/{name}/sessions", a.api(a.apiUserSessions))
+	m.HandleFunc("GET /api/users/{name}/download/{kind}", a.api(a.apiUserDownload))
 	m.HandleFunc("POST /api/users/{name}/revoke", a.api(a.apiRevoke))
 	m.HandleFunc("DELETE /api/users/{name}/rules", a.api(a.apiResetRules))
 	m.HandleFunc("GET /api/journal", a.api(a.apiJournal))
@@ -67,13 +68,40 @@ type LiveSession struct {
 	Networks   []string  `json:"networks"`
 	FullTunnel bool      `json:"full_tunnel,omitempty"`
 	Widened    bool      `json:"widened,omitempty"` // the profile changed: new routes after a reconnect
+	// Exit: where its internet leaves now (this node without the
+	// internet); ExitCC: that node's country.
+	Exit   string `json:"exit,omitempty"`
+	ExitCC string `json:"exit_cc,omitempty"`
 	// Current: the profile now (firewall, DNS); Routed: the one the client
 	// got its routes with, when they differ.
 	Current *apiProfile `json:"current,omitempty"`
 	Routed  *apiProfile `json:"routed,omitempty"`
 }
 
-func liveSession(s core.Session) LiveSession {
+// exitOf names a profile's exit node and its country (tunnels.ExitNamer):
+// one snapshot of the mesh for a whole list.
+type exitOf func(*policy.Profile) (string, string)
+
+func (a *Admin) exits() exitOf {
+	name := func(*policy.Profile) string { return a.Cfg.SiteName() }
+	if a.Hooks.Tunnels != nil {
+		name = a.Hooks.Tunnels.ExitNamer()
+	}
+	return func(p *policy.Profile) (string, string) {
+		e := name(p)
+		return e, a.countryOfNode(e)
+	}
+}
+
+// countryOfNode is a mesh node's country ("" unknown or no node).
+func (a *Admin) countryOfNode(name string) string {
+	if name == "" || a.NodeCountry == nil {
+		return ""
+	}
+	return a.NodeCountry(name)
+}
+
+func liveSession(s core.Session, exit exitOf) LiveSession {
 	out := LiveSession{User: s.Username, Email: s.Email, Login: s.Login, Group: s.Group, Emergency: s.Emergency, Protocol: s.Protocol,
 		Addr: s.VPNIP.String(), From: s.ClientIP, State: s.State, Created: s.CreatedAt, In: s.BytesIn, Out: s.BytesOut,
 		RateIn: s.RateIn, RateOut: s.RateOut, Networks: []string{}, Widened: s.RoutesWidened}
@@ -84,6 +112,7 @@ func liveSession(s core.Session) LiveSession {
 		out.Profile, out.Gateway, out.FullTunnel = p.ID, p.Gateway, p.FullTunnel
 		out.Networks = prefixStrings(p.Networks())
 		out.Current = profileView(p)
+		out.Exit, out.ExitCC = exit(p)
 		if s.Routed != nil && s.Routed.ID != p.ID {
 			out.Routed = profileView(s.Routed)
 		}
@@ -135,9 +164,9 @@ func (a *Admin) liveSessions() liveSessions {
 	if a.Core == nil {
 		return out
 	}
-	geo := a.geo()
+	geo, exit := a.geo(), a.exits()
 	for _, s := range a.Core.Sessions() {
-		ls := liveSession(s)
+		ls := liveSession(s, exit)
 		ls.Country = geo.CountryOf(ls.From)
 		out.Sessions = append(out.Sessions, ls)
 		out.Totals.Count++
@@ -192,7 +221,7 @@ func (a *Admin) apiSessionCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	c := a.checkSession(s, r.URL.Query().Get("dst"))
 	a.destSeen(r.Context(), s, c.Dests)
-	out := apiCheck{Session: liveSession(s), Dests: c.Dests, Gateway: c.Gateway, Counters: []apiCounter{}, DNS: []string{},
+	out := apiCheck{Session: liveSession(s, a.exits()), Dests: c.Dests, Gateway: c.Gateway, Counters: []apiCounter{}, DNS: []string{},
 		Firewall: apiFirewall{c.FW.InFirewall, c.FW.Chain, c.FW.Mark, c.FW.Accepted, c.FW.Error}}
 	if out.Dests == nil {
 		out.Dests = []destCheck{}
@@ -240,6 +269,9 @@ func (a *Admin) apiMeshSessions(w http.ResponseWriter, r *http.Request) {
 		list, errs := a.Hooks.Tunnels.MeshSessions(r.Context())
 		if list != nil {
 			out.Sessions = list
+		}
+		for i := range out.Sessions {
+			out.Sessions[i].ExitCC = a.countryOfNode(out.Sessions[i].Exit)
 		}
 		if errs != nil {
 			out.Errors = errs
@@ -305,6 +337,20 @@ func (a *Admin) apiUsers(w http.ResponseWriter, r *http.Request) {
 }
 
 // userByName finds the user of the path, or answers 404.
+// apiUserDownload sends a profile of the user's login, as the portal
+// would: the administrator tries what the user gets.
+func (a *Admin) apiUserDownload(w http.ResponseWriter, r *http.Request) {
+	u := a.userByName(w, r)
+	if u == nil {
+		return
+	}
+	if user, _ := policy.SplitLogin(r.URL.Query().Get("login")); !strings.EqualFold(user, u.Username) {
+		apiError(w, http.StatusBadRequest, "the login is not "+u.Username+"'s")
+		return
+	}
+	a.WriteProfile(w, r, u, u.Username, "admin.download", a.CurrentSession(r).Username)
+}
+
 func (a *Admin) userByName(w http.ResponseWriter, r *http.Request) *store.User {
 	u, err := a.Store.UserByUsername(r.PathValue("name"))
 	if err != nil {
@@ -352,6 +398,13 @@ type APILogin struct {
 	// routes are older than the rules.
 	Bypass    []string `json:"bypass,omitempty"`
 	Reconnect []string `json:"reconnect,omitempty"`
+	// Exit: where its internet leaves now (this node without the
+	// internet); ExitCC: that node's country. Downloads: the profiles
+	// GET /api/users/{name}/download/{kind}?login= makes (none without a
+	// VPN password).
+	Exit      string   `json:"exit,omitempty"`
+	ExitCC    string   `json:"exit_cc,omitempty"`
+	Downloads []string `json:"downloads"`
 }
 
 type apiProfile struct {
@@ -422,18 +475,22 @@ func (a *Admin) apiUser(w http.ResponseWriter, r *http.Request) {
 	if month, err := a.Store.TrafficTotals(now.Add(-30 * 24 * time.Hour)); err == nil {
 		out.Month = month[u.ID]
 	}
-	live := a.Core.UserSessions(u.ID, false)
+	live, exit := a.Core.UserSessions(u.ID, false), a.exits()
 	for _, s := range live {
-		out.Live = append(out.Live, liveSession(s))
+		out.Live = append(out.Live, liveSession(s, exit))
 	}
 	out.Sessions = len(out.Live)
 	chk := a.Core.CheckRules(u, core.UserRules(u))
 	out.Rules = chk.Rules
 	out.RuleNotes = append(out.RuleNotes, chk.Notes...)
 	for _, o := range chk.Logins {
-		l := APILogin{Login: o.Login, Group: o.Group, Plain: o.Plain, Error: o.Error, Via: []string{}, Notes: o.Notes}
+		l := APILogin{Login: o.Login, Group: o.Group, Plain: o.Plain, Error: o.Error, Via: []string{}, Notes: o.Notes, Downloads: []string{}}
 		if p := o.Profile; p != nil {
 			l.Profile = profileView(p)
+			l.Exit, l.ExitCC = exit(p)
+			if u.HasPassword() {
+				l.Downloads = a.DownloadKinds()
+			}
 			via, def := a.profileTunnels(u.Username, p)
 			if via != nil {
 				l.Via = via

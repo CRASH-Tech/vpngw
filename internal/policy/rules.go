@@ -383,6 +383,12 @@ func (p *Profile) Proxied() bool {
 	return false
 }
 
+// UsesVPNDNS reports whether the login's clients are given the VPN's DNS
+// servers (the portal's and the panel's "VPN DNS").
+func (p *Profile) UsesVPNDNS() bool {
+	return (p.Proxied() || p.ExcludesNames() || len(p.DNS) > 0) && !p.OwnDNS
+}
+
 // ExcludesNames reports whether the login has the internet and its user
 // excluded names ("!name" without an entry lacking "!"): their traffic
 // leaves from the node the client is connected to.

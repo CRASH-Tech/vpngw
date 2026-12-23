@@ -400,8 +400,9 @@ func run() error {
 	geo.Audit = func(level, msg string) { c.Audit(level, "geoip", "countries", "", "", "", msg) }
 	tun.LocalSessions = func() []tunnels.MeshSession {
 		var out []tunnels.MeshSession
+		exit := tun.ExitNamer()
 		for _, s := range c.Sessions() {
-			out = append(out, meshSession(s, fw.Bypassed))
+			out = append(out, meshSession(s, fw.Bypassed, exit))
 		}
 		return out
 	}
@@ -410,7 +411,7 @@ func run() error {
 		if !ok {
 			return tunnels.LocalUser{}, false
 		}
-		u := tunnels.LocalUser{Session: meshSession(s, fw.Bypassed)}
+		u := tunnels.LocalUser{Session: meshSession(s, fw.Bypassed, tun.ExitNamer())}
 		if s.Profile != nil {
 			u.Gateway, u.Allow = s.Profile.Gateway, s.Profile.Allow
 		}
@@ -943,8 +944,8 @@ func (slogWriter) Write(p []byte) (int, error) {
 }
 
 // meshSession describes a VPN session for the mesh map; bypassed lists
-// the addresses leaving around a client's exit now.
-func meshSession(s core.Session, bypassed func(netip.Addr) []netip.Addr) tunnels.MeshSession {
+// the addresses leaving around a client's exit now, exit names it.
+func meshSession(s core.Session, bypassed func(netip.Addr) []netip.Addr, exit func(*policy.Profile) string) tunnels.MeshSession {
 	ms := tunnels.MeshSession{User: s.Username, Login: s.Login, Group: s.Group, Protocol: s.Protocol, Addr: s.VPNIP.String(),
 		From: s.ClientIP, Since: s.StartedAt, In: s.BytesIn, Out: s.BytesOut, RateIn: s.RateIn, RateOut: s.RateOut}
 	if p := s.Profile; p != nil {
@@ -953,6 +954,7 @@ func meshSession(s core.Session, bypassed func(netip.Addr) []netip.Addr) tunnels
 		}
 		ms.Internet = p.Internet || p.FullTunnel
 		ms.Rules = tunnels.RulesOf(p, s.Routed, bypassed(s.VPNIP))
+		ms.Exit, ms.VPNDNS = exit(p), p.UsesVPNDNS()
 	}
 	return ms
 }

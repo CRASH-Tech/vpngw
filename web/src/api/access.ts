@@ -27,6 +27,8 @@ export interface LiveSession {
   networks: string[]
   full_tunnel?: boolean
   widened?: boolean // the profile changed since the client got its routes
+  exit?: string // where its internet leaves now; this node without the internet
+  exit_cc?: string
   current?: Profile // the profile now (firewall, DNS)
   routed?: Profile // the one the client got its routes with, when they differ
 }
@@ -57,6 +59,9 @@ export interface MeshSession {
   allow?: string[] // what the user may reach
   internet?: boolean // the internet (allow: its complement less the user's exclusions)
   rules?: SessionRules // the user's own rules on it
+  exit?: string // where its internet leaves now (older nodes: none)
+  exit_cc?: string
+  vpn_dns?: boolean
   since: string
   in: number
   out: number
@@ -159,6 +164,9 @@ export interface Login {
   notes?: Note[]
   bypass?: string[]
   reconnect?: string[]
+  exit?: string // where its internet leaves now; this node without the internet
+  exit_cc?: string
+  downloads: string[] // profiles access.downloadURL makes; none without a password
 }
 
 export interface UserDetail extends User {
@@ -276,6 +284,10 @@ export const access = {
   userSessions: (name: string) => api.get<{ sessions: PastSession[] }>(`${u(name)}/sessions`),
   revoke: (name: string) => api.post<Message>(`${u(name)}/revoke`),
   resetRules: (name: string) => api.del<Message>(`${u(name)}/rules`),
+  // A profile of the user's login as the portal makes it; OpenVPN with the
+  // login and password saved.
+  downloadURL: (name: string, kind: string, login: string) =>
+    `${u(name)}/download/${kind}?${new URLSearchParams({ login, ...(kind === 'ovpn' ? { saved: '1' } : {}) })}`,
   revalidate: () => api.post<Message>('/api/users/revalidate'),
   journal: (query: string) => api.get<JournalPage>(`/api/journal${query ? `?${query}` : ''}`),
   traffic: () => api.get<TrafficSeries>('/api/traffic'),

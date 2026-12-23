@@ -294,6 +294,19 @@ func loginView(o core.LoginOption, protocols map[string]bool, emergency bool) me
 	return l
 }
 
+// DownloadKinds are the profiles WriteProfile makes for a user's login
+// (the local administrator has no OpenVPN profile with a saved password).
+func (s *Server) DownloadKinds() []string {
+	out := []string{}
+	if s.Cfg.Bool("ENABLE_OPENVPN") {
+		out = append(out, "ovpn")
+	}
+	if s.Cfg.Bool("ENABLE_IKEV2") {
+		out = append(out, "ps1", "mobileconfig", "sswan", "swanctl")
+	}
+	return out
+}
+
 // exitView names the node of a login without the internet (this one)
 // and the exit's country.
 func (s *Server) exitView(l *meLogin) {
