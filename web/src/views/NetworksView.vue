@@ -114,7 +114,7 @@ const reach = (o: Offer) => (o.self ? 'this node' : !o.reachable ? 'unreachable'
               <span v-if="!n.offers.length" class="text-xs text-slate-500">nobody</span>
             </td>
             <td class="text-right align-top">
-              <RouterLink :to="{ name: 'trace', query: { node: session.info?.node, dst: n.prefix === '0.0.0.0/0' ? '1.1.1.1' : n.prefix } }" class="btn-secondary !px-2 !py-1 !text-xs">Trace</RouterLink>
+              <RouterLink :to="{ name: 'trace', query: { node: session.info?.site, dst: n.prefix === '0.0.0.0/0' ? '1.1.1.1' : n.prefix } }" class="btn-secondary !px-2 !py-1 !text-xs">Trace</RouterLink>
             </td>
           </tr>
           <tr v-if="!rows.length">

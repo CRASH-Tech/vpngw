@@ -9,6 +9,7 @@ export interface SessionInfo {
   csrf?: string
   fresh_until?: string
   node: string
+  site: string // this node in the mesh (records, sessions, trace)
   version: string
   portal_url: string
   vpn: boolean

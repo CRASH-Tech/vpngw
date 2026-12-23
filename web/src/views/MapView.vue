@@ -417,7 +417,7 @@ const upCount = computed(() => m.value?.nodes.filter((n) => n.self || n.reachabl
           <span v-if="!x.node.self" class="text-xs text-slate-500">{{ x.node.reachable ? (x.node.hops === 1 ? 'direct' : `${x.node.hops} hops`) : 'unreachable' }}</span>
         </div>
         <div class="mt-4 flex flex-wrap gap-2">
-          <RouterLink :to="{ name: 'trace', query: { node: session.info?.node, dst: selected.id } }" class="btn-secondary">Trace to it</RouterLink>
+          <RouterLink :to="{ name: 'trace', query: { node: session.info?.site, dst: selected.id } }" class="btn-secondary">Trace to it</RouterLink>
           <RouterLink :to="{ name: 'networks', query: { q: selected.id } }" class="btn-secondary">Networks</RouterLink>
         </div>
       </template>
@@ -504,7 +504,7 @@ const upCount = computed(() => m.value?.nodes.filter((n) => n.self || n.reachabl
         </template>
         <div class="mt-4 flex flex-wrap gap-2">
           <RouterLink :to="{ name: 'trace', query: { node: selUser.node, client: selUser.login || selUser.user } }" class="btn-secondary">Trace</RouterLink>
-          <RouterLink v-if="selUser.node === session.info?.node" :to="{ name: 'session', params: { ip: selUser.addr } }" class="btn-secondary">Session</RouterLink>
+          <RouterLink v-if="selUser.node === session.info?.site" :to="{ name: 'session', params: { ip: selUser.addr } }" class="btn-secondary">Session</RouterLink>
           <RouterLink :to="{ name: 'user', params: { name: selUser.user }, query: { tab: 'traffic' } }" class="btn-secondary">User</RouterLink>
         </div>
       </template>

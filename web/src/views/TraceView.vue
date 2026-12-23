@@ -8,6 +8,7 @@ import WayList from '@/components/WayList.vue'
 import SeenList from '@/components/SeenList.vue'
 import { isDefault, mesh, type MeshMap as Map, type Subjects, type Trace } from '@/api/mesh'
 import { useStream } from '@/lib/live'
+import { session } from '@/api/session'
 
 // Trace: where a client's traffic to a destination goes and why, as its
 // ingress node decides it and as the exits say they deliver it. The query is
@@ -20,16 +21,26 @@ const nodes = computed(() =>
 )
 
 const asked = computed(() => ({ node: String(route.query.node ?? ''), client: String(route.query.client ?? ''), dst: String(route.query.dst ?? '') }))
+// The form names nodes as the mesh does: none or this node's host name is
+// this node.
+const meshName = (name: string) =>
+  !name || name.toLowerCase() === session.info?.node.toLowerCase() ? (nodes.value.find((n) => n.self)?.name ?? name) : name
 const form = ref({ ...asked.value })
-watch(asked, (a) => (form.value = { ...a }))
-watch(nodes, (ns) => {
-  if (!form.value.node && ns.length) form.value.node = ns[0]!.name
-}, { immediate: true })
-const submit = () => void router.replace({ query: { node: form.value.node || undefined, client: form.value.client.trim() || undefined, dst: form.value.dst.trim() || undefined } })
+watch(asked, (a) => (form.value = { ...a, node: meshName(a.node) }))
+watch(nodes, () => (form.value.node = meshName(form.value.node)), { immediate: true })
+// Trace again on the same query too (the address does not change).
+const again = ref(0)
+function submit() {
+  const query = { node: form.value.node || undefined, client: form.value.client.trim() || undefined, dst: form.value.dst.trim() || undefined }
+  if (query.node === (route.query.node ?? undefined) && query.client === (route.query.client ?? undefined) && query.dst === (route.query.dst ?? undefined)) again.value++
+  else void router.replace({ query })
+}
 
 // Who can be traced at the chosen node: its logins and routed hosts.
 const subjects = ref<Record<string, Subjects | { error: string }>>({})
-const keyOf = (name: string) => live.data?.nodes.find((n) => n.name.toLowerCase() === name.toLowerCase())?.key
+// A node by its mesh name; this node also by its host name (older links).
+const keyOf = (name: string) =>
+  live.data?.nodes.find((n) => n.name.toLowerCase() === name.toLowerCase() || (n.self && name.toLowerCase() === session.info?.node.toLowerCase()))?.key
 watch(
   () => [form.value.node, live.data !== null] as const,
   async ([name]) => {
@@ -56,7 +67,7 @@ const result = ref<Trace | null>(null)
 const error = ref('')
 const busy = ref(false)
 watch(
-  () => [asked.value.node, asked.value.client, asked.value.dst, live.data !== null] as const,
+  () => [asked.value.node, asked.value.client, asked.value.dst, live.data !== null, again.value] as const,
   async ([name, client, dst]) => {
     if (!name || (!client && !dst)) {
       result.value = null

@@ -198,7 +198,7 @@ const revoke = (s: LiveSession) =>
           <tr v-for="s in meshSort.sorted.value" :key="`${s.node} ${s.addr}`">
             <td class="font-medium">
               {{ s.node }}
-              <span v-if="s.node === session.info?.node" class="chip ml-1">this node</span>
+              <span v-if="s.node === session.info?.site" class="chip ml-1">this node</span>
             </td>
             <td>
               {{ s.user }}
@@ -209,7 +209,7 @@ const revoke = (s: LiveSession) =>
               <span v-if="s.cc" class="flag mr-1.5 font-sans text-sm" :title="countryName(s.cc)">{{ flag(s.cc) }}</span>{{ s.from }}
             </td>
             <td class="font-mono text-xs">
-              <RouterLink v-if="s.node === session.info?.node" :to="{ name: 'session', params: { ip: s.addr } }" class="hover:underline">{{ s.addr }}</RouterLink>
+              <RouterLink v-if="s.node === session.info?.site" :to="{ name: 'session', params: { ip: s.addr } }" class="hover:underline">{{ s.addr }}</RouterLink>
               <template v-else>{{ s.addr }}</template>
             </td>
             <td :title="utc(s.since)">{{ ago(s.since) }}</td>

@@ -83,6 +83,7 @@ type apiSessionInfo struct {
 	// FreshUntil: admin actions work without signing in again until then.
 	FreshUntil *time.Time `json:"fresh_until,omitempty"`
 	Node       string     `json:"node"`
+	Site       string     `json:"site"` // this node's name in the mesh
 	Version    string     `json:"version"`
 	PortalURL  string     `json:"portal_url"`
 	VPN        bool       `json:"vpn"`  // user VPN (OIDC) is on
@@ -92,7 +93,7 @@ type apiSessionInfo struct {
 // apiSession says who is signed in; it answers without a session too, so
 // the UI can send the person to sign in.
 func (a *Admin) apiSession(w http.ResponseWriter, r *http.Request) {
-	out := apiSessionInfo{Node: a.Cfg.NodeName(), Version: a.Version, PortalURL: a.Cfg.PortalURL(), VPN: a.Cfg.VPNEnabled(),
+	out := apiSessionInfo{Node: a.Cfg.NodeName(), Site: a.Cfg.SiteName(), Version: a.Version, PortalURL: a.Cfg.PortalURL(), VPN: a.Cfg.VPNEnabled(),
 		Mesh: a.Hooks.Tunnels != nil}
 	if sess := a.CurrentSession(r); sess != nil {
 		out.SignedIn, out.Username, out.Admin, out.Emergency = true, sess.Username, sess.IsAdmin, sess.Emergency

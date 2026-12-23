@@ -42,7 +42,7 @@ const tabs = computed(() => [
 ])
 const { active, open } = useTab(() => tabs.value.map((t) => t.id))
 
-const node = computed(() => session.info?.node ?? '')
+const node = computed(() => session.info?.site ?? '')
 function exitText(t?: Trace): { state: 'ok' | 'warn' | 'bad' | ''; text: string } {
   if (!t) return { state: 'bad', text: 'not traced' }
   if (t.access === 'blocked') return { state: 'bad', text: 'blocked' }
