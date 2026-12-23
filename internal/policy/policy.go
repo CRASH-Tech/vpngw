@@ -147,6 +147,10 @@ type Profile struct {
 	Names  []string       `json:"names,omitempty"`
 	Keep   []netip.Prefix `json:"keep,omitempty"`
 	OwnDNS bool           `json:"ownDNS,omitempty"`
+	// Resolvers: the login's own DNS servers when DNS became the gateway's
+	// DNS server for names the user excluded (internet access): it
+	// forwards other names to them along the login's routes.
+	Resolvers []netip.Addr `json:"resolvers,omitempty"`
 }
 
 // DomainLabels returns the included Domains for people: a top-level
@@ -319,8 +323,17 @@ func Build(group string, sources []GroupRoutes, defaultDNS []netip.Addr, default
 // WithDomainProxy routes the domain pool to a profile with domains and
 // makes dnsServer (in the pool) its DNS. Without a pool the domains are
 // dropped.
+//
+// An internet login whose user excludes names gets dnsServer too, with
+// its own servers kept as Resolvers: the gateway answers those names with
+// their real addresses and sends their traffic to the internet from the
+// node the client is connected to (ExcludesNames).
 func (p *Profile) WithDomainProxy(pool netip.Prefix, dnsServer netip.Addr) *Profile {
 	if !p.Proxied() {
+		if p.ExcludesNames() && pool.IsValid() && dnsServer.IsValid() {
+			p.Resolvers, p.DNS = p.DNS, []netip.Addr{dnsServer}
+			p.ID = p.hash()
+		}
 		return p
 	}
 	if !pool.IsValid() {
@@ -397,6 +410,9 @@ func NewDomainSet(domains []string) *DomainSet {
 
 // Proxy is Match (dnsproxy.Names).
 func (d *DomainSet) Proxy(name string) bool { return d.Match(name) }
+
+// Bypass: never (dnsproxy.Names).
+func (d *DomainSet) Bypass(string) bool { return false }
 
 // Through: a listed name goes wherever it resolves (dnsproxy.Names).
 func (d *DomainSet) Through(netip.Addr) bool { return true }
@@ -607,6 +623,9 @@ func (p *Profile) hash() string {
 	}
 	for _, k := range p.Keep {
 		fmt.Fprintf(h, "k:%s\n", k)
+	}
+	for _, r := range p.Resolvers {
+		fmt.Fprintf(h, "res:%s\n", r)
 	}
 	return "rp-" + hex.EncodeToString(h.Sum(nil))[:16]
 }

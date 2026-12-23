@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -24,6 +25,10 @@ import (
 const (
 	table    = "vpngw"
 	markBase = 0x76670000 // "vg"
+	// bypassMark is the conntrack mark of a client's connections to an
+	// address of a name the user excluded (set bypass): they leave by the
+	// host's routes for their whole life, not through the login's exit.
+	bypassMark = 0x76690000
 )
 
 // Options configure the firewall.
@@ -88,15 +93,16 @@ type Manager struct {
 	opt        Options
 	profiles   map[string]*profileState
 	sessions   map[netip.Addr]*sessState
-	sets       map[string]*routeSet               // route sets by key
-	hostSet    *routeSet                          // routed hosts' (nil: the host's routes)
-	domSet     *routeSet                          // their domain proxy connections (nil: hostSet)
-	moves      uint64                             // clients moved to another exit
-	srcRoutes  map[netip.Prefix]string            // routed sources of other nodes → interface (main table)
-	replies    map[string]int                     // tunnel interface → reply table index
-	transitSig string                             // transit sources applied to DOCKER-USER
-	domainNAT  map[netip.Addr]netip.Addr          // domain pool address → real address
-	grants     map[netip.Addr]map[netip.Addr]bool // client → pool addresses it was given
+	sets       map[string]*routeSet                    // route sets by key
+	hostSet    *routeSet                               // routed hosts' (nil: the host's routes)
+	domSet     *routeSet                               // their domain proxy connections (nil: hostSet)
+	moves      uint64                                  // clients moved to another exit
+	srcRoutes  map[netip.Prefix]string                 // routed sources of other nodes → interface (main table)
+	replies    map[string]int                          // tunnel interface → reply table index
+	transitSig string                                  // transit sources applied to DOCKER-USER
+	domainNAT  map[netip.Addr]netip.Addr               // domain pool address → real address
+	grants     map[netip.Addr]map[netip.Addr]bool      // client → pool addresses it was given
+	bypass     map[netip.Addr]map[netip.Addr]time.Time // client → addresses that bypass its exit, until
 	run        func(ctx context.Context, name string, stdin string, args ...string) (string, error)
 	Log        []string // executed scripts in DryRun mode
 }
@@ -162,6 +168,7 @@ func (m *Manager) Init() error {
 	m.hostSet, m.domSet = nil, nil
 	m.domainNAT = map[netip.Addr]netip.Addr{}
 	m.grants = map[netip.Addr]map[netip.Addr]bool{}
+	m.bypass = map[netip.Addr]map[netip.Addr]time.Time{}
 	m.transitSig = "-"
 	if err := m.nft(m.baseScript()); err != nil {
 		return err
@@ -213,6 +220,10 @@ func (m *Manager) steerRules() []string {
 		// This site's own networks always use the host's routes, also when
 		// the internet or another network goes through another node.
 		fmt.Sprintf("meta mark and 0x%x == 0x%x ip daddr @local_nets meta mark set %s", markMask, markBase, mark),
+		// Names the user of an internet login excluded: the connection
+		// leaves from here, by the host's routes (Bypass).
+		fmt.Sprintf("ip saddr @pools ct state new ip saddr . ip daddr @bypass ct mark set 0x%x", bypassMark),
+		fmt.Sprintf("ip saddr @pools ct mark 0x%x counter name bypassed meta mark set %s", bypassMark, mark),
 		// Connections a site opens through us: replies go back into its
 		// tunnel (rules 15500+i), whatever its source address.
 		`iifname "gp-*" ct state new ct mark set iifname map @tunmark`,
@@ -287,10 +298,12 @@ table inet %[1]s {
 	counter domain_unmapped { }
 	counter local_dropped { }
 	counter routed_kept { }
+	counter bypassed { }
 	set pools { type ipv4_addr; flags interval; elements = { %[2]s } }
 	set domain_pool { type ipv4_addr; flags interval;%[6]s }
 	map domain_nat { type ipv4_addr : ipv4_addr; }
 	set domain_grant { type ipv4_addr . ipv4_addr; }
+	set bypass { type ipv4_addr . ipv4_addr; flags timeout; }
 	map sess { type ipv4_addr : verdict; }
 	map sessmark { type ipv4_addr : mark; }
 	set transit_src { type ipv4_addr; flags interval; auto-merge; }
@@ -372,6 +385,10 @@ func (m *Manager) AddSession(s Session) error {
 	if ok {
 		fmt.Fprintf(&b, "delete element inet %s sess { %s }\n", table, s.IP)
 		fmt.Fprintf(&b, "delete element inet %s sessmark { %s }\n", table, s.IP)
+	}
+	if !ok || old.profile != s.Profile {
+		// New rules decide the names again (connections keep their way).
+		m.dropBypass(&b, s.IP)
 	}
 	fmt.Fprintf(&b, "add element inet %s sess { %s : jump %s }\n", table, s.IP, chainName(s.Profile))
 	// Every session has a sessmark element: deleting a missing one fails
@@ -469,6 +486,72 @@ func (m *Manager) GrantDomain(client, fake netip.Addr) error {
 	return nil
 }
 
+// Bypass lets a client's new connections to addr leave by the host's
+// routes, around its exit, for at least ttl: addr is the address of a
+// name the client's user excluded (the DNS server's answer).
+func (m *Manager) Bypass(client, addr netip.Addr, ttl time.Duration) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.sessions[client]; !ok {
+		return fmt.Errorf("no session %s", client)
+	}
+	now := time.Now()
+	until, known := m.bypass[client][addr]
+	if known && until.Sub(now) > ttl/2 {
+		return nil
+	}
+	var b strings.Builder
+	if known {
+		// Refresh the timeout: add (it may have expired already), delete,
+		// add again, in one transaction.
+		bypassDelete(&b, client, addr)
+	}
+	fmt.Fprintf(&b, "add element inet %s bypass { %s . %s timeout %ds }\n", table, client, addr, int(ttl/time.Second))
+	if err := m.nft(b.String()); err != nil {
+		return err
+	}
+	if m.bypass[client] == nil {
+		m.bypass[client] = map[netip.Addr]time.Time{}
+	}
+	for a, t := range m.bypass[client] {
+		if t.Before(now) {
+			delete(m.bypass[client], a)
+		}
+	}
+	m.bypass[client][addr] = now.Add(ttl)
+	return nil
+}
+
+// Bypassed lists the addresses that bypass a client's exit now.
+func (m *Manager) Bypassed(client netip.Addr) []netip.Addr {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []netip.Addr
+	now := time.Now()
+	for a, t := range m.bypass[client] {
+		if t.After(now) {
+			out = append(out, a)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Less(out[j]) })
+	return out
+}
+
+// dropBypass removes a client's bypass elements (script into b). Called
+// with m.mu held.
+func (m *Manager) dropBypass(b *strings.Builder, client netip.Addr) {
+	for a := range m.bypass[client] {
+		bypassDelete(b, client, a)
+	}
+	delete(m.bypass, client)
+}
+
+// bypassDelete deletes an element that may have timed out already:
+// deleting a missing one would fail the whole transaction.
+func bypassDelete(b *strings.Builder, client, addr netip.Addr) {
+	fmt.Fprintf(b, "add element inet %[1]s bypass { %[2]s . %[3]s timeout 1s }\ndelete element inet %[1]s bypass { %[2]s . %[3]s }\n", table, client, addr)
+}
+
 // RemoveSession revokes access of ip.
 func (m *Manager) RemoveSession(ip netip.Addr) error {
 	m.mu.Lock()
@@ -480,6 +563,9 @@ func (m *Manager) RemoveSession(ip netip.Addr) error {
 	for f := range m.grants[ip] {
 		script += fmt.Sprintf("delete element inet %s domain_grant { %s . %s }\n", table, ip, f)
 	}
+	var b strings.Builder
+	m.dropBypass(&b, ip)
+	script += b.String()
 	if err := m.nft(script); err != nil {
 		return err
 	}

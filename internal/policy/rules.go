@@ -86,6 +86,8 @@ func (e ruleEntry) String() string {
 	s := e.name
 	if e.net.IsValid() {
 		s = e.net.String()
+	} else if s != "*" && !strings.Contains(s, ".") {
+		s = "*." + s // a top-level domain, as parseEntry reads it again
 	}
 	if e.not {
 		s = "!" + s
@@ -385,18 +387,37 @@ func (p *Profile) Proxied() bool {
 	return false
 }
 
+// ExcludesNames reports whether the login has the internet and its user
+// excluded names ("!name" without an entry lacking "!"): their traffic
+// leaves from the node the client is connected to.
+func (p *Profile) ExcludesNames() bool {
+	if !p.Internet || p.Only {
+		return false
+	}
+	for _, n := range p.Names {
+		if strings.HasPrefix(n, "!") {
+			return true
+		}
+	}
+	return false
+}
+
 // NameRules decide which names the gateway's DNS server answers with
-// addresses of its domain pool.
+// addresses of its domain pool, and which go around the internet exit.
 type NameRules struct {
 	group *DomainSet // nil: the user's names decide alone
 	user  *DomainSet
 	reach []netip.Prefix
+	only  bool // the user listed what goes through the VPN
+	// bypass: an internet login: names the user excluded leave from this
+	// node (Bypass).
+	bypass bool
 }
 
 // NameRules compiles the profile's name decisions (build it once per
 // profile).
 func (p *Profile) NameRules() *NameRules {
-	nr := &NameRules{reach: p.Reach}
+	nr := &NameRules{reach: p.Reach, only: p.Only, bypass: p.ExcludesNames()}
 	if len(p.Domains) > 0 {
 		nr.group = NewDomainSet(p.Domains)
 	}
@@ -411,15 +432,25 @@ func (p *Profile) NameRules() *NameRules {
 
 // Proxy reports whether name goes through the gateway: one of the group's
 // vpnDomains, or with no such list one the user listed, and the user's
-// rules do not exclude it.
+// rules do not exclude it. Exclusions alone proxy nothing.
 func (nr *NameRules) Proxy(name string) bool {
-	if nr.group != nil && !nr.group.Match(name) {
+	switch {
+	case nr.group != nil && !nr.group.Match(name):
+		return false
+	case nr.user == nil:
+		return nr.group != nil
+	case nr.group == nil && !nr.only:
 		return false
 	}
-	if nr.user != nil {
-		return nr.user.Match(name)
-	}
-	return nr.group != nil
+	return nr.user.Match(name)
+}
+
+// Bypass reports whether name is one the user of an internet login
+// excluded: the client gets its real address, and its traffic goes to the
+// internet from the node the client is connected to, not through the
+// login's exit.
+func (nr *NameRules) Bypass(name string) bool {
+	return nr.bypass && nr.user != nil && !nr.user.Match(name)
 }
 
 // Through reports whether a name the user listed (Proxy) may go through

@@ -194,3 +194,40 @@ func TestWhitelistOutsideTheLogin(t *testing.T) {
 		t.Fatalf("an unlisted name is forwarded: %v", r)
 	}
 }
+
+// An internet login whose user excluded "*.ru": those names get their real
+// addresses from this host's resolvers and bypass the exit; other names go
+// to the login's own servers along its routes.
+func TestExcludedNamesBypass(t *testing.T) {
+	s, _, queries := newServer(t)
+	p, err := policy.Build("inet", []policy.GroupRoutes{{Routes: []string{"0.0.0.0/0"}}}, []netip.Addr{netip.MustParseAddr("1.1.1.1")}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _ = p.WithRules(policy.Rules{Exclude: []policy.Exclusion{{Entry: "*.ru"}}})
+	p = p.WithDomainProxy(netip.MustParsePrefix("198.18.0.0/16"), netip.MustParseAddr("198.18.0.1"))
+	if !p.ExcludesNames() || p.DNS[0].String() != "198.18.0.1" || len(p.Resolvers) != 1 {
+		t.Fatalf("profile %+v", p)
+	}
+	pol := Policy{Domains: p.NameRules(), Resolvers: p.Resolvers, Mark: 0x76670003, Gateway: "nl"}
+	s.Lookup = func(netip.Addr) (Policy, bool) { return pol, true }
+	var bypassed []string
+	s.Bypass = func(c, a netip.Addr, ttl time.Duration) error {
+		bypassed = append(bypassed, c.String()+" "+a.String()+" "+ttl.String())
+		return nil
+	}
+	r := ask(s, "10.250.0.5", "mail.yandex.ru.", dns.TypeA)
+	last := (*queries)[len(*queries)-1]
+	if r.Rcode != dns.RcodeSuccess || r.Answer[len(r.Answer)-1].(*dns.A).A.String() != "93.184.216.34" || len(grants) != 0 ||
+		len(bypassed) != 1 || bypassed[0] != "10.250.0.5 93.184.216.34 5m0s" || last.server != "127.0.0.53:53" || last.mark != 0 {
+		t.Fatalf("excluded name: %v %v %+v", r, bypassed, last)
+	}
+	if r := ask(s, "10.250.0.5", "yandex.ru.", dns.TypeHTTPS); r.Rcode != dns.RcodeSuccess || len(r.Answer) != 0 {
+		t.Fatalf("HTTPS of an excluded name: %v", r)
+	}
+	r = ask(s, "10.250.0.5", "www.google.com.", dns.TypeA)
+	last = (*queries)[len(*queries)-1]
+	if r.Rcode != dns.RcodeSuccess || len(bypassed) != 1 || last.server != "1.1.1.1:53" || last.mark != 0x76670003 {
+		t.Fatalf("other names: %v %v %+v", r, bypassed, last)
+	}
+}

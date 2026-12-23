@@ -275,3 +275,13 @@ func TestSplitRoutes(t *testing.T) {
 		t.Fatal("a full tunnel stays")
 	}
 }
+
+func TestTopLevelDomainSurvivesNormalize(t *testing.T) {
+	r, notes := Rules{Exclude: []Exclusion{{Entry: "*.ru"}}, Logins: []LoginRules{{Group: "g", Entries: []string{"!.COM"}}}}.Normalize()
+	if len(notes) != 0 || r.Exclude[0].Entry != "*.ru" || r.Logins[0].Entries[0] != "!*.com" {
+		t.Fatalf("%+v %+v", r, notes)
+	}
+	if again, _ := r.Normalize(); again.Exclude[0].Entry != "*.ru" {
+		t.Fatalf("again: %+v", again)
+	}
+}

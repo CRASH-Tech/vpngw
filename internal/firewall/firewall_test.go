@@ -4,6 +4,7 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fakePlanner routes 10.6.0.0/16 into gp-dc1 for everyone; the gateway
@@ -276,5 +277,41 @@ func TestRoutedSources(t *testing.T) {
 	}
 	if got := m.SourceRoutes(); len(got) != 1 || got[netip.MustParsePrefix("10.221.0.0/24")] != "gp-vpn-test2" {
 		t.Errorf("installed: %v", got)
+	}
+}
+
+func TestBypass(t *testing.T) {
+	m := newFW(t, &fakePlanner{}, Options{})
+	if !strings.Contains(m.Log[0], "ip saddr . ip daddr @bypass ct mark set 0x76690000") ||
+		!strings.Contains(m.Log[0], "ct mark 0x76690000 counter name bypassed meta mark set 0x76670000") {
+		t.Fatalf("base script:\n%s", m.Log[0])
+	}
+	c, a := netip.MustParseAddr("10.250.0.2"), netip.MustParseAddr("77.88.55.88")
+	if err := m.Bypass(c, a, 5*time.Minute); err == nil {
+		t.Fatal("no session, no bypass")
+	}
+	s := Session{IP: c, Profile: "rp-abc", Allow: []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}, Gateway: "wan2"}
+	_ = m.AddSession(s)
+	n := len(m.Log)
+	if err := m.Bypass(c, a, 5*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	_ = m.Bypass(c, a, 5*time.Minute) // still fresh: nothing to do
+	if l := logSince(m, n); strings.Count(l, "add element inet vpngw bypass { 10.250.0.2 . 77.88.55.88 timeout 300s }") != 1 || len(m.Bypassed(c)) != 1 {
+		t.Fatalf("bypass:\n%s", l)
+	}
+	// The same profile keeps it; new rules drop it; so does the end.
+	n = len(m.Log)
+	_ = m.AddSession(s)
+	s.Profile = "rp-def"
+	_ = m.AddSession(s)
+	if l := logSince(m, n); strings.Count(l, "delete element inet vpngw bypass { 10.250.0.2 . 77.88.55.88 }") != 1 || len(m.Bypassed(c)) != 0 {
+		t.Fatalf("profile change:\n%s", l)
+	}
+	_ = m.Bypass(c, a, time.Hour)
+	n = len(m.Log)
+	_ = m.RemoveSession(c)
+	if l := logSince(m, n); !strings.Contains(l, "bypass { 10.250.0.2 . 77.88.55.88 timeout 1s }\ndelete element inet vpngw bypass") {
+		t.Fatalf("remove:\n%s", l)
 	}
 }

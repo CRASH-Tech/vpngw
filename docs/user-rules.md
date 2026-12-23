@@ -233,12 +233,24 @@ master.
 - *Has its own DNS*: no `block-outside-dns`, no `IncludeAllNetworks`, no
   VPN interface metric on Windows.
 
-### R4 — Excluded domains with internet access
+### R4 — Excluded domains with internet access (done)
 
-- The gateway's DNS server for internet logins with excluded names.
-- DNS server: excluded names answered with real addresses and put in the
-  client's bypass set; steering sends that set to the internet from this
-  node.
+- An internet login whose user excludes names gets the gateway's DNS
+  server; the DNS servers it had (the group's, `VPN_DNS` or the
+  full-tunnel ones) stay its resolvers for other names, asked along its
+  routes (through its exit).
+- DNS server: an excluded name is resolved by this node's resolvers and
+  answered with its real addresses (HTTPS/SVCB records empty), each put
+  in the set `bypass` (client . address) for its TTL plus a minute, at
+  least 5 minutes, at most a day. Private addresses keep the login's
+  routes.
+- Steering: a new connection of the client to such an address gets a
+  conntrack mark and the host's routes for its whole life: the internet
+  from this node, not through `vpnGateway` (counter `bypassed`). New
+  rules (another profile) and the end of the session drop the client's
+  elements.
+- Fixed on the way: a top-level domain (`*.ru`) was saved as `ru`, which
+  the next reading dropped.
 
 ### R5 — Portal and admin pages
 

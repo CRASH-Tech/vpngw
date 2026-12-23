@@ -537,12 +537,14 @@ func run() error {
 			Pool: domainPool,
 			Lookup: func(ip netip.Addr) (dnsproxy.Policy, bool) {
 				if s, ok := c.SessionByIP(ip); ok {
+					// Every session: a client whose profile changed since
+					// it connected may still ask this server.
 					p := s.Profile
-					if p == nil || !p.Proxied() {
+					if p == nil {
 						return dnsproxy.Policy{}, false
 					}
 					mark, exit := fw.SessionMark(ip)
-					return dnsproxy.Policy{Domains: profileDomains(p), Upstream: p.Upstream, Gateway: exit, Mark: mark}, true
+					return dnsproxy.Policy{Domains: profileDomains(p), Upstream: p.Upstream, Gateway: exit, Mark: mark, Resolvers: p.Resolvers}, true
 				}
 				// Hosts routed through this node (transit networks).
 				for _, src := range cfg.TransitSources() {
@@ -563,9 +565,10 @@ func run() error {
 				}
 				return system
 			},
-			Map:   fw.MapDomain,
-			Unmap: fw.UnmapDomain,
-			Grant: fw.GrantDomain,
+			Map:    fw.MapDomain,
+			Unmap:  fw.UnmapDomain,
+			Grant:  fw.GrantDomain,
+			Bypass: fw.Bypass,
 		}
 		if err := dp.Start(ctx); err != nil {
 			// The rest of the gateway works; vpnDomains names do not resolve.

@@ -5,6 +5,11 @@
 // address to it, so the connection leaves through that gateway. Other
 // names are forwarded to the gateway's resolvers. A name whose real
 // address its policy does not let through is answered with that address.
+//
+// For an internet login whose user excluded names the server is the
+// client's DNS server too: an excluded name gets its real address, which
+// the firewall then sends to the internet from this node (Bypass) instead
+// of the login's exit; other names go to the login's own servers.
 package dnsproxy
 
 import (
@@ -29,10 +34,12 @@ const Port = 15053
 
 // Names decide which names go through the gateway (Proxy) and whether a
 // real address may be reached that way (Through); otherwise the client
-// gets the real address.
+// gets the real address. Bypass: a name whose traffic leaves from this
+// node, around the login's exit.
 type Names interface {
 	Proxy(name string) bool
 	Through(real netip.Addr) bool
+	Bypass(name string) bool
 }
 
 // Policy is what the DNS server needs to know about a client.
@@ -41,6 +48,9 @@ type Policy struct {
 	Upstream []netip.Addr // servers for Domains; empty: Forwarders
 	Gateway  string       // vpnGateway (part of the address key)
 	Mark     uint32       // SO_MARK of upstream queries: the gateway's route
+	// Resolvers answer other names, queried along the client's routes
+	// (Mark); empty: Forwarders from this host.
+	Resolvers []netip.Addr
 }
 
 // Server answers VPN clients with domain profiles.
@@ -55,8 +65,11 @@ type Server struct {
 	Map   func(fake, real netip.Addr) error
 	Unmap func(fakes []netip.Addr) error
 	Grant func(client, fake netip.Addr) error
-	TTL   time.Duration // TTL of pool answers (default 30s)
-	Idle  time.Duration // translations unused this long are removed (default 1h)
+	// Bypass sends a client's connections to an address to the internet
+	// from this host for at least ttl (names the user excluded).
+	Bypass func(client, real netip.Addr, ttl time.Duration) error
+	TTL    time.Duration // TTL of pool answers (default 30s)
+	Idle   time.Duration // translations unused this long are removed (default 1h)
 
 	// Exchange sends a query (tests replace it).
 	Exchange func(ctx context.Context, m *dns.Msg, server string, mark uint32) (*dns.Msg, error)
@@ -201,7 +214,53 @@ func (s *Server) ServeDNS(w dns.ResponseWriter, r *dns.Msg) {
 		s.forward(w, r, servers(pol.Upstream, s.Forwarders), pol.Mark)
 		return
 	}
+	if pol.Domains != nil && pol.Domains.Bypass(q.Name) {
+		s.answerBypass(w, r, client)
+		return
+	}
+	if len(pol.Resolvers) > 0 {
+		s.forward(w, r, servers(pol.Resolvers, nil), pol.Mark)
+		return
+	}
 	s.forward(w, r, s.Forwarders(), 0)
+}
+
+// answerBypass resolves a name the user excluded with this host's
+// resolvers (its answer suits the way out from here) and lets the
+// client's connections to its addresses leave from here.
+func (s *Server) answerBypass(w dns.ResponseWriter, r *dns.Msg, client netip.Addr) {
+	q := r.Question[0]
+	if q.Qclass == dns.ClassINET && (q.Qtype == dns.TypeHTTPS || q.Qtype == dns.TypeSVCB) {
+		// Their address hints would bypass nothing: the client uses A.
+		s.reply(w, r, dns.RcodeSuccess)
+		return
+	}
+	resp, err := s.query(r, s.Forwarders(), 0)
+	if err != nil {
+		slog.Debug("domain proxy: forward", "name", q.Name, "err", err)
+		s.reply(w, r, dns.RcodeServerFailure)
+		return
+	}
+	if s.Bypass != nil {
+		for _, rr := range resp.Answer {
+			a, ok := rr.(*dns.A)
+			if !ok {
+				continue
+			}
+			ip, ok := netip.AddrFromSlice(a.A.To4())
+			if !ok || !ip.IsGlobalUnicast() || ip.IsPrivate() {
+				// Private addresses keep the login's routes.
+				continue
+			}
+			ttl := time.Duration(a.Hdr.Ttl) * time.Second
+			if err := s.Bypass(client, ip, min(max(ttl+time.Minute, 5*time.Minute), 24*time.Hour)); err != nil {
+				slog.Warn("domain proxy: bypass", "name", q.Name, "client", client, "addr", ip, "err", err)
+				s.reply(w, r, dns.RcodeServerFailure)
+				return
+			}
+		}
+	}
+	s.write(w, r, resp)
 }
 
 func servers(up []netip.Addr, def func() []string) []string {
@@ -392,7 +451,18 @@ func (s *Server) resolve(e *entry, pol Policy) (int, netip.Addr, error) {
 
 // forward relays a query and its answer.
 func (s *Server) forward(w dns.ResponseWriter, r *dns.Msg, srvs []string, mark uint32) {
-	var lastErr error
+	resp, err := s.query(r, srvs, mark)
+	if err != nil {
+		slog.Debug("domain proxy: forward", "name", r.Question[0].Name, "err", err)
+		s.reply(w, r, dns.RcodeServerFailure)
+		return
+	}
+	s.write(w, r, resp)
+}
+
+// query asks the servers in turn for the answer to r.
+func (s *Server) query(r *dns.Msg, srvs []string, mark uint32) (*dns.Msg, error) {
+	lastErr := errors.New("no DNS servers")
 	for _, srv := range srvs {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		resp, err := s.Exchange(ctx, r, srv, mark)
@@ -401,21 +471,22 @@ func (s *Server) forward(w dns.ResponseWriter, r *dns.Msg, srvs []string, mark u
 			lastErr = err
 			continue
 		}
-		resp.Id = r.Id
-		if _, udp := w.RemoteAddr().(*net.UDPAddr); udp {
-			size := dns.MinMsgSize
-			if o := r.IsEdns0(); o != nil {
-				size = int(o.UDPSize())
-			}
-			resp.Truncate(size)
+		return resp, nil
+	}
+	return nil, lastErr
+}
+
+// write sends an upstream answer to the client, truncated to its UDP size.
+func (s *Server) write(w dns.ResponseWriter, r, resp *dns.Msg) {
+	resp.Id = r.Id
+	if _, udp := w.RemoteAddr().(*net.UDPAddr); udp {
+		size := dns.MinMsgSize
+		if o := r.IsEdns0(); o != nil {
+			size = int(o.UDPSize())
 		}
-		_ = w.WriteMsg(resp)
-		return
+		resp.Truncate(size)
 	}
-	if lastErr != nil {
-		slog.Debug("domain proxy: forward", "name", r.Question[0].Name, "err", lastErr)
-	}
-	s.reply(w, r, dns.RcodeServerFailure)
+	_ = w.WriteMsg(resp)
 }
 
 func (s *Server) reply(w dns.ResponseWriter, r *dns.Msg, rcode int) {

@@ -413,3 +413,23 @@ func TestTooManyExclusionsForAnyConnectIKEv2(t *testing.T) {
 		t.Fatalf("routes %v, selectors %v", routes, ts)
 	}
 }
+
+func TestExcludedNamesGetTheGatewaysDNS(t *testing.T) {
+	e := testutil.NewEnv(t, nil)
+	u, pw := e.Login(t)
+	own := connect(t, e, config.OpenVPN, "alice@vpn-internet", pw).Profile.DNS[0]
+	r := policy.Rules{Exclude: []policy.Exclusion{{Entry: "*.ru"}}}
+	if _, err := e.Core.SaveRules(u, r, "alice", "rules.changed", ""); err != nil {
+		t.Fatal(err)
+	}
+	_, dnsServer := e.Core.Cfg.DomainPool()
+	s := connect(t, e, config.OpenVPN, "alice@vpn-internet", pw)
+	p := s.Profile
+	if !p.ExcludesNames() || len(p.DNS) != 1 || p.DNS[0] != dnsServer || len(p.Resolvers) == 0 || p.Resolvers[0] != own || !p.FullTunnel {
+		t.Fatalf("profile %+v (before: %v)", p, own)
+	}
+	nr := p.NameRules()
+	if nr.Proxy("mail.yandex.ru") || nr.Proxy("google.com") || !nr.Bypass("mail.yandex.ru") || nr.Bypass("google.com") {
+		t.Fatal("name rules")
+	}
+}
