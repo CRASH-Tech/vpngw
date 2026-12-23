@@ -80,6 +80,15 @@ class Portal:
     def reissue(self):
         return self.api("POST", "/api/me/password")["message"]
 
+    def rules(self):
+        """The user's own rules with what they do: rules, notes, logins."""
+        return self.api("GET", "/api/me/rules")
+
+    def set_rules(self, rules):
+        """Saves the user's rules ({"exclude": [...], "logins": [...]});
+        rules with errors raise APIError (422)."""
+        return self.api("PUT", "/api/me/rules", rules)
+
     def download(self, kind, login, out):
         me = self.me()
         host = me["endpoints"][0]["host"]

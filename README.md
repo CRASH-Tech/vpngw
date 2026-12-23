@@ -14,9 +14,18 @@ application generates it, starts the servers and reloads them.
 - Portal sign-in through OIDC (tested with Authentik); VPN password derived
   from the IdP session, shown on the portal, valid while the IdP session lives.
 - Logins `user@group` choose the network: routes (`vpnRoutes`), exclusions
-  (`!cidr`), DNS and an optional egress tunnel (`vpnGateway`) per group. The
-  plain login `user` gets the networks of all groups except `0.0.0.0/0`:
-  internet through the VPN only with an explicit group.
+  (`!cidr`, the most specific entry decides), DNS and an optional egress
+  tunnel (`vpnGateway`) per group. The plain login `user` gets the networks
+  of all groups except `0.0.0.0/0`: internet through the VPN only with an
+  explicit group.
+- Personal rules: on the portal each user narrows what goes through the
+  VPN — networks and sites kept outside it for every login (a home network,
+  another VPN, a bank), or a login that sends only what it lists (a few
+  sites, one network). Rules never give more than the groups, nor another
+  exit; excluded networks are never routed into the tunnel and the firewall
+  drops them, excluded sites of a full tunnel leave from the node the user is
+  connected to. Applied at once to live sessions, without a disconnect; see
+  [docs/tunnels.md](docs/tunnels.md#personal-rules).
 - Built-in RADIUS server: PAP for ocserv, EAP-MSCHAPv2 (RFC 2759/3079/2548/3579)
   for strongSwan.
 - Addresses from per-protocol pools; firewall table `inet vpngw` allows each
@@ -42,7 +51,8 @@ application generates it, starts the servers and reloads them.
   and reaches every network, the internet through this host.
 - Admin panel: live sessions with traffic and rates (SSE) and a check of
   where a session's traffic goes, the sessions of every node of the mesh,
-  users and traffic history with each login's networks and tunnels, journal
+  users and traffic history with each login's networks and tunnels, the
+  users' own rules (and *Reset rules*), journal
   with CSV export, search by user or address (Ctrl+K), status, settings,
   manual config overrides (an override saved against a generated config
   that has changed since is a problem, with the difference), certificate
@@ -168,7 +178,7 @@ Defaults:
 | `TUNNEL_EXPORTS` | | networks behind this host, offered to the mesh (`0.0.0.0/0` = internet exit); after a network `backup` (used by others only while no node offers it without the mark), `transit` (its hosts use this node as gateway into the mesh), `transit via a,b` (and leave for the internet through those nodes), see [docs/tunnels.md](docs/tunnels.md) |
 | `TUNNEL_*`, `TUNNEL_PEER_<NAME>_*` | | the mesh node and its links, see [docs/tunnels.md](docs/tunnels.md) |
 | `ROUTED_SOURCES` | | sources (VPN pools, routed hosts of any node) that reach this node's networks with their own addresses; the LAN routes them back here, see [docs/tunnels.md](docs/tunnels.md#routed-sources-no-nat) |
-| `VPN_DOMAIN_POOL` | `198.18.0.0/15` | addresses for names that go through the VPN by name (`vpnDomains`, users' rules; see [docs/authentik.md](docs/authentik.md)); the first one is the gateway's DNS server for such logins |
+| `VPN_DOMAIN_POOL` | `198.18.0.0/15` | addresses for names that go through the VPN by name (`vpnDomains`, users' rules; see [docs/authentik.md](docs/authentik.md) and [personal rules](docs/tunnels.md#personal-rules)); the first one is the gateway's DNS server for such logins; a name holds its address for an hour after its last use |
 | `TUNNEL_TRANSIT_DOMAINS` / `_GATEWAY` / `_DNS` | | domain proxy for the transit hosts, see [docs/tunnels.md](docs/tunnels.md) |
 | `LOG_LEVEL` | `info` | |
 

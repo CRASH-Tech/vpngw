@@ -283,9 +283,28 @@ master.
   shows an internet way less exclusions in one line (its networks in the
   tooltip).
 
-### R7 — Docs and e2e
+### R7 — Docs and e2e (done)
 
 - README and docs/authentik.md (the most specific entry in `vpnRoutes`),
-  a "Personal rules" section in docs/tunnels.md.
-- e2e: a whitelist login, an excluded home network over a full tunnel,
-  an excluded site reached outside the VPN.
+  a "Personal rules" section in docs/tunnels.md (and its map paragraph
+  brought up to R6).
+- e2e (`E2E_RULES_GROUP`, a group with 0.0.0.0/0, and `E2E_HOME`, an
+  address the client reaches without the VPN), on every protocol: an
+  exclusion over the pools refused on save; a whitelist of a network and a
+  site (a pool address through the VPN, other names and the internet
+  outside); a full tunnel less the home network (reached outside the VPN)
+  and less a VPN network (not routed, dropped with a route by hand); an
+  excluded site (its real address in `bypass`, shown on the portal, leaving
+  from this node while the rest goes through the exit). The user's saved
+  rules are put back.
+- Fixed on the way: govici's `CallStreaming` locks the VICI connection only
+  while it builds the iterator, so a `load-conn` during a `list-sas` poll
+  mixed their packets ("unexpected response type"), the profile did not
+  load and IKEv2 logins of new profiles (a user's new rules) failed until
+  the session was renewed, minutes later. Every exchange with charon is
+  now serialized. And saving rules loads the new profiles' IKEv2
+  connections before it answers: charon picks a login's connection when
+  its IKE_SA starts, so the one loaded at the login (or by the next
+  housekeeping, up to 30 s later) came too late, and an IKEv2 client
+  reconnecting right after a save was refused. The e2e's AnyConnect
+  connect waits for vpnc-script, which adds the routes after the address.

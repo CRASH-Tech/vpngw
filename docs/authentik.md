@@ -52,6 +52,14 @@ given to the client in this case. This works only with the group in the
 login (`alice@vpn-proxy`); the plain login ignores `vpnDomains`.
 Browsers with their own DNS (DNS over HTTPS) bypass it.
 
+In `vpnRoutes` too the most specific entry decides, whatever the order:
+`10.4.0.0/16, !10.4.5.0/24, 10.4.5.10/32` gives 10.4.0.0/16 without
+10.4.5.0/24 but with the host 10.4.5.10; on a tie the `!` wins. (Up to
+v0.2.3 an exclusion always won: such a list lost 10.4.5.10.) An
+exclusion within `0.0.0.0/0` (`0.0.0.0/0, !10.0.0.0/8`) keeps the login's
+internet: it still gets the full-tunnel DNS, and the excluded network is
+never routed into the tunnel.
+
 `vpnRoutes: [0.0.0.0/0]` means full tunnel. Subnets behind tunnel peers
 (remote sites) are reached through their tunnels without any `vpnGateway`;
 `vpnGateway` names the peer that carries the group's *other* traffic, e.g.
@@ -64,6 +72,12 @@ Users pick the group when connecting: the VPN login is `username@group`
 `vpnDomains` can be used. The plain login (`alice`) gets the networks of all her groups
 together, but never `0.0.0.0/0` and no `vpnGateway`: internet access
 through the VPN needs the group in the login (`alice@vpn-internet`).
+
+What a login gets from its group, the user may narrow on the portal:
+networks and sites outside the VPN, or only what they list through it
+([personal rules](tunnels.md#personal-rules)). A user's rules never add a
+network or a name the group does not give, nor change `vpnGateway`;
+nothing has to be set in the IdP for them.
 
 ## 2. Scope mapping `vpn`
 

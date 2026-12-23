@@ -16,9 +16,14 @@ Environment:
                   through fakedc
   E2E_SELF_GROUP  optional group whose vpnGateway is this gateway itself
   E2E_REMOTE_TARGET  optional address behind a real remote site
+  E2E_RULES_GROUP group with 0.0.0.0/0 for the users' own rules (default
+                  E2E_INET_GROUP); skipped when the user has no such login
+  E2E_HOME        optional address the client reaches without the VPN (its
+                  /24 plays the home network a user excludes)
   E2E_ADMIN_USER / E2E_ADMIN_PASS   emergency admin
   E2E_SECRETS     extra comma separated values that must not appear in logs
 """
+import ipaddress
 import json
 import os
 import re
@@ -44,6 +49,7 @@ ADMIN, APASS = E("E2E_ADMIN_USER", "superadmin"), E("E2E_ADMIN_PASS", "")
 INET_GROUP = E("E2E_INET_GROUP", "vpn-internet")
 GW_GROUP, DOMAINS_GROUP, SELF_GROUP = E("E2E_GW_GROUP", ""), E("E2E_DOMAINS_GROUP", ""), E("E2E_SELF_GROUP", "")
 REMOTE = E("E2E_REMOTE_TARGET", "")
+RULES_GROUP, HOME = E("E2E_RULES_GROUP", "") or INET_GROUP, E("E2E_HOME", "")
 # VPN_POOLS unset: one range for all protocols, 10.250.0.0/18; the
 # gateway's own end of the tunnels is its first host.
 POOLS = {"anyconnect": "10.250.", "openvpn": "10.250.", "ikev2": "10.250."}
@@ -123,6 +129,12 @@ def connect(c, proto, login, password):
     for _ in range(15):
         ip = c.tunnel_ip(POOLS[proto])
         if ip:
+            # vpnc-script sets the address before the routes: with many
+            # split routes it is still adding them.
+            for _ in range(20):
+                if proto != "anyconnect" or c.ex("pgrep", "-f", "vpnc-script").returncode != 0:
+                    break
+                time.sleep(0.5)
             return ip
         time.sleep(1)
     return None
@@ -164,6 +176,121 @@ def login_user():
     p = Portal(PORTAL)
     p.load_state(state)
     return p, info
+
+
+def via_tunnel(c, ip, dst):
+    """Whether the client sends dst into the tunnel: tun0, or for IKEv2 a
+    route of strongSwan's table with the VPN address as its source."""
+    out = c.ex("ip", "route", "get", dst).stdout
+    return "tun0" in out or bool(ip) and ("src %s " % ip) in out + " "
+
+
+def in_domain_pool(addr):
+    """Whether addr is of VPN_DOMAIN_POOL (198.18.0.0/15 by default)."""
+    try:
+        return ipaddress.ip_address(addr) in ipaddress.ip_network("198.18.0.0/15")
+    except ValueError:
+        return False
+
+
+def gw_dig(c, name):
+    """The address the gateway's DNS server (the domain pool's first)
+    answers for name."""
+    return (c.ex("dig", "+short", "+time=3", "@198.18.0.1", name, "A").stdout.split() or [""])[-1]
+
+
+def personal_rules(p, password, logins):
+    """Users' own rules (docs/user-rules.md) on a login with the internet:
+    a whitelist, a home network and a VPN network excluded from the full
+    tunnel, a site excluded from it. The user's saved rules are put back."""
+    rlogin = "%s@%s" % (USER, RULES_GROUP)
+    if rlogin not in logins:
+        step("rules: users' own rules (no login %s)" % rlogin, None)
+        return
+    saved = p.rules()["rules"]
+    try:
+        try:
+            p.set_rules({"exclude": [{"entry": "10.250.0.0/18"}]})
+            refused = ""
+        except APIError as e:
+            refused = str(e)
+        step("rules: an exclusion over the VPN pools is refused on save", " 422 " in refused, refused[:120])
+
+        # Only listed: a network and a site; the rest stays outside the VPN.
+        site = "speed.cloudflare.com"
+        out = p.set_rules({"logins": [{"group": RULES_GROUP, "entries": ["10.4.0.0/16", site]}]})
+        row = next((l for l in out["logins"] if l["login"] == rlogin), {})
+        step("rules: a whitelist saves as only listed", bool(row.get("only")) and not row.get("internet"), json.dumps(row.get("networks")))
+        for proto in ("openvpn", "anyconnect", "ikev2"):
+            c = Client("wl-" + proto)
+            ip = connect(c, proto, rlogin, password)
+            fake, other = gw_dig(c, site), gw_dig(c, "www.google.com")
+            code = c.ex("curl", "-s", "-m", "20", "-o", "/dev/null", "-w", "%{http_code}", "--resolve", "%s:443:%s" % (site, fake),
+                        "https://%s/__down?bytes=1000" % site).stdout
+            step("rules (%s): whitelist reaches its network and site through the VPN" % proto,
+                 ip is not None and c.ping(ALLOWED) and in_domain_pool(fake) and code == "200", "%s %s %s" % (ip, fake, code))
+            step("rules (%s): whitelist leaves other names and the internet outside the VPN" % proto,
+                 ip is not None and bool(other) and not in_domain_pool(other) and not via_tunnel(c, ip, other) and not via_tunnel(c, ip, "1.1.1.1"),
+                 other)
+            disconnect(c)
+            c.stop()
+
+        # A full tunnel less a home network (every login) and a VPN network
+        # (this login): never routed into the tunnel, the firewall drops the
+        # VPN network even with a route added by hand.
+        home = ".".join(HOME.split(".")[:3]) + ".0/24" if HOME else ""
+        excl = [{"entry": home}] if home else []
+        out = p.set_rules({"exclude": excl, "logins": [{"group": RULES_GROUP, "entries": ["!10.4.5.0/24"]}]})
+        row = next((l for l in out["logins"] if l["login"] == rlogin), {})
+        step("rules: exclusions keep the login's internet", bool(row.get("internet")) and "10.4.5.0/24" in row.get("excluded", []), json.dumps(row.get("excluded")))
+        for proto in ("openvpn", "anyconnect", "ikev2"):
+            c = Client("ex-" + proto)
+            ip = connect(c, proto, rlogin, password)
+            checks = {"internet in the tunnel": ip is not None and via_tunnel(c, ip, "1.1.1.1"),
+                      "allowed reachable": ip is not None and c.ping(ALLOWED),
+                      "excluded not routed": ip is not None and not via_tunnel(c, ip, EXCLUDED)}
+            if proto != "ikev2":
+                c.ex("ip", "route", "replace", EXCLUDED + "/32", "dev", "tun0", "src", ip or "")
+                checks["excluded blocked"] = not c.ping(EXCLUDED)
+            bad = [k for k, v in checks.items() if not v]
+            step("rules (%s): full tunnel less a VPN network: the rest through the VPN, the network blocked" % proto, not bad,
+                 ", ".join(bad) or ip)
+            if home:
+                step("rules (%s): an excluded home network is reached outside the VPN" % proto,
+                     ip is not None and not via_tunnel(c, ip, HOME) and c.ping(HOME), c.ex("ip", "route", "get", HOME).stdout.strip())
+            disconnect(c)
+            c.stop()
+        if not home:
+            step("rules: an excluded home network (no E2E_HOME)", None)
+
+        # A site excluded from the full tunnel: its real address, sent to the
+        # internet from this node, not through the login's exit.
+        p.set_rules({"exclude": [{"entry": site}]})
+        for proto in ("openvpn", "anyconnect", "ikev2"):
+            c = Client("xs-" + proto)
+            ip = connect(c, proto, rlogin, password)
+            real = gw_dig(c, site)
+            dns = proto != "openvpn" or "dhcp-option DNS 198.18.0.1" in c.ex("cat", "/ovpn.log").stdout
+            before = fakedc_nat()
+            code = c.ex("curl", "-s", "-m", "20", "-o", "/dev/null", "-w", "%{http_code}", "--resolve", "%s:443:%s" % (site, real),
+                        "https://%s/__down?bytes=1000" % site).stdout
+            mid = fakedc_nat()
+            other = c.ex("curl", "-s", "-m", "20", "-o", "/dev/null", "-w", "%{http_code}", "https://www.google.com/generate_204").stdout
+            after = fakedc_nat()
+            elems = sh("docker exec vpngw nft list set inet vpngw bypass", check=False).stdout
+            row = next((l for l in p.rules()["logins"] if l["login"] == rlogin), {})
+            step("rules (%s): an excluded site gets its real address and bypasses the exit" % proto,
+                 ip is not None and dns and real and not in_domain_pool(real) and code == "200" and "%s . %s" % (ip, real) in elems
+                 and real in row.get("bypass", []), "%s %s %s dns %s" % (ip, real, code, dns))
+            if mid == after:
+                step("rules (%s): the excluded site leaves from this node, the rest through the exit" % proto, None,
+                     "the login's internet leaves through this host: no exit to tell apart (other %s)" % other)
+            else:
+                step("rules (%s): the excluded site leaves from this node, the rest through the exit" % proto, before == mid and other == "204", other)
+            disconnect(c)
+            c.stop()
+    finally:
+        p.set_rules(saved)
 
 
 def main():
@@ -335,7 +462,6 @@ def main():
     # Domain proxy (vpnDomains): the gateway's DNS gives listed names pool
     # addresses; their connections leave through the exit site, other names
     # resolve normally and stay outside the tunnel.
-    pool = "198.18."
     if DOMAINS_GROUP:
         dom_login = "%s@%s" % (USER, DOMAINS_GROUP)
         for proto in ("openvpn", "anyconnect", "ikev2"):
@@ -349,16 +475,17 @@ def main():
             after = fakedc_nat()
             routed = c.ex("ip", "route", "get", "8.8.8.8").stdout
             step("domains (%s): listed name gets a pool address and goes through the exit site" % proto,
-                 ip is not None and fake.startswith(pool) and code == "200" and before != after, "%s %s %s" % (ip, fake, code))
+                 ip is not None and in_domain_pool(fake) and code == "200" and before != after, "%s %s %s" % (ip, fake, code))
             step("domains (%s): other names resolve normally, other traffic stays outside the tunnel" % proto,
-                 bool(other) and not other.startswith(pool) and "tun0" not in routed and "10.250." not in routed, "%s / %s" % (other, routed.strip()))
+                 bool(other) and not in_domain_pool(other) and "tun0" not in routed and "10.250." not in routed, "%s / %s" % (other, routed.strip()))
             if proto == "anyconnect":
                 sys_fake = c.ex("sh", "-c", "getent ahostsv4 speed.cloudflare.com | head -1").stdout.split()
-                step("domains (anyconnect): the client uses the gateway's DNS", bool(sys_fake) and sys_fake[0].startswith(pool), " ".join(sys_fake[:1]))
+                step("domains (anyconnect): the client uses the gateway's DNS", bool(sys_fake) and in_domain_pool(sys_fake[0]), " ".join(sys_fake[:1]))
             disconnect(c)
             c.stop()
     else:
         step("domains: vpnDomains (no E2E_DOMAINS_GROUP)", None)
+    personal_rules(p, password, info.get("logins", []))
     # Isolation: what the profile does not allow is blocked, not just left
     # out of the routes. The client routes everything into the tunnel by
     # hand: an excluded and a foreign network, another client, a service of

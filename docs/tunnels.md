@@ -53,6 +53,7 @@ Where this is heading is in [mesh.md](mesh.md).
 | the internet, no `vpnGateway` | the host's default gateway |
 | the internet, `vpnGateway: <node>` | that node's interface (the node must export `0.0.0.0/0` to us) |
 | a `vpnDomains` name (domain proxy) | the login's internet exit as above; the gateway resolves the name with `vpnDNS` through it too |
+| a name the user excluded, on an internet login ([personal rules](#personal-rules)) | the host's routes (the internet from this node), whatever the `vpnGateway` |
 
 A node that is known but unreachable keeps its interface: traffic only it
 can carry is dropped, not sent through the host's default route. Records of
@@ -173,6 +174,91 @@ their set's mark (nftables map `sessmark`), routed hosts theirs (chain
 A set is installed before any client moves to it and removed after the last
 one left. `0x76670000` alone means the host's routes (this site's own
 networks).
+
+## Personal rules
+
+What a login gets from its group (`vpnRoutes`, `vpnDomains`, `vpnGateway`),
+the user may narrow on the portal: never more networks or names, never
+another exit. Nothing is set by the operator; the panel shows a user's
+rules on the user page (*Networks*, with *Reset rules*) and the sessions
+they connected with. The design and its reasons: [user-rules.md](user-rules.md).
+
+An entry is a network (`192.168.1.0/24`), a name with its subdomains
+(`google.com`; `*.ru` for a top-level domain) or `*`, every name. A user has
+two lists:
+
+- **Not through the VPN** (portal card of that name): exclusions for every
+  login — a home network, a network behind another VPN, a site. A network
+  may be marked *has its own DNS* (below).
+- **A login's rules** (`alice`, `alice@vpn-internet`; *My logins → Rules*):
+  an entry without `!` means "only this through the VPN" — one such entry
+  makes the login a whitelist; `!entry` excludes.
+
+Both lists form one list per login in which, as in `vpnRoutes`, the most
+specific entry decides (on a tie the `!`): `10.0.0.0/8` excluded for every
+login and `10.4.0.0/16` in a login's list leave 10.4.0.0/16 through the
+VPN. Limits: 100 networks and 500 names per user. Every change is previewed
+on the portal before it is saved; errors (an exclusion over the VPN pools or
+`VPN_DOMAIN_POOL`, a whitelisted network the login does not give at all,
+rules with which a login reaches nothing, the limits) refuse the save,
+warnings (a network given only in part, an exclusion without effect, a login
+too long for AnyConnect and IKEv2) are shown on the login's row. The gateway's
+own addresses and the mesh's nodes may be excluded: clients reach them
+outside the tunnel anyway.
+
+| Rule | The client | The gateway |
+|---|---|---|
+| excluded network, split tunnel | not routed | the firewall drops it |
+| excluded network, internet login | OpenVPN: `redirect-gateway` and `route … net_gateway` per exclusion; AnyConnect and IKEv2: the complement (everything but the exclusions) as routes or traffic selectors, never widened over an exclusion | the firewall drops it |
+| whitelisted networks only | a plain split tunnel; the client keeps its own DNS | — |
+| whitelisted names | the gateway's DNS server (the first address of `VPN_DOMAIN_POOL`) | a name whose address is in the login's networks gets a pool address and leaves like the network: through the mesh, or for the internet through the login's exit (`vpnGateway`, else the nearest internet exit); a name outside them gets its real address, which the client does not route: outside the VPN; other names are resolved as usual and stay outside it |
+| excluded name, split tunnel or whitelist | its real address is not routed: outside the VPN | — |
+| excluded name, internet login | the gateway's DNS server; the packets still enter the tunnel | sends them to the internet from the node the user is connected to, not through `vpnGateway` (below) |
+| `*` with `!*.ru` | only the domain pool and the listed networks are routed | every name gets a pool address, the excluded ones their real address: outside the VPN, through the user's provider; traffic without DNS (addresses typed in, browsers with their own DNS over HTTPS) goes outside the VPN too |
+
+**Excluded names of an internet login.** The client routes by address, so
+the gateway's DNS server marks the way: it resolves an excluded name with
+this node's resolvers, answers the real addresses (HTTPS and SVCB records
+empty) and puts each into the set `bypass` (*client . address*) for the
+answer's TTL plus a minute (5 minutes at least, a day at most). A new
+connection of the client to such an address gets the conntrack mark
+`0x76690000` and the host's routes for its whole life (counter
+`bypassed`): it leaves from this node to the internet, while the rest of the
+login's internet goes through its exit. Private addresses keep the login's
+routes. Nothing leaks: traffic without DNS stays in the tunnel. The
+portal's *My logins* and the map show the addresses that bypass the exit
+now. A new profile (changed rules or groups) and the end of the session
+drop the client's elements. Names of a private network (home, another VPN)
+are excluded with the network, not as names.
+
+**DNS.** An internet login uses the gateway's DNS (`block-outside-dns` for
+OpenVPN on Windows, `IncludeAllNetworks` in the Apple profile). Both break
+another VPN's DNS for its own names, so an excluded network marked *has its
+own DNS* turns them off for that user, and the Windows script sets no VPN
+interface metric: the other VPN's client resolves its names (macOS, iOS,
+systemd-resolved, Windows NRPT); Windows may then also ask the home
+provider's resolvers.
+
+**AnyConnect and IKEv2.** The complement of scattered exclusions takes about
+24 routes per /24; with more than 200 these two protocols refuse the login
+("too many exclusions for AnyConnect and IKEv2: merge them or use
+OpenVPN"), its IKEv2 downloads too, and the portal warns on save; OpenVPN
+keeps working. An internet login with exclusions is a split tunnel of the
+complement to IKEv2 clients, with every name sent to the gateway's DNS
+server (Windows: `SplitTunneling` with the VPN interface's metric at 1;
+Apple: the empty match domain; strongSwan on Android: the exclusions as
+`excluded`). Their split routes leave out 0.0.0.0/8.
+
+**During a session.** A user's change never disconnects them: the firewall
+and the DNS server take the new rules at once (sites follow at once), routes
+when the client reconnects. The portal says *reconnect*, and for Windows
+IKEv2 and strongSwan on Android *download the profile again* (their routes
+are in the profile). The session keeps the profile its routes came with;
+the panel and the map mark sessions whose rules changed since. Journal:
+`rules.changed` (by the user), `rules.reset` (by an administrator).
+Rules saved earlier never stop a login when its groups change: entries that
+no longer apply are shown with a note. The emergency administrator has no
+rules.
 
 ## Transit traffic
 
@@ -334,13 +420,16 @@ traffic, colour = state, label = round trip and loss). Drag nodes to place
 them; the places are saved on this node. Click a node for the path to it
 (highlighted on the map), what it offers and what that means here, its
 links; a link for its round trip, loss and traffic over the last hour.
-*Show networks* (on by default) draws the networks the nodes offer (the
-internet is the exit badge), tied to their nodes: solid when this node uses
-that node for it, dashed for a backup, dotted when it is not used here
-(this node's own routes). A network offered by several nodes
-is drawn once, between them. Click a network for the way to it and who
-offers it. *Show users* adds the VPN users of every node, asked from
-each node over the mesh (a node that does not answer is named). Both
+*Show networks* (on by default) lists the networks a node offers as rows of
+its card (the internet is the exit badge), with the role there in short: in
+use, backup, down, not used (this node's own routes). A network offered by
+several nodes is a row of each of them; hovering one lights it in every
+card. Click a network for the way to it and who offers it. *Show users*
+adds the VPN users of every node, asked from each node over the mesh (a
+node that does not answer is named); a user with [personal
+rules](#personal-rules) gets a mark (amber: the session's routes are of
+earlier rules), and their panel shows the rules and an internet login's
+reach as "internet less …". Both
 toggles are remembered in the browser. Click a user for their routes, as
 the node they are connected to decides them: per network they may reach,
 the exit in use and the backups, with the path through the mesh

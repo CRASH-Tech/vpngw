@@ -14,6 +14,7 @@ git history).
 | 7 | Admin panel | done | live sessions (SSE), users, traffic history, journal + CSV, routes, status, settings, configs |
 | 8 | Polishing | done | brute-force protection, security headers, metrics, README, Authentik guide, manual checklist |
 
+| — | Personal rules ([user-rules.md](user-rules.md)) | done | users narrow their logins on the portal: networks and sites outside the VPN for every login, whitelists per login, the most specific entry (`vpnRoutes` too); every protocol (OpenVPN `net_gateway`, the complement for AnyConnect and IKEv2), the DNS server's name decisions, excluded names of a full tunnel around the exit (`bypass`); portal, panel and map pages; e2e |
 | — | Tunnels to remote sites | done | mesh node (`internal/mesh`); peers in the panel or env; peer subnets for all clients; `vpnGateway` = peer for internet; tested with a local site and a real remote site |
 | — | Mesh, stage 5 ([mesh.md](mesh.md)) | done | *Mesh* page: live map (nodes, links, sessions, traffic, RTT, loss), node and link panels, path highlighting, one hour of link history, networks offered by the nodes, users of every node, their paths and traffic per exit, trace (a client and a destination → access, network, rule, exit, backups, path, and what the exit does with it); mesh RPC (routed control messages) to ask other nodes |
 | — | Mesh, stage 4 ([mesh.md](mesh.md)) | done | join strings: one-time invitations (*Tunnels → Join*, `vpngw invite`), joining in the Noise handshake (name, key, overlay address checked; the PSK derived from the two keys), `TUNNEL_JOIN`, `vpngw join`; invitations listed and revocable, joins in the journal |
@@ -34,7 +35,9 @@ git history).
   manual route on the client), traffic counters and admin disconnect, wrong
   password, session limit, password reissue, brute-force block, no secrets in
   logs, tunnels: peer subnets per profile, internet via the host or via a
-  site (`vpnGateway`). A local tunnels-only vpngw (`test/e2e/fakedc.sh`) plays a
+  site (`vpnGateway`); users' own rules (a whitelist login, a home network
+  and a VPN network excluded from a full tunnel, an excluded site reached
+  around the exit). A local tunnels-only vpngw (`test/e2e/fakedc.sh`) plays a
   remote site with 10.4.0.0/16 and an internet exit; optionally a real site
   (`E2E_REMOTE_TARGET`).
 - `make e2e-sites`: three tunnels-only nodes in containers — links with
