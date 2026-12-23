@@ -301,7 +301,7 @@ func (s *Server) exitView(l *meLogin) {
 		return
 	}
 	if l.Exit == "" {
-		l.Exit = s.Cfg.NodeName()
+		l.Exit = s.Cfg.SiteName()
 	}
 	if s.NodeCountry != nil {
 		l.ExitCC = s.NodeCountry(l.Exit)
