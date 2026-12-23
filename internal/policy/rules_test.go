@@ -265,3 +265,13 @@ func TestRulesNoEffect(t *testing.T) {
 		t.Fatalf("notes: %+v", notes)
 	}
 }
+
+func TestAnyConnectRoutes(t *testing.T) {
+	got := strs(AnyConnectRoutes(Subtract(pfx("0.0.0.0/0"), pfx("10.202.0.0/24"))))
+	if got[0] != "1.0.0.0/8" || strings.HasPrefix(strings.Join(got, " "), "0.") {
+		t.Fatalf("routes: %v", got)
+	}
+	if got := AnyConnectRoutes(pfx("0.0.0.0/0")); strs(got)[0] != "0.0.0.0/0" {
+		t.Fatal("a full tunnel stays")
+	}
+}

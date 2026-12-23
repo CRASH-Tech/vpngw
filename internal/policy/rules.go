@@ -210,6 +210,9 @@ func (r Rules) CheckReserved(reserved []netip.Prefix) []Note {
 		}
 		if hit := Intersect([]netip.Prefix{e.net}, reserved); len(hit) > 0 {
 			n.Error, n.Entry = true, s
+			if n.All {
+				n.Entry = e.net.String()
+			}
 			n.Text = fmt.Sprintf("%s takes in %s, which the VPN itself needs", e.net, hit[0])
 			notes = append(notes, n)
 		}

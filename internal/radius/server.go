@@ -288,10 +288,11 @@ func (s *Server) addSessionAttrs(resp *radius.Packet, sess *core.Session, proto 
 			_ = rfc2865.FramedIPNetmask_Set(resp, net.IP(mask))
 		}
 		// Routes travel as Framed-Route attributes of one RADIUS packet
-		// (4096 bytes); keep them within 3000.
-		routes, widened := policy.WidenTo(prof.Routes(), config.AnyConnectRouteLimit, 3000)
-		if widened {
-			slog.Warn("AnyConnect route limit exceeded, routes widened", "profile", prof.ID, "routes", len(prof.Routes()), "limit", len(routes))
+		// (4096 bytes); keep them within 3000, never over the networks the
+		// user excluded.
+		routes, widened, ok := policy.Fit(policy.AnyConnectRoutes(prof.Routes()), config.AnyConnectRouteLimit, 3000, prof.Keep)
+		if widened || !ok {
+			slog.Warn("AnyConnect route limit exceeded, routes widened", "profile", prof.ID, "routes", len(prof.Routes()), "limit", len(routes), "fit", ok)
 		}
 		for _, rt := range routes {
 			_ = rfc2865.FramedRoute_AddString(resp, rt.String())
