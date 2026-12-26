@@ -219,6 +219,7 @@ func (a *Admin) meshNodes() []apiNode {
 		nodes = []mesh.NodeStatus{self}
 	}
 	out := make([]apiNode, 0, len(nodes))
+	both := tunnels.NewLinkCheck(nodes)
 	for _, s := range nodes {
 		n := apiNode{Name: s.Name, Key: s.Key, Iface: s.Iface, MTU: s.MTU, Version: s.Version, Self: s.Self, Neighbor: s.Neighbor,
 			Reachable: s.Reachable, Hops: s.Hops, Cost: s.Cost, Via: s.Via, Path: orEmpty(s.Path), Exports: exports[s.Key], Exit: s.Exit,
@@ -241,7 +242,11 @@ func (a *Admin) meshNodes() []apiNode {
 			n.Addr = s.Addr.String()
 		}
 		for _, l := range s.Links {
-			n.Links = append(n.Links, apiNodeLink{Name: l.Name, Key: l.Key, State: l.State, RTT: float64(l.RTT.Microseconds()) / 1000, Loss: l.Loss, MTU: l.MTU})
+			nl := apiNodeLink{Name: l.Name, Key: l.Key, State: l.State, RTT: float64(l.RTT.Microseconds()) / 1000, Loss: l.Loss, MTU: l.MTU}
+			if !s.Self && !both.Up(s.Key, l.Key) { // the other end no longer lists it (this node's record is old)
+				nl = apiNodeLink{Name: l.Name, Key: l.Key, State: mesh.StateDown}
+			}
+			n.Links = append(n.Links, nl)
 		}
 		out = append(out, n)
 	}

@@ -237,6 +237,7 @@ func (m *Manager) Map() MeshMap {
 		}
 		mm.Links = append(mm.Links, l)
 	}
+	both := NewLinkCheck(nodes)
 	reported := map[string]mesh.NodeLink{}
 	rates := map[string][3]float64{} // both, A to B, B to A
 	for _, s := range nodes {
@@ -274,9 +275,40 @@ func (m *Manager) Map() MeshMap {
 			l.State = mesh.StateUp
 		}
 		l.Rate, l.AB, l.BA = rates[id][0], rates[id][1], rates[id][2]
+		if !both.Up(a, b) {
+			l = MapLink{A: a, B: b, State: mesh.StateDown}
+		}
 		mm.Links = append(mm.Links, l)
 	}
 	return mm
+}
+
+// LinkCheck tells whether a link between two other nodes is up. A record
+// lists the links that are up, and a link counts as up when both ends list
+// it, as routing has it (mesh.shortestPaths): a node that went away keeps
+// its last record, which still lists its links, while the other ends
+// already left them out. Without a record of an end the other's report
+// stands.
+type LinkCheck struct {
+	announces map[string]bool // from|to
+	recorded  map[string]bool
+}
+
+// NewLinkCheck reads the links of the nodes' records.
+func NewLinkCheck(nodes []mesh.NodeStatus) LinkCheck {
+	c := LinkCheck{announces: map[string]bool{}, recorded: map[string]bool{}}
+	for _, s := range nodes {
+		c.recorded[s.Key] = s.Self || !s.Updated.IsZero()
+		for _, nl := range s.Links {
+			c.announces[s.Key+"|"+nl.Key] = true
+		}
+	}
+	return c
+}
+
+// Up reports whether neither end of the link a–b denies it.
+func (c LinkCheck) Up(a, b string) bool {
+	return (c.announces[a+"|"+b] || !c.recorded[a]) && (c.announces[b+"|"+a] || !c.recorded[b])
 }
 
 // exportRole says what node s's export p means for this node.

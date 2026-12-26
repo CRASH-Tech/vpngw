@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"strings"
 	"testing"
 	"time"
 
@@ -76,6 +77,24 @@ func TestMeshMap(t *testing.T) {
 	if l, ok := links[a+b]; !ok || len(mm.Links) != 2 || l.RTT == 0 {
 		t.Fatalf("links %+v", mm.Links)
 	}
+	// A node that went away keeps its last record, links and all; the
+	// other end no longer lists the link: down, as routing has it.
+	m.nodes = func() []mesh.NodeStatus {
+		return []mesh.NodeStatus{
+			{Name: "vpn", Key: self, Self: true, Reachable: true},
+			{Name: "SITE1", Key: k1, Reachable: true, Updated: upd, Links: []mesh.NodeLink{{Key: k3, State: "up"}}},
+			{Name: "GONE", Key: k2, Updated: upd.Add(-time.Hour), Links: []mesh.NodeLink{{Key: k1, State: "up", RTT: 20 * time.Millisecond}, {Key: k3, State: "up"}}},
+			{Name: "SITE3", Key: k3, Reachable: true, Updated: upd, Links: []mesh.NodeLink{{Key: k1, State: "up"}}},
+		}
+	}
+	states := map[string]string{}
+	for _, l := range m.Map().Links {
+		states[l.A+l.B] = l.State
+	}
+	gone1, gone3, live := a+b, strings.Join(sortedPair(k2, k3), ""), strings.Join(sortedPair(k1, k3), "")
+	if states[gone1] != "down" || states[gone3] != "down" || states[live] != "up" {
+		t.Fatalf("a node gone: %v", states)
+	}
 	// Throughput from the counters of successive records.
 	m.nodes = func() []mesh.NodeStatus {
 		ns := []mesh.NodeStatus{{Name: "vpn", Key: self, Self: true, Reachable: true}}
@@ -113,7 +132,9 @@ func TestMeshMapDetails(t *testing.T) {
 				Links: []mesh.NodeLink{{Key: self, State: "up", Seen: "10.0.0.5"}, {Key: self, Seen: "81.198.1.1"},
 					{Key: k2, State: "up", Rx: rx, Tx: tx, Seen: "site2.example.net"}},
 				Sources: mesh.Sources{Routed: []netip.Prefix{pfx("10.240.0.0/20")}}},
-			{Name: "SITE2", Key: k2, Reachable: true, Updated: at, Public: []string{"udp://site2.example.net:444"}},
+			// SITE2 lists the link too (a link is up when both ends do), its counters the other way round.
+			{Name: "SITE2", Key: k2, Reachable: true, Updated: at, Public: []string{"udp://site2.example.net:444"},
+				Links: []mesh.NodeLink{{Key: k1, State: "up", Rx: tx, Tx: rx}}},
 		}
 	}
 	m.nodes = func() []mesh.NodeStatus { return nodes(1000, 2000, upd) }
@@ -149,4 +170,9 @@ func TestMeshMapDetails(t *testing.T) {
 			t.Errorf("SITE1→SITE2 %v B/s, SITE2→SITE1 %v B/s", fromSite1, toSite1)
 		}
 	}
+}
+
+func sortedPair(a, b string) []string {
+	a, b = linkID(a, b)
+	return []string{a, b}
 }
