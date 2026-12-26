@@ -26,7 +26,10 @@ type User struct {
 	VPNClaim string // raw JSON of the routes claim
 	// Rules: the user's own rules (JSON of policy.Rules), written only by
 	// SetUserRules: SaveUser leaves them alone.
-	Rules            string
+	Rules string
+	// PwPermanent: the password never ends and is not checked with the IdP
+	// (an admin's choice); written only by SetPasswordPermanent.
+	PwPermanent      bool
 	IsAdmin          bool
 	RefreshToken     []byte // encrypted
 	OIDCSID          string
@@ -53,17 +56,17 @@ func (u *User) HasPassword() bool { return u.Status == StatusActive && u.PwHash 
 
 const userCols = `id, sub, username, email, name, groups_json, vpn_claim, is_admin, refresh_token, oidc_sid,
 	session_created_at, pw_hash, nt_hash, pw_issued_at, tls_key_serial, status, last_check_at, last_check_ok_at,
-	last_check_error, idp_fail_since, last_login_at, auth_time, created_at, updated_at, pw_seed, session_expires_at, rules`
+	last_check_error, idp_fail_since, last_login_at, auth_time, created_at, updated_at, pw_seed, session_expires_at, rules, pw_permanent`
 
 type scanner interface{ Scan(...any) error }
 
 func scanUser(r scanner) (*User, error) {
 	var u User
 	var groups string
-	var isAdmin int
+	var isAdmin, permanent int
 	var sca, pia, lca, lco, ifs, lla, at, ca, ua, sea int64
 	err := r.Scan(&u.ID, &u.Sub, &u.Username, &u.Email, &u.Name, &groups, &u.VPNClaim, &isAdmin, &u.RefreshToken, &u.OIDCSID,
-		&sca, &u.PwHash, &u.NTHash, &pia, &u.TLSKeySerial, &u.Status, &lca, &lco, &u.LastCheckError, &ifs, &lla, &at, &ca, &ua, &u.PwSeed, &sea, &u.Rules)
+		&sca, &u.PwHash, &u.NTHash, &pia, &u.TLSKeySerial, &u.Status, &lca, &lco, &u.LastCheckError, &ifs, &lla, &at, &ca, &ua, &u.PwSeed, &sea, &u.Rules, &permanent)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -72,6 +75,7 @@ func scanUser(r scanner) (*User, error) {
 	}
 	_ = json.Unmarshal([]byte(groups), &u.Groups)
 	u.IsAdmin = isAdmin != 0
+	u.PwPermanent = permanent != 0
 	u.SessionCreatedAt, u.PwIssuedAt, u.LastCheckAt, u.LastCheckOKAt = tm(sca), tm(pia), tm(lca), tm(lco)
 	u.IdPFailSince, u.LastLoginAt, u.AuthTime, u.CreatedAt, u.UpdatedAt = tm(ifs), tm(lla), tm(at), tm(ca), tm(ua)
 	u.SessionExpiresAt = tm(sea)
@@ -175,6 +179,18 @@ func (s *Store) SaveUser(u *User) error {
 // SetUserRules saves a user's own rules ("" removes them).
 func (s *Store) SetUserRules(id int64, rules string) error {
 	res, err := s.db.Exec(`UPDATE users SET rules=?, updated_at=? WHERE id=?`, rules, now(), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// SetPasswordPermanent makes the user's VPN password permanent or not.
+func (s *Store) SetPasswordPermanent(id int64, on bool) error {
+	res, err := s.db.Exec(`UPDATE users SET pw_permanent=?, updated_at=? WHERE id=?`, b2i(on), now(), id)
 	if err != nil {
 		return err
 	}

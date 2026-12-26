@@ -568,3 +568,83 @@ func TestPasswordLifetime(t *testing.T) {
 		t.Fatal("a user the IdP refuses must lose the password and the sessions")
 	}
 }
+
+func TestPermanentPassword(t *testing.T) {
+	e := testutil.NewEnv(t, map[string]string{"PASSWORD_LIFETIME": "2d"})
+	u, pw := e.Login(t)
+	if err := e.Core.SetPasswordPermanent(u.ID, true, "alice", ""); err == nil {
+		t.Fatal("a user who is not an admin must not get a permanent password")
+	}
+	u.IsAdmin = true
+	_ = e.Store.SaveUser(u)
+	if err := e.Core.SetPasswordPermanent(u.ID, true, "alice", ""); err != nil {
+		t.Fatal(err)
+	}
+	// The same password, past its lifetime, the IdP session and the IdP checks.
+	u2, _ := e.Store.UserByID(u.ID)
+	u2.PwIssuedAt = time.Now().Add(-90 * 24 * time.Hour)
+	u2.LastCheckOKAt = time.Now().Add(-60 * 24 * time.Hour)
+	_ = e.Store.SaveUser(u2)
+	if !u2.PwPermanent || !e.Core.PasswordExpires(u2).IsZero() {
+		t.Fatalf("permanent %v, expires %v", u2.PwPermanent, e.Core.PasswordExpires(u2))
+	}
+	if n := e.Core.ExpirePasswords(time.Now()); n != 0 {
+		t.Fatal("a permanent password must not expire")
+	}
+	e.IdP.Set("invalid_grant", nil)
+	e.Core.RevalidateNow()
+	e.Core.RevalidateUser(context.Background(), u.ID)
+	connect(t, e, config.OpenVPN, "alice@vpn-dc1", pw)
+	lc, err := e.Core.OIDC.VerifyLogoutToken(context.Background(), e.IdP.LogoutToken("sid-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.Core.BackchannelLogout(lc)
+	if u3, _ := e.Store.UserByID(u.ID); !u3.HasPassword() || len(e.Core.Sessions()) != 1 {
+		t.Fatal("a permanent password must outlive the IdP refusing the session and logging out")
+	}
+	// A new password stays permanent.
+	pw2, err := e.Core.ReissuePassword(u.ID, "alice", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u4, _ := e.Store.UserByID(u.ID); !u4.PwPermanent {
+		t.Fatal("a reissued password must stay permanent")
+	}
+	connect(t, e, config.OpenVPN, "alice@vpn-dc1", pw2)
+	// Another admin's revoke ends it; the next one is a usual password.
+	if err := e.Core.RevokeUser(u.ID, "by admin", "bob"); err != nil {
+		t.Fatal(err)
+	}
+	if u5, _ := e.Store.UserByID(u.ID); u5.HasPassword() || u5.PwPermanent || len(e.Core.Sessions()) != 0 {
+		t.Fatal("revoke must end a permanent password and the flag")
+	}
+	e.IdP.Set("ok", nil)
+	res, err := e.Core.PortalLogin(e.IdP.Identity(), "")
+	if err != nil || res.NewPassword == "" {
+		t.Fatalf("relogin: %v", err)
+	}
+	if u6, _ := e.Store.UserByID(u.ID); u6.PwPermanent || e.Core.PasswordExpires(u6).IsZero() {
+		t.Fatal("the password after a revoke must be a usual one")
+	}
+}
+
+func TestPermanentPasswordOff(t *testing.T) {
+	e := testutil.NewEnv(t, map[string]string{"PASSWORD_LIFETIME": "2d"})
+	u, _ := e.Login(t)
+	u.IsAdmin = true
+	_ = e.Store.SaveUser(u)
+	if err := e.Core.SetPasswordPermanent(u.ID, true, "alice", ""); err != nil {
+		t.Fatal(err)
+	}
+	u2, _ := e.Store.UserByID(u.ID)
+	u2.PwIssuedAt = time.Now().Add(-3 * 24 * time.Hour)
+	_ = e.Store.SaveUser(u2)
+	if err := e.Core.SetPasswordPermanent(u.ID, false, "alice", ""); err != nil {
+		t.Fatal(err)
+	}
+	// Temporary again, it ends with the usual lifetime from its issue.
+	if n := e.Core.ExpirePasswords(time.Now()); n != 1 {
+		t.Fatalf("expired %d, want the old password to end", n)
+	}
+}

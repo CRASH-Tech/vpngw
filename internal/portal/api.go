@@ -26,6 +26,7 @@ func (s *Server) registerAPI() {
 	m.HandleFunc("GET /api/me", s.userAPI(s.apiMe))
 	m.HandleFunc("GET /api/me/password", s.userAPI(s.apiPassword))
 	m.HandleFunc("POST /api/me/password", s.userAPI(s.apiReissue))
+	m.HandleFunc("PUT /api/me/password", s.userAPI(s.apiPasswordPermanent))
 	m.HandleFunc("POST /api/me/sessions/{ip}/disconnect", s.userAPI(s.apiDisconnect))
 	m.HandleFunc("GET /api/me/rules", s.userAPI(s.apiRules))
 	m.HandleFunc("PUT /api/me/rules", s.userAPI(s.apiSaveRules))
@@ -122,6 +123,10 @@ type mePassword struct {
 	LastOK      time.Time `json:"last_ok,omitzero"`
 	LastError   string    `json:"last_error,omitempty"`
 	NextCheck   time.Time `json:"next_check,omitzero"`
+	// Permanent: never ends, not checked with the IdP (admins only);
+	// TemporaryEnds is when it would end if it stopped being permanent.
+	Permanent     bool      `json:"permanent,omitempty"`
+	TemporaryEnds time.Time `json:"temporary_ends,omitzero"`
 }
 
 type meEndpoint struct {
@@ -246,7 +251,10 @@ func (s *Server) me(sess *Session) Me {
 			d.Groups = []string{}
 		}
 		pw := &mePassword{Active: u.HasPassword(), Issued: u.PwIssuedAt, Expires: s.Core.PasswordExpires(u), SessionEnds: u.SessionExpiresAt, LastOK: u.LastCheckOKAt, LastError: u.LastCheckError}
-		if !u.LastCheckAt.IsZero() {
+		if u.PwPermanent {
+			pw.Permanent, pw.TemporaryEnds = true, s.Core.TemporaryEnds(u)
+			pw.SessionEnds, pw.LastError = time.Time{}, ""
+		} else if !u.LastCheckAt.IsZero() {
 			pw.NextCheck = u.LastCheckAt.Add(config.RevalidateInterval)
 		}
 		d.Password = pw
@@ -498,6 +506,32 @@ func (s *Server) apiReissue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"message": "A new VPN password is issued. Your VPN sessions were disconnected; download fresh OpenVPN profiles."})
+}
+
+// apiPasswordPermanent makes an admin's current password permanent or
+// temporary again ({"permanent": bool}); the password stays the same.
+func (s *Server) apiPasswordPermanent(w http.ResponseWriter, r *http.Request) {
+	sess := s.CurrentSession(r)
+	if sess.Emergency {
+		jsonError(w, http.StatusBadRequest, "the local administrator's password is set with EMERGENCY_PASS")
+		return
+	}
+	var req struct {
+		Permanent bool `json:"permanent"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&req); err != nil {
+		jsonError(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	if err := s.Core.SetPasswordPermanent(sess.User.ID, req.Permanent, sess.Username, ClientIP(r)); err != nil {
+		jsonError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	msg := "The password is permanent."
+	if !req.Permanent {
+		msg = "The password is temporary again."
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"message": msg})
 }
 
 func (s *Server) apiDisconnect(w http.ResponseWriter, r *http.Request) {

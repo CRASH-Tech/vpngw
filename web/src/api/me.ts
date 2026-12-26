@@ -51,7 +51,7 @@ export interface Me {
   emergency?: boolean
   admin: boolean
   groups: string[]
-  password?: { active: boolean; issued?: string; expires?: string; session_ends?: string; last_ok?: string; last_error?: string; next_check?: string }
+  password?: { active: boolean; issued?: string; expires?: string; session_ends?: string; last_ok?: string; last_error?: string; next_check?: string; permanent?: boolean; temporary_ends?: string }
   self_signed?: boolean
   routes_widened?: boolean
   no_routes?: boolean
@@ -74,6 +74,7 @@ export const me = {
   get: () => api.get<Me>('/api/me'),
   password: () => api.get<{ password: string }>('/api/me/password'),
   reissue: () => api.post<{ message: string }>('/api/me/password'),
+  setPermanent: (permanent: boolean) => api.put<{ message: string }>('/api/me/password', { permanent }),
   rules: () => api.get<MeRules>('/api/me/rules'),
   previewRules: (r: Rules) => api.post<MeRules>('/api/me/rules/preview', r),
   saveRules: (r: Rules) => api.put<MeRules>('/api/me/rules', r),

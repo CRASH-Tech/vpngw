@@ -131,6 +131,7 @@ const left = (t?: string) => (t ? duration(Date.parse(t) - Date.now()) : '')
         <StateChip :state="u.status === 'active' ? '' : u.status === 'revoked' ? 'bad' : 'warn'">{{ u.status === 'active' ? 'password' : u.status === 'none' ? 'no password' : u.status }}</StateChip>
         <StateChip v-if="hasRules">own rules</StateChip>
         <StateChip v-if="u.admin">admin</StateChip>
+        <StateChip v-if="u.permanent" state="warn" title="The password never ends and is not checked with the IdP">permanent</StateChip>
         <StateChip v-if="u.blocked_until" state="bad">blocked</StateChip>
         <StateChip v-if="u.idp_fail_since" state="warn">IdP failing</StateChip>
         <StateChip v-if="problems" state="warn">{{ problems }} with problems</StateChip>
@@ -177,7 +178,7 @@ const left = (t?: string) => (t ? duration(Date.parse(t) - Date.now()) : '')
       <div>
         <dt class="text-xs text-slate-500">Password</dt>
         <dd :title="pwEnd?.byIdP ? `Issued ${utc(u.password_issued)}; ends with the IdP session` : `Issued ${utc(u.password_issued)}`">
-          {{ u.status !== 'active' ? '—' : pwEnd ? `${left(new Date(pwEnd.at).toISOString())} left` : u.password_issued ? when(u.password_issued) : '—' }}
+          {{ u.status !== 'active' ? '—' : u.permanent ? 'permanent' : pwEnd ? `${left(new Date(pwEnd.at).toISOString())} left` : u.password_issued ? when(u.password_issued) : '—' }}
         </dd>
       </div>
       <div>

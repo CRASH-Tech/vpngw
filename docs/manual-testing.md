@@ -34,6 +34,7 @@ Run before a release with real clients. Use a test user with two groups
 - [ ] Deactivate the user in the IdP: sessions end within 6 minutes (checked every 5).
 - [ ] Delete the user in the IdP: the same.
 - [ ] `PASSWORD_LIFETIME=10m`: the password and its sessions end after 10 minutes (journal `password.expired`); the portal's *New* gives a fresh one.
+- [ ] An admin ticks *Permanent* on the portal: the password stays the same, connects past `PASSWORD_LIFETIME`, after an IdP logout and with the user deactivated in the IdP (journal `password.permanent`); another admin's *Disconnect* in the panel ends it, and the next sign-in gives a usual password.
 - [ ] Remove the user from the split-tunnel group: that session ends, the full-tunnel one stays.
 - [ ] Add a network to the group: firewall allows it at once, portal asks to reconnect.
 - [ ] Stop the IdP (or block its address): sessions survive 15 minutes, then end; emergency admin still connects.

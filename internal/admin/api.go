@@ -257,7 +257,7 @@ func (a *Admin) summary(ctx context.Context) Summary {
 		if users, err := a.Store.UsersWithPassword(); err == nil {
 			life, short := a.Cfg.Dur("PASSWORD_LIFETIME"), 0
 			for _, u := range users {
-				if !u.SessionExpiresAt.IsZero() && !u.LastLoginAt.IsZero() && u.SessionExpiresAt.Sub(u.LastLoginAt) < life-time.Hour {
+				if !u.PwPermanent && !u.SessionExpiresAt.IsZero() && !u.LastLoginAt.IsZero() && u.SessionExpiresAt.Sub(u.LastLoginAt) < life-time.Hour {
 					short++
 				}
 			}

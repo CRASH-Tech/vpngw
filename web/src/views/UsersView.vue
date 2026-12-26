@@ -83,6 +83,7 @@ const revalidate = () => act(null, () => access.revalidate())
             <td>
               <RouterLink :to="{ name: 'user', params: { name: u.name } }" class="font-medium hover:underline">{{ u.name }}</RouterLink>
               <span v-if="u.admin" class="chip ml-1">admin</span>
+              <StateChip v-if="u.permanent" state="warn" class="ml-1" title="The password never ends and is not checked with the IdP">permanent</StateChip>
               <StateChip v-if="statusText(u)" :state="u.status === 'revoked' ? 'bad' : 'warn'" class="ml-1">{{ statusText(u) }}</StateChip>
               <StateChip v-if="u.blocked_until" state="bad" class="ml-1" :title="`VPN sign-in blocked until ${utc(u.blocked_until)} after wrong passwords`">blocked</StateChip>
               <p class="text-xs text-slate-500">{{ u.email }}</p>
@@ -115,6 +116,7 @@ const revalidate = () => act(null, () => access.revalidate())
         <p class="flex items-center gap-1.5 font-medium">
           <span v-if="u.sessions" class="h-2 w-2 rounded-full bg-emerald-500" aria-label="online" />{{ u.name }}
           <StateChip v-if="statusText(u)" :state="u.status === 'revoked' ? 'bad' : 'warn'">{{ statusText(u) }}</StateChip>
+          <StateChip v-if="u.permanent" state="warn">permanent</StateChip>
           <StateChip v-if="u.blocked_until" state="bad">blocked</StateChip>
         </p>
         <p class="text-xs text-slate-500">{{ u.email }}</p>

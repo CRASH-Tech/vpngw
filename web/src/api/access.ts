@@ -118,6 +118,7 @@ export interface User {
   email?: string
   full_name?: string
   admin?: boolean
+  permanent?: boolean // the password never ends and is not checked with the IdP
   status: 'active' | 'revoked' | 'expired' | 'none'
   groups: string[]
   last_check?: string

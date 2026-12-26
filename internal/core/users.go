@@ -179,12 +179,65 @@ func (c *Core) ReissuePassword(userID int64, actor, ip string) (string, error) {
 }
 
 // PasswordExpires is when the user's VPN password ends (PASSWORD_LIFETIME
-// after it was issued, the same for every user); zero without a password.
+// after it was issued, the same for every user); zero without a password
+// and for a permanent one.
 func (c *Core) PasswordExpires(u *store.User) time.Time {
+	if u.PwPermanent {
+		return time.Time{}
+	}
+	return c.lifetimeEnd(u)
+}
+
+// lifetimeEnd is PASSWORD_LIFETIME after the password was issued, permanent
+// or not; zero without a password.
+func (c *Core) lifetimeEnd(u *store.User) time.Time {
 	if !u.HasPassword() || u.PwIssuedAt.IsZero() {
 		return time.Time{}
 	}
 	return u.PwIssuedAt.Add(c.Cfg.Dur("PASSWORD_LIFETIME"))
+}
+
+// TemporaryEnds is when the password would end if it stopped being
+// permanent (now when it is older than PASSWORD_LIFETIME).
+func (c *Core) TemporaryEnds(u *store.User) time.Time { return c.lifetimeEnd(u) }
+
+// SetPasswordPermanent makes an admin's current VPN password permanent (it
+// stays the same: no reissue) or temporary again. A permanent password
+// never ends and is not checked with the IdP: it lives until another admin
+// revokes it, or the user turns it off or takes a new one (which stays
+// permanent). Turned off, it ends PASSWORD_LIFETIME after it was issued,
+// and is checked with the IdP again at once.
+func (c *Core) SetPasswordPermanent(userID int64, on bool, actor, ip string) error {
+	u, err := c.Store.UserByID(userID)
+	if err != nil {
+		return err
+	}
+	if on == u.PwPermanent {
+		return nil
+	}
+	if on {
+		if !u.IsAdmin {
+			return fmt.Errorf("only administrators can have a permanent password")
+		}
+		if !u.HasPassword() {
+			return fmt.Errorf("no active VPN password")
+		}
+	}
+	if err := c.Store.SetPasswordPermanent(u.ID, on); err != nil {
+		return err
+	}
+	if on {
+		// No IdP checks from now on: forget a failing one.
+		u.IdPFailSince, u.LastCheckError = time.Time{}, ""
+		if err := c.Store.SaveUser(u); err != nil {
+			return err
+		}
+		c.Audit("info", "password.permanent", actor, u.Username, "", ip, "VPN password made permanent: no lifetime, no IdP checks")
+		return nil
+	}
+	c.Audit("info", "password.temporary", actor, u.Username, "", ip, "VPN password made temporary: ends "+c.lifetimeEnd(u).UTC().Format("2006-01-02 15:04 UTC")+", checked with the IdP")
+	go c.RevalidateUser(context.Background(), u.ID)
+	return nil
 }
 
 // expirePassword ends a password that outlived PASSWORD_LIFETIME and its
@@ -224,6 +277,12 @@ func (c *Core) RevokeUser(userID int64, reason, actor string) error {
 	u.RefreshToken = nil
 	if err := c.Store.SaveUser(u); err != nil {
 		return err
+	}
+	if u.PwPermanent {
+		// The next password, from the next portal sign-in, is a usual one.
+		if err := c.Store.SetPasswordPermanent(u.ID, false); err != nil {
+			return err
+		}
 	}
 	_ = c.Store.DeleteUserWebSessions(u.ID)
 	c.Audit("warn", "user.revoked", actor, u.Username, "", "", fmt.Sprintf("access revoked: %s; %d session(s) terminated", reason, n))

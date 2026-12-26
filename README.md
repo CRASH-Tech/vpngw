@@ -15,6 +15,9 @@ application generates it, starts the servers and reloads them.
   from the IdP session, shown on the portal, valid for `PASSWORD_LIFETIME`
   (30 days, the same for every user). It ends sooner, with the user's
   sessions, when the IdP blocks or removes the user (checked every 5 minutes).
+  An admin can make their own password permanent (*Permanent* on the
+  portal): the same password, no lifetime and no IdP checks; it ends only
+  when another admin disconnects them in the panel (*Disconnect* revokes it).
 - Logins `user@group` choose the network: routes (`vpnRoutes`), exclusions
   (`!cidr`, the most specific entry decides), DNS and an optional egress
   tunnel (`vpnGateway`) per group. The plain login `user` gets the networks

@@ -288,8 +288,9 @@ type APIUser struct {
 	Email          string    `json:"email,omitempty"`
 	FullName       string    `json:"full_name,omitempty"`
 	Admin          bool      `json:"admin,omitempty"`
-	Status         string    `json:"status"` // active, revoked, expired, or none (no password yet)
-	Groups         []string  `json:"groups"` // VPN groups
+	Permanent      bool      `json:"permanent,omitempty"` // the password never ends, no IdP checks
+	Status         string    `json:"status"`              // active, revoked, expired, or none (no password yet)
+	Groups         []string  `json:"groups"`              // VPN groups
 	LastCheck      time.Time `json:"last_check,omitzero"`
 	LastCheckOK    time.Time `json:"last_check_ok,omitzero"`
 	LastCheckError string    `json:"last_check_error,omitempty"`
@@ -312,7 +313,7 @@ func (a *Admin) apiUserOf(u *store.User) APIUser {
 	if groups == nil {
 		groups = []string{}
 	}
-	out := APIUser{Name: u.Username, Email: u.Email, FullName: u.Name, Admin: u.IsAdmin, Status: status, Groups: groups,
+	out := APIUser{Name: u.Username, Email: u.Email, FullName: u.Name, Admin: u.IsAdmin, Permanent: u.PwPermanent && u.HasPassword(), Status: status, Groups: groups,
 		LastCheck: u.LastCheckAt, LastCheckOK: u.LastCheckOKAt, LastCheckError: u.LastCheckError, IdPFailSince: u.IdPFailSince,
 		LastLogin: u.LastLoginAt}
 	for _, b := range a.Core.UserBlocks(u.Username) {
@@ -479,6 +480,9 @@ func (a *Admin) apiUser(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	out := APIUserDetail{APIUser: a.apiUserOf(u), Sub: u.Sub, PwIssued: u.PwIssuedAt, PwExpires: a.Core.PasswordExpires(u), SessionEnds: u.SessionExpiresAt,
 		IdPGroups: u.Groups, Logins: []APILogin{}, Live: []LiveSession{}, Claim: core.ClaimJSON(u.VPNClaim), RuleNotes: []policy.Note{}, Blocks: []fwBlock{}}
+	if out.Permanent {
+		out.SessionEnds = time.Time{} // the password does not end with it
+	}
 	for _, b := range a.Core.UserBlocks(u.Username) {
 		out.Blocks = append(out.Blocks, blockView(b.Key, b.Block))
 	}
@@ -733,7 +737,7 @@ func (a *Admin) userProblems() []Problem {
 		return nil
 	}
 	for _, u := range users {
-		if !u.IdPFailSince.IsZero() {
+		if !u.IdPFailSince.IsZero() && !u.PwPermanent {
 			detail := "since " + u.IdPFailSince.UTC().Format("2006-01-02 15:04 UTC")
 			if u.LastCheckError != "" {
 				detail += ": " + u.LastCheckError

@@ -185,6 +185,9 @@ var migrations = []string{
 	ALTER TABLE tunnel_peers DROP COLUMN allow;`,
 	// Users' own rules of what goes through the VPN (JSON, policy.Rules).
 	`ALTER TABLE users ADD COLUMN rules TEXT NOT NULL DEFAULT '';`,
+	// An admin's own VPN password that never ends and is not checked with
+	// the IdP (portal checkbox); 0 for every password before it.
+	`ALTER TABLE users ADD COLUMN pw_permanent INTEGER NOT NULL DEFAULT 0;`,
 }
 
 // Open opens (and migrates) the database at path.

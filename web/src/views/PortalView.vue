@@ -80,6 +80,15 @@ async function reissue() {
     void load()
   }
 }
+// An admin's permanent password: the same one, no lifetime, no IdP checks.
+async function setPermanent(e: Event) {
+  const box = e.target as HTMLInputElement
+  const on = box.checked
+  const end = d.value?.password?.temporary_ends
+  const ask = on ? null : { title: 'Make the password temporary?', detail: end && Date.parse(end) > Date.now() ? `It ends ${when(end)}.` : 'It ends now, with your VPN sessions.', action: 'Make temporary', danger: true }
+  if (!(await act(ask, () => me.setPermanent(on)))) box.checked = !on
+  void load()
+}
 const disconnect = async (addr: string) => {
   if (await act({ title: `Disconnect ${addr}?`, action: 'Disconnect', danger: true }, () => me.disconnect(addr))) setTimeout(load, 1000)
 }
@@ -182,7 +191,10 @@ const segClass = (on: boolean) => [
                 <span class="font-mono text-xs wrap-anywhere">{{ shown ? password : '••••••••••••' }}</span>
                 <button type="button" class="btn-secondary !p-0.5" :aria-label="shown ? 'Hide the password' : 'Show the password'" :title="shown ? 'Hide' : 'Show'" @click="toggleShow"><Icon :name="shown ? 'eye-off' : 'eye'" class="!h-3.5 !w-3.5" /></button>
                 <button type="button" class="btn-secondary !p-0.5" aria-label="Copy the password" title="Copy" @click="copyPassword"><Icon name="copy" class="!h-3.5 !w-3.5" /></button>
-                <span class="text-xs text-slate-500" :title="validityTitle">{{ validity }}</span>
+                <span v-if="!d.password.permanent" class="text-xs text-slate-500" :title="validityTitle">{{ validity }}</span>
+                <label v-if="d.admin || d.password.permanent" class="flex items-center gap-1 text-xs text-slate-500">
+                  <input type="checkbox" :checked="!!d.password.permanent" @change="setPermanent" />Permanent
+                </label>
               </template>
               <span v-else class="text-slate-500">None</span>
               <button v-if="!d.emergency" type="button" class="btn-secondary !px-1.5 !py-0.5 !text-xs" @click="reissue">New</button>

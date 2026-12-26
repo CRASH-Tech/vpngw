@@ -88,7 +88,7 @@ func (c *Core) revalidateRound(ctx context.Context, all bool) {
 	}
 	var due []*store.User
 	for _, u := range users {
-		if c.expired(u, now) {
+		if u.PwPermanent || c.expired(u, now) {
 			continue
 		}
 		if all || c.due(u, now) {
@@ -118,7 +118,7 @@ func (c *Core) revalidateRound(ctx context.Context, all bool) {
 // revalidateUser refreshes one user against the IdP and applies the result.
 func (c *Core) revalidateUser(ctx context.Context, userID int64) {
 	u, err := c.Store.UserByID(userID)
-	if err != nil || !u.HasPassword() {
+	if err != nil || !u.HasPassword() || u.PwPermanent {
 		return
 	}
 	rt, err := c.RefreshToken(u)
@@ -211,7 +211,7 @@ func (c *Core) BackchannelLogout(lc *oidc.LogoutClaims) int {
 		}
 	}
 	for _, u := range users {
-		if u.HasPassword() {
+		if u.HasPassword() && !u.PwPermanent {
 			_ = c.RevokeUser(u.ID, "back-channel logout from IdP", "")
 		}
 	}

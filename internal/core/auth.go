@@ -209,7 +209,7 @@ func (c *Core) Authorize(cr Credentials, p *Principal) (*Session, error) {
 			return nil, deny("VPN password expired %s", fmtTime(exp))
 		}
 		maxAge := config.RevalidateInterval + config.GracePeriod
-		if u.LastCheckOKAt.IsZero() || time.Since(u.LastCheckOKAt) > maxAge {
+		if !u.PwPermanent && (u.LastCheckOKAt.IsZero() || time.Since(u.LastCheckOKAt) > maxAge) {
 			return nil, deny("identity provider session not verified since %s", fmtTime(u.LastCheckOKAt))
 		}
 		prof, err = c.ProfileFor(u, p.Group)
