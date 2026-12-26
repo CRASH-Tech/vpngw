@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 
@@ -64,13 +65,52 @@ func (c *Core) RecordFailure(cr Credentials, err error) {
 			if key == "ip:" {
 				continue
 			}
-			if c.limiter.Fail(key) {
+			if c.limiter.Fail(key, user, cr.ClientIP) {
 				c.Audit("warn", "auth.blocked", "", user, cr.Protocol, cr.ClientIP,
-					fmt.Sprintf("blocked %s for %s after repeated failures", key, config.AuthBlockDuration))
+					fmt.Sprintf("blocked %s for %s after %d wrong passwords in %s", key, config.AuthBlockDuration, config.AuthFailLimit, config.AuthFailWindow))
 			}
 		}
 	}
 	c.Audit("warn", "vpn.denied", "", user, cr.Protocol, cr.ClientIP, "connection denied: "+err.Error())
+}
+
+// UserBlock is a block that keeps a user out: of the user, or of an
+// address the user's logins failed from.
+type UserBlock struct {
+	Key string
+	Block
+}
+
+// UserBlocks lists the blocks that keep user out of the VPN, the user's
+// own first.
+func (c *Core) UserBlocks(user string) []UserBlock {
+	var out []UserBlock
+	all := c.limiter.BlockedKeys()
+	if b, ok := all["user:"+strings.ToLower(user)]; ok {
+		out = append(out, UserBlock{"user:" + strings.ToLower(user), b})
+	}
+	var ips []UserBlock
+	for k, b := range all {
+		if !strings.HasPrefix(k, "ip:") {
+			continue
+		}
+		for _, l := range b.Logins {
+			if u, _ := policy.SplitLogin(l); strings.EqualFold(u, user) {
+				ips = append(ips, UserBlock{k, b})
+				break
+			}
+		}
+	}
+	slices.SortFunc(ips, func(a, b UserBlock) int { return strings.Compare(a.Key, b.Key) })
+	return append(out, ips...)
+}
+
+// unblockUser lifts the block of the user (not of addresses): a new
+// password is not the one that was guessed.
+func (c *Core) unblockUser(user, actor string) {
+	if c.limiter.Unblock("user:" + strings.ToLower(user)) {
+		c.Audit("info", "auth.unblocked", actor, user, "", "", "block lifted: a new VPN password")
+	}
 }
 
 func (c *Core) recordSuccess(cr Credentials) {

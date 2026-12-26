@@ -295,9 +295,12 @@ type APIUser struct {
 	LastCheckError string    `json:"last_check_error,omitempty"`
 	IdPFailSince   time.Time `json:"idp_fail_since,omitzero"`
 	LastLogin      time.Time `json:"last_login,omitzero"`
-	Sessions       int       `json:"sessions"`
-	Day            [2]int64  `json:"day"`   // received, sent in 24 hours
-	Month          [2]int64  `json:"month"` // in 30 days
+	// BlockedUntil: the VPN refuses the user's sign-ins until then, after
+	// wrong passwords (the user's block or an address's).
+	BlockedUntil time.Time `json:"blocked_until,omitzero"`
+	Sessions     int       `json:"sessions"`
+	Day          [2]int64  `json:"day"`   // received, sent in 24 hours
+	Month        [2]int64  `json:"month"` // in 30 days
 }
 
 func (a *Admin) apiUserOf(u *store.User) APIUser {
@@ -309,9 +312,15 @@ func (a *Admin) apiUserOf(u *store.User) APIUser {
 	if groups == nil {
 		groups = []string{}
 	}
-	return APIUser{Name: u.Username, Email: u.Email, FullName: u.Name, Admin: u.IsAdmin, Status: status, Groups: groups,
+	out := APIUser{Name: u.Username, Email: u.Email, FullName: u.Name, Admin: u.IsAdmin, Status: status, Groups: groups,
 		LastCheck: u.LastCheckAt, LastCheckOK: u.LastCheckOKAt, LastCheckError: u.LastCheckError, IdPFailSince: u.IdPFailSince,
 		LastLogin: u.LastLoginAt}
+	for _, b := range a.Core.UserBlocks(u.Username) {
+		if b.Until.After(out.BlockedUntil) {
+			out.BlockedUntil = b.Until
+		}
+	}
+	return out
 }
 
 func (a *Admin) apiUsers(w http.ResponseWriter, r *http.Request) {
@@ -379,6 +388,9 @@ type APIUserDetail struct {
 	// written.
 	Rules     policy.Rules  `json:"rules"`
 	RuleNotes []policy.Note `json:"rule_notes"`
+	// Blocks keep the user out of the VPN: the user's own, then those of
+	// addresses the user's logins failed from.
+	Blocks []fwBlock `json:"blocks"`
 }
 
 // APILogin is a VPN login of a user and where its traffic goes.
@@ -466,7 +478,10 @@ func (a *Admin) apiUser(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now()
 	out := APIUserDetail{APIUser: a.apiUserOf(u), Sub: u.Sub, PwIssued: u.PwIssuedAt, PwExpires: a.Core.PasswordExpires(u), SessionEnds: u.SessionExpiresAt,
-		IdPGroups: u.Groups, Logins: []APILogin{}, Live: []LiveSession{}, Claim: core.ClaimJSON(u.VPNClaim), RuleNotes: []policy.Note{}}
+		IdPGroups: u.Groups, Logins: []APILogin{}, Live: []LiveSession{}, Claim: core.ClaimJSON(u.VPNClaim), RuleNotes: []policy.Note{}, Blocks: []fwBlock{}}
+	for _, b := range a.Core.UserBlocks(u.Username) {
+		out.Blocks = append(out.Blocks, blockView(b.Key, b.Block))
+	}
 	if out.IdPGroups == nil {
 		out.IdPGroups = []string{}
 	}
@@ -653,7 +668,7 @@ func (a *Admin) apiRevalidate(w http.ResponseWriter, r *http.Request) {
 // --- journal ---
 
 // journalEvents are the event prefixes the journal filters by.
-var journalEvents = []string{"portal.", "password.", "vpn.connect", "vpn.disconnect", "vpn.denied", "vpn.kill", "user.revoked", "oidc.", "auth.blocked", "policy.", "rules.", "admin."}
+var journalEvents = []string{"portal.", "password.", "vpn.connect", "vpn.disconnect", "vpn.denied", "vpn.kill", "user.revoked", "oidc.", "auth.", "policy.", "rules.", "admin."}
 
 // JournalEntry is a record of the journal.
 type JournalEntry struct {

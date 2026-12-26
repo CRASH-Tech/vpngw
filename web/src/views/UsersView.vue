@@ -40,6 +40,7 @@ const sort = useSort(
   ['check', 'sessions', 'day', 'month'],
 )
 const failing = computed(() => rows.value.filter((u) => u.idp_fail_since).length)
+const blocked = computed(() => rows.value.filter((u) => u.blocked_until).length)
 const online = computed(() => rows.value.filter((u) => u.sessions > 0).length)
 
 const statusText = (u: User) => (u.status === 'none' ? 'no password' : u.status === 'active' ? '' : u.status)
@@ -54,6 +55,7 @@ const revalidate = () => act(null, () => access.revalidate())
       <StateChip v-if="users.state.data">{{ users.state.data.users.length }}</StateChip>
       <StateChip v-if="users.state.data" :state="online ? 'ok' : ''">{{ online }} online</StateChip>
       <StateChip v-if="failing" state="warn">{{ failing }} IdP failing</StateChip>
+      <StateChip v-if="blocked" state="bad">{{ blocked }} blocked</StateChip>
     </template>
     <template #actions>
       <button type="button" class="btn-secondary" title="Ask the identity provider about every user now" @click="revalidate"><Icon name="refresh" class="!h-4 !w-4" />Check IdP</button>
@@ -82,6 +84,7 @@ const revalidate = () => act(null, () => access.revalidate())
               <RouterLink :to="{ name: 'user', params: { name: u.name } }" class="font-medium hover:underline">{{ u.name }}</RouterLink>
               <span v-if="u.admin" class="chip ml-1">admin</span>
               <StateChip v-if="statusText(u)" :state="u.status === 'revoked' ? 'bad' : 'warn'" class="ml-1">{{ statusText(u) }}</StateChip>
+              <StateChip v-if="u.blocked_until" state="bad" class="ml-1" :title="`VPN sign-in blocked until ${utc(u.blocked_until)} after wrong passwords`">blocked</StateChip>
               <p class="text-xs text-slate-500">{{ u.email }}</p>
             </td>
             <td>
@@ -112,6 +115,7 @@ const revalidate = () => act(null, () => access.revalidate())
         <p class="flex items-center gap-1.5 font-medium">
           <span v-if="u.sessions" class="h-2 w-2 rounded-full bg-emerald-500" aria-label="online" />{{ u.name }}
           <StateChip v-if="statusText(u)" :state="u.status === 'revoked' ? 'bad' : 'warn'">{{ statusText(u) }}</StateChip>
+          <StateChip v-if="u.blocked_until" state="bad">blocked</StateChip>
         </p>
         <p class="text-xs text-slate-500">{{ u.email }}</p>
         <dl class="mt-2 grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-3 gap-y-1">

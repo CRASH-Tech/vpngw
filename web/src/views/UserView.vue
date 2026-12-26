@@ -7,6 +7,7 @@ import SessionRows, { type SessionRow } from '@/components/SessionRows.vue'
 import StateChip from '@/components/StateChip.vue'
 import TabBar from '@/components/TabBar.vue'
 import TrafficChart from '@/components/TrafficChart.vue'
+import { gateway, type Block } from '@/api/gateway'
 import { access, type JournalEntry, type Login, type PastSession, type TrafficBucket, type UserDetail, type UserTraffic } from '@/api/access'
 import { act } from '@/lib/actions'
 import { ago, bytes, duration, proto, utc, when } from '@/lib/format'
@@ -113,6 +114,12 @@ async function resetRules() {
 }
 const levelClass = (l: string) => (l === 'error' ? '!bg-red-100 dark:!bg-red-900/50' : l === 'warn' ? '!bg-amber-100 dark:!bg-amber-900/50' : '')
 const pwEnd = computed(() => (u.value ? passwordEnd(u.value.password_expires, u.value.session_ends) : null))
+// A block after wrong passwords: the user's own, or an address's that
+// also stops the others there.
+async function unblock(b: Block) {
+  const what = b.key.startsWith('user:') ? name.value : b.key.replace(/^ip:/, '')
+  if (await act({ title: `Unblock ${what}?`, detail: 'Its next sign-in is let through; failures count from zero again.', action: 'Unblock' }, () => gateway.unblock(b.key))) void load()
+}
 const left = (t?: string) => (t ? duration(Date.parse(t) - Date.now()) : '')
 </script>
 
@@ -124,6 +131,7 @@ const left = (t?: string) => (t ? duration(Date.parse(t) - Date.now()) : '')
         <StateChip :state="u.status === 'active' ? '' : u.status === 'revoked' ? 'bad' : 'warn'">{{ u.status === 'active' ? 'password' : u.status === 'none' ? 'no password' : u.status }}</StateChip>
         <StateChip v-if="hasRules">own rules</StateChip>
         <StateChip v-if="u.admin">admin</StateChip>
+        <StateChip v-if="u.blocked_until" state="bad">blocked</StateChip>
         <StateChip v-if="u.idp_fail_since" state="warn">IdP failing</StateChip>
         <StateChip v-if="problems" state="warn">{{ problems }} with problems</StateChip>
       </template>
@@ -140,6 +148,13 @@ const left = (t?: string) => (t ? duration(Date.parse(t) - Date.now()) : '')
   </p>
   <p v-if="!u && !error" class="text-sm text-slate-500">Loading…</p>
   <template v-if="u">
+    <div v-for="b in u.blocks" :key="b.key" class="mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-900 dark:border-red-800 dark:bg-red-900/30 dark:text-red-100">
+      <span class="min-w-0 flex-1" :title="`${b.key}: since ${utc(b.since)}, until ${utc(b.until)}`">
+        <template v-if="b.key.startsWith('user:')">VPN sign-in blocked until {{ when(b.until) }} ({{ left(b.until) }} left): {{ b.failures }} wrong passwords<template v-if="b.addrs.length"> from <span class="font-mono">{{ b.addrs.join(', ') }}</span></template>.</template>
+        <template v-else>Address <span class="font-mono">{{ b.key.replace(/^ip:/, '') }}</span> blocked until {{ when(b.until) }} ({{ left(b.until) }} left): {{ b.failures }} wrong passwords, logins {{ b.logins.join(', ') }}.</template>
+      </span>
+      <button type="button" class="btn-secondary" @click="unblock(b)">Unblock</button>
+    </div>
     <dl class="card mb-4 grid grid-cols-2 gap-x-4 gap-y-3 p-4 text-sm sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-9">
       <div v-if="u.full_name || u.email" class="col-span-2 sm:col-span-3 lg:col-span-2">
         <dt class="text-xs text-slate-500">Name</dt>

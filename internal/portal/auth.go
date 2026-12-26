@@ -147,7 +147,7 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.Core.IsEmergency(in.Username) || !s.Core.CheckEmergencyPassword(in.Password) {
-		if lim.Fail(key) {
+		if lim.Fail(key, in.Username, ip) {
 			s.Core.Audit("warn", "auth.blocked", "", in.Username, "", ip, "emergency sign-in blocked after repeated failures")
 		}
 		s.Core.Audit("warn", "portal.login_failed", "", in.Username, "", ip, "emergency sign-in failed")

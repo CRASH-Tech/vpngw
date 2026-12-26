@@ -7,6 +7,7 @@ export interface Problem {
   severity: 'error' | 'warning'
   title: string
   detail?: string
+  link?: string // a panel path more exact than page
 }
 
 export interface Pool {

@@ -86,6 +86,7 @@ func (c *Core) PortalLogin(tok *oidc.Tokens, ip string) (*LoginResult, error) {
 		}
 		res.NewPassword = pw
 		c.Audit("info", "password.issued", u.Username, u.Username, "", ip, "VPN password issued at portal login")
+		c.unblockUser(u.Username, u.Username)
 	}
 	if err := c.Store.SaveUser(u); err != nil {
 		return nil, err
@@ -173,6 +174,7 @@ func (c *Core) ReissuePassword(userID int64, actor, ip string) (string, error) {
 		return "", err
 	}
 	c.Audit("info", "password.reissued", actor, u.Username, "", ip, fmt.Sprintf("VPN password reissued, %d session(s) terminated", n))
+	c.unblockUser(u.Username, actor)
 	return pw, nil
 }
 

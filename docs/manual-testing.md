@@ -41,7 +41,8 @@ Run before a release with real clients. Use a test user with two groups
 ## Admin panel
 
 - [ ] Sessions table updates every 5 s; filters and sorting; totals.
-- [ ] Settings change (e.g. `SESSION_LIMIT`) applies without restart.
+- [ ] Settings change (e.g. `SESSION_LIMIT`, typed digit by digit) applies without restart; the page stays while typing.
+- [ ] 10 wrong VPN passwords: *blocked* on Users and the user's page (addresses, Unblock), a problem linked to the user, a banner in the user's portal; a new password lifts the user's block.
 - [ ] Config override for openvpn.conf: diff shown, OpenVPN restarts, reset restores the generated file.
 - [ ] Change a setting that openvpn.conf uses (e.g. `OPENVPN_PROTO`) after the override: *stale* on the config, a problem, *Changed since* shows the change; *Keep the edit* clears it.
 - [ ] Certificate upload / file replacement: new certificate served without dropping sessions.

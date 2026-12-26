@@ -114,21 +114,29 @@ async function unblock(key: string) {
       <table class="data-table">
         <thead>
           <tr>
-            <th title="An address, or a user at an address, after 10 failed logins in 5 minutes, for 15 minutes (Settings → Security)">Blocked</th>
+            <th title="A user (user:), a VPN address (ip:), a panel address (portal:) or a metrics scraper (metrics:), after 10 failures in 5 minutes, for 15 minutes">Blocked</th>
+            <th>Logins</th>
+            <th>From</th>
             <th>Until</th>
             <th />
           </tr>
         </thead>
         <tbody>
           <tr v-for="b in f.blocks" :key="b.key">
-            <td class="font-mono text-xs">{{ b.key }}</td>
+            <td class="font-mono text-xs" :title="`${b.failures} failures; since ${utc(b.since)}`">{{ b.key }}</td>
+            <td>
+              <span class="flex flex-wrap gap-1">
+                <RouterLink v-for="l in b.logins" :key="l" :to="{ name: 'user', params: { name: l.split('@')[0] } }" class="chip hover:underline">{{ l }}</RouterLink>
+              </span>
+            </td>
+            <td class="font-mono text-xs">{{ b.addrs.join(', ') }}</td>
             <td :title="utc(b.until)">{{ when(b.until) }} ({{ ago(b.until) }})</td>
             <td class="text-right">
               <button type="button" class="btn-secondary !px-2 !py-1 !text-xs" @click="unblock(b.key)">Unblock</button>
             </td>
           </tr>
           <tr v-if="!f.blocks.length">
-            <td colspan="3" class="py-8 text-center text-slate-500">None.</td>
+            <td colspan="5" class="py-8 text-center text-slate-500">None.</td>
           </tr>
         </tbody>
       </table>

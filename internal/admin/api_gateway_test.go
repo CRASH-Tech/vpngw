@@ -225,7 +225,7 @@ func TestAPIUnblock(t *testing.T) {
 	s := testSignedIn(t, 0)
 	l := s.Core.Limiter()
 	for range 20 {
-		l.Fail("203.0.113.9")
+		l.Fail("203.0.113.9", "", "")
 	}
 	var fw Firewall
 	if s.do("GET", "/api/firewall", "", &fw); len(fw.Blocks) != 1 || fw.Blocks[0].Key != "203.0.113.9" {
@@ -239,6 +239,42 @@ func TestAPIUnblock(t *testing.T) {
 	}
 	if blocked, _ := l.Blocked("203.0.113.9"); blocked {
 		t.Fatal("still blocked")
+	}
+}
+
+// A user blocked after wrong passwords shows in the list, on the user's
+// page and among the problems, linked to the user; a block of a name nobody
+// has only on the Firewall page.
+func TestAPIUserBlocked(t *testing.T) {
+	s := testSignedIn(t, 0)
+	addUser(t, s.env.Store, "alice", `{}`)
+	l := s.Core.Limiter()
+	for range config.AuthFailLimit {
+		l.Fail("user:alice", "alice", "203.0.113.9")
+		l.Fail("user:admin", "admin", "198.51.100.7")
+	}
+	var list struct{ Users []APIUser }
+	if s.do("GET", "/api/users", "", &list); len(list.Users) != 1 || list.Users[0].BlockedUntil.IsZero() {
+		t.Fatalf("users: %+v", list.Users)
+	}
+	var d APIUserDetail
+	if s.do("GET", "/api/users/alice", "", &d); len(d.Blocks) != 1 || d.Blocks[0].Key != "user:alice" || d.Blocks[0].Addrs[0] != "203.0.113.9" {
+		t.Fatalf("user blocks: %+v", d.Blocks)
+	}
+	var sum Summary
+	s.do("GET", "/api/summary", "", &sum)
+	var found []Problem
+	for _, p := range sum.Problems {
+		if strings.Contains(p.Title, "blocked") {
+			found = append(found, p)
+		}
+	}
+	if len(found) != 1 || found[0].Link != "/admin/access/users/alice" || !strings.Contains(found[0].Detail, "203.0.113.9") {
+		t.Fatalf("problems: %+v", found)
+	}
+	var fw Firewall
+	if s.do("GET", "/api/firewall", "", &fw); len(fw.Blocks) != 2 {
+		t.Fatalf("firewall blocks: %+v", fw.Blocks)
 	}
 }
 

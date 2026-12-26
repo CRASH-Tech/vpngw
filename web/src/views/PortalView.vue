@@ -10,7 +10,7 @@ import { me, type Me } from '@/api/me'
 import { session, signOut } from '@/api/session'
 import { act } from '@/lib/actions'
 import { passwordEnd } from '@/lib/password'
-import { ago, bytes, duration, proto as protoName, utc } from '@/lib/format'
+import { ago, bytes, duration, proto as protoName, utc, when } from '@/lib/format'
 import { notify } from '@/lib/notify'
 import { detectPlatform, downloadURL, platforms, type Platform } from '@/lib/portal'
 import type { LoginView } from '@/lib/rules'
@@ -148,6 +148,10 @@ const segClass = (on: boolean) => [
           Your access changed. Reconnect to get the new routes<template v-if="d.protocols.ikev2"> (with Windows IKEv2, run the setup script again)</template>.
         </p>
         <p v-if="d.no_routes" class="rounded-md bg-red-50 p-3 text-sm text-red-900 dark:bg-red-900/30 dark:text-red-100">None of your groups gives VPN networks. Ask the administrator to add you to a VPN group.</p>
+        <p v-if="d.blocked" class="rounded-md bg-red-50 p-3 text-sm text-red-900 dark:bg-red-900/30 dark:text-red-100" :title="utc(d.blocked.until)">
+          VPN sign-in is blocked until {{ when(d.blocked.until) }}: too many wrong passwords<template v-if="d.blocked.addrs.length"> from {{ d.blocked.addrs.join(', ') }}</template>.
+          A device may have an old password saved.<template v-if="d.blocked.own && d.password?.active"> A new password lifts the block.</template>
+        </p>
         <p v-if="d.password?.last_error" class="rounded-md bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-900/30 dark:text-amber-100">The identity provider check failed: {{ d.password.last_error }}</p>
 
         <section v-if="protos.length" class="card space-y-4 p-4">

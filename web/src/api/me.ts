@@ -64,6 +64,7 @@ export interface Me {
   login_names: string[]
   sessions: MeSession[]
   clients: { protocol: string; items: MeClient[] }[]
+  blocked?: { until: string; addrs: string[]; own: boolean }
 }
 
 export const me = {

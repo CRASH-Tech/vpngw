@@ -76,7 +76,7 @@ const nodes = computed(() => [...(s.value?.node_list ?? [])].sort((a, b) => Numb
                 <p class="text-sm">{{ p.title }}</p>
                 <p v-if="p.detail" class="truncate text-xs text-slate-500" :title="p.detail">{{ p.detail }}</p>
               </div>
-              <RouterLink v-if="pageOf(p.page)" :to="{ name: p.page }" class="chip shrink-0 hover:underline">{{ pageOf(p.page)?.title }}</RouterLink>
+              <RouterLink v-if="pageOf(p.page)" :to="p.link || { name: p.page }" class="chip shrink-0 hover:underline">{{ pageOf(p.page)?.title }}</RouterLink>
             </li>
           </ul>
         </section>

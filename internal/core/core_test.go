@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -80,6 +81,39 @@ func TestBruteForceBlock(t *testing.T) {
 	e.Core.Limiter().Unblock("ip:203.0.113.9")
 	if _, err := e.Core.AuthenticatePassword(cr, pw); err != nil {
 		t.Fatalf("after unblock: %v", err)
+	}
+}
+
+// A block is found at the user, with the address the wrong passwords came
+// from; a new password lifts the user's block, not the address's.
+func TestUserBlocks(t *testing.T) {
+	e := testutil.NewEnv(t, nil)
+	u, _ := e.Login(t)
+	cr := core.Credentials{Protocol: config.OpenVPN, Login: "Alice@vpn-dc1", ClientIP: "203.0.113.9"}
+	for range config.AuthFailLimit {
+		_, _ = e.Core.AuthenticatePassword(cr, "bad")
+	}
+	bs := e.Core.UserBlocks("alice")
+	if len(bs) != 2 || bs[0].Key != "user:alice" || bs[1].Key != "ip:203.0.113.9" || bs[0].Failures != config.AuthFailLimit ||
+		!slices.Equal(bs[0].Addrs, []string{"203.0.113.9"}) || !slices.Equal(bs[1].Logins, []string{"Alice"}) {
+		t.Fatalf("blocks: %+v", bs)
+	}
+	if len(e.Core.UserBlocks("bob")) != 0 {
+		t.Fatal("bob is not blocked")
+	}
+	pw, err := e.Core.ReissuePassword(u.ID, "admin", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bs := e.Core.UserBlocks("alice"); len(bs) != 1 || bs[0].Key != "ip:203.0.113.9" {
+		t.Fatalf("after a new password: %+v", bs)
+	}
+	if _, err := e.Core.AuthenticatePassword(cr, pw); err == nil {
+		t.Fatal("the address stays blocked")
+	}
+	cr.ClientIP = "203.0.113.10"
+	if _, err := e.Core.AuthenticatePassword(cr, pw); err != nil {
+		t.Fatalf("from another address: %v", err)
 	}
 }
 

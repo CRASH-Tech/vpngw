@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -113,6 +115,7 @@ type Problem struct {
 	Severity string `json:"severity"` // error, warning
 	Title    string `json:"title"`
 	Detail   string `json:"detail,omitempty"`
+	Link     string `json:"link,omitempty"` // a panel path more exact than Page
 }
 
 // Summary is the state of this node the UI shows everywhere: the header,
@@ -154,6 +157,46 @@ type linkCounts struct {
 
 func (a *Admin) apiSummary(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, a.summary(r.Context()))
+}
+
+// blockProblems: users the VPN refuses after wrong passwords, by their
+// own block or one of an address they failed from. Blocks of names nobody
+// has (scanners trying admin) are only on the Firewall page.
+func (a *Admin) blockProblems() []Problem {
+	all := a.Core.Limiter().BlockedKeys()
+	if len(all) == 0 {
+		return nil
+	}
+	users, err := a.Store.Users()
+	if err != nil {
+		return nil
+	}
+	var out []Problem
+	for _, u := range users {
+		bs := a.Core.UserBlocks(u.Username)
+		if len(bs) == 0 {
+			continue
+		}
+		var until time.Time
+		var addrs []string
+		for _, b := range bs {
+			if b.Until.After(until) {
+				until = b.Until
+			}
+			for _, x := range b.Addrs {
+				if !slices.Contains(addrs, x) {
+					addrs = append(addrs, x)
+				}
+			}
+		}
+		detail := fmt.Sprintf("Wrong passwords; until %s UTC.", until.UTC().Format("15:04"))
+		if len(addrs) > 0 {
+			detail = fmt.Sprintf("Wrong passwords from %s; until %s UTC.", strings.Join(addrs, ", "), until.UTC().Format("15:04"))
+		}
+		out = append(out, Problem{Page: "users", Severity: "warning", Title: u.Username + " is blocked from the VPN", Detail: detail,
+			Link: "/admin/access/users/" + url.PathEscape(u.Username)})
+	}
+	return out
 }
 
 func (a *Admin) summary(ctx context.Context) Summary {
@@ -223,6 +266,7 @@ func (a *Admin) summary(ctx context.Context) Summary {
 					"Their passwords end with it. Give the IdP's refresh tokens at least PASSWORD_LIFETIME ("+a.Cfg.Str("PASSWORD_LIFETIME")+").")
 			}
 		}
+		s.Problems = append(s.Problems, a.blockProblems()...)
 	}
 	if a.TLS != nil {
 		// Renewal is the deployment's job: only a certificate that does not work counts.

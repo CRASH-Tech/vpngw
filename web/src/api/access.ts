@@ -1,6 +1,7 @@
 import type { SeenAs, Source, Trace } from './mesh'
 import { api } from './client'
 import type { Note, Rules } from '@/lib/rules'
+import type { Block } from './gateway'
 
 // Access in the API (internal/admin/api_access.go): sessions, users, the
 // journal, traffic.
@@ -123,6 +124,7 @@ export interface User {
   last_check_ok?: string
   last_check_error?: string
   idp_fail_since?: string
+  blocked_until?: string // the VPN refuses the user's sign-ins until then
   last_login?: string
   sessions: number
   day: [number, number]
@@ -180,6 +182,7 @@ export interface UserDetail extends User {
   claim?: string
   rules: Rules
   rule_notes: Note[]
+  blocks: Block[] // the user's own, then those of addresses the user failed from
 }
 
 export interface TrafficBucket {

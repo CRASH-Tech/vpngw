@@ -85,7 +85,7 @@ func metricsAuth(token func() (string, error), lim *core.Limiter, next http.Hand
 		}
 		tok, err := token()
 		if err != nil || tok == "" || !secret.Equal(r.URL.Query().Get("token"), tok) {
-			if lim.Fail(key) {
+			if lim.Fail(key, "", portal.ClientIP(r)) {
 				slog.Warn("metrics: address blocked after repeated wrong tokens", "client", portal.ClientIP(r))
 			}
 			http.NotFound(w, r)

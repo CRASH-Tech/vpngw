@@ -39,9 +39,20 @@ export interface Services {
   problems: { page: string; severity: 'error' | 'warning'; title: string; detail?: string }[]
 }
 
+// Block: a block after failed sign-ins of a user (user:NAME), a VPN
+// address (ip:), a panel address (portal:) or a metrics scraper (metrics:).
+export interface Block {
+  key: string
+  since: string
+  until: string
+  failures: number
+  logins: string[] // that failed, the last few
+  addrs: string[] // where from
+}
+
 export interface FirewallState {
   counters: { key: string; label: string; packets: number; bytes: number }[]
-  blocks: { key: string; until: string }[]
+  blocks: Block[]
   gateways: { name: string; installed: boolean }[]
   sessions: number
   firewall_missing: string[]

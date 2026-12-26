@@ -37,7 +37,7 @@ const pageOf = (page: string) => navItems.find((i) => i.route === page)
         <p class="text-sm font-medium">{{ p.title }}</p>
         <p v-if="p.detail" class="text-sm wrap-anywhere text-slate-500">{{ p.detail }}</p>
       </div>
-      <RouterLink v-if="pageOf(p.page)" :to="{ name: p.page }" class="chip shrink-0 hover:underline">{{ pageOf(p.page)?.title }}</RouterLink>
+      <RouterLink v-if="pageOf(p.page)" :to="p.link || { name: p.page }" class="chip shrink-0 hover:underline">{{ pageOf(p.page)?.title }}</RouterLink>
     </li>
   </ul>
 </template>

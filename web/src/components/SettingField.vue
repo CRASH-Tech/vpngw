@@ -13,7 +13,7 @@ const emit = defineEmits<{ reset: [on: boolean] }>()
 
 const fixed = computed(() => props.s.origin === 'env' || props.s.origin === 'file')
 const id = computed(() => `setting-${props.s.key}`)
-const changed = computed(() => !fixed.value && (props.s.kind === 'secret' ? value.value !== '' : value.value.trim() !== props.s.value))
+const changed = computed(() => !fixed.value && (props.s.kind === 'secret' ? value.value !== '' : String(value.value).trim() !== props.s.value))
 const checked = computed({
   get: () => value.value === 'true',
   set: (on: boolean) => (value.value = on ? 'true' : 'false'),
@@ -45,10 +45,12 @@ const placeholder = computed(() => {
           <option v-if="!s.choices.includes(value)" :value="value">{{ value || '(empty)' }}</option>
           <option v-for="c in s.choices" :key="c" :value="c">{{ c }}</option>
         </select>
+        <!-- :value and @input, not v-model: v-model makes a number input's
+             value a number, and the form keeps strings. -->
         <input
           v-else
           :id="id + '-input'"
-          v-model="value"
+          :value="value"
           class="input font-mono"
           :type="s.kind === 'secret' ? 'password' : s.kind === 'int' ? 'number' : 'text'"
           :autocomplete="s.kind === 'secret' ? 'new-password' : 'off'"
@@ -56,6 +58,7 @@ const placeholder = computed(() => {
           :disabled="fixed || reset"
           :aria-invalid="!!error || undefined"
           spellcheck="false"
+          @input="value = ($event.target as HTMLInputElement).value"
         />
         <button v-if="s.origin === 'panel'" type="button" class="btn-secondary shrink-0 !px-2 !py-1 !text-xs" :title="`Back to the default${s.default && s.kind !== 'secret' ? ` (${s.default})` : ''}`" @click="emit('reset', !reset)">
           {{ reset ? 'Keep' : 'Default' }}

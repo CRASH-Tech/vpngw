@@ -100,6 +100,15 @@ type Me struct {
 	LoginNames    []string        `json:"login_names"`
 	Sessions      []meSession     `json:"sessions"`
 	Clients       []meClients     `json:"clients"`
+	// Blocked: the VPN refuses the user's sign-ins after wrong passwords;
+	// a new password lifts the user's own block.
+	Blocked *meBlocked `json:"blocked,omitempty"`
+}
+
+type meBlocked struct {
+	Until time.Time `json:"until"`
+	Addrs []string  `json:"addrs"` // the wrong passwords came from
+	Own   bool      `json:"own"`   // the user's block (a new password lifts it), not only addresses'
 }
 
 type mePassword struct {
@@ -197,6 +206,22 @@ func (s *Server) me(sess *Session) Me {
 	}
 	if s.TLS != nil {
 		d.SelfSigned, d.IKEID = s.TLS.IsSelfSigned(), s.TLS.IKEIdentity()
+	}
+	if !sess.Emergency {
+		for _, b := range s.Core.UserBlocks(sess.Username) {
+			if d.Blocked == nil {
+				d.Blocked = &meBlocked{Addrs: []string{}}
+			}
+			if b.Until.After(d.Blocked.Until) {
+				d.Blocked.Until = b.Until
+			}
+			d.Blocked.Own = d.Blocked.Own || strings.HasPrefix(b.Key, "user:")
+			for _, x := range b.Addrs {
+				if !slices.Contains(d.Blocked.Addrs, x) {
+					d.Blocked.Addrs = append(d.Blocked.Addrs, x)
+				}
+			}
+		}
 	}
 	for _, e := range s.Cfg.Endpoints() {
 		d.Endpoints = append(d.Endpoints, meEndpoint{e.Host, e.Label})

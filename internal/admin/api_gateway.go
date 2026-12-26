@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"vpngw/internal/config"
+	"vpngw/internal/core"
 	"vpngw/internal/portal"
 	"vpngw/internal/store"
 )
@@ -228,9 +229,19 @@ type fwCounter struct {
 	Bytes   uint64 `json:"bytes"`
 }
 
+// fwBlock is a block after failed sign-ins: of a user (user:NAME), a VPN
+// address (ip:), a panel address (portal:) or a metrics scraper (metrics:).
 type fwBlock struct {
-	Key   string    `json:"key"` // an address, or user@address
-	Until time.Time `json:"until"`
+	Key      string    `json:"key"`
+	Since    time.Time `json:"since"`
+	Until    time.Time `json:"until"`
+	Failures int       `json:"failures"`
+	Logins   []string  `json:"logins"` // that failed, the last few
+	Addrs    []string  `json:"addrs"`  // where from, the last few
+}
+
+func blockView(key string, b core.Block) fwBlock {
+	return fwBlock{Key: key, Since: b.Since, Until: b.Until, Failures: b.Failures, Logins: orEmpty(b.Logins), Addrs: orEmpty(b.Addrs)}
 }
 
 type fwGateway struct {
@@ -262,8 +273,8 @@ func (a *Admin) firewall() Firewall {
 		}
 		sort.Slice(out.Counters, func(i, j int) bool { return out.Counters[i].Label < out.Counters[j].Label })
 	}
-	for k, t := range a.Core.Limiter().BlockedKeys() {
-		out.Blocks = append(out.Blocks, fwBlock{k, t})
+	for k, b := range a.Core.Limiter().BlockedKeys() {
+		out.Blocks = append(out.Blocks, blockView(k, b))
 	}
 	sort.Slice(out.Blocks, func(i, j int) bool { return out.Blocks[i].Key < out.Blocks[j].Key })
 	if a.Hooks.Gateways != nil {

@@ -14,7 +14,7 @@ export function changes(settings: Setting[], form: Record<string, string>, reset
   const set: Record<string, string> = {}
   for (const s of settings) {
     if (s.origin === 'env' || s.origin === 'file' || reset.has(s.key)) continue
-    const v = (form[s.key] ?? '').trim()
+    const v = String(form[s.key] ?? '').trim()
     if (s.kind === 'secret' ? v !== '' : v !== s.value) set[s.key] = v
   }
   return { set, reset: settings.filter((s) => reset.has(s.key) && s.origin === 'panel').map((s) => s.key) }
