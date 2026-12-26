@@ -203,6 +203,16 @@ func TestRoutedSources(t *testing.T) {
 		s := nodeStatus(a.Node, "B")
 		return len(s.Sources.Routed) == 1 && len(s.Sources.Pools) == 1 && len(s.Sources.Transit) == 1
 	})
+	// The status reads B's record as it arrives; A's data path takes the
+	// routed sources a moment later, when the router recomputes remotes.
+	waitFor(t, "A's data path takes B's routed sources", 5*time.Second, func() bool {
+		r := a.remotes.Load().byKey[b.key.Public()]
+		if r == nil {
+			return false
+		}
+		p := r.routed.Load()
+		return p != nil && len(*p) == 1
+	})
 	ab, ba := a.devs.get(t, "gp-b"), b.devs.get(t, "gp-a")
 
 	got := awaitPacket(t, ab, ba, ipv4("10.241.0.5", "10.2.0.10", "routed"), "routed")
