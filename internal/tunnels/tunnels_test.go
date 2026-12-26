@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/netip"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -337,6 +338,8 @@ func TestCheckEnv(t *testing.T) {
 func TestExitChoice(t *testing.T) {
 	m := newManager(t, "TUNNEL_EXPORTS", "10.1.0.0/16")
 	m.hold = time.Hour
+	cc := map[string]string{"vpn": "RU", "lat": "LV", "nl": "NL", "inet": "DE", "inet2": "AE"}
+	m.countries = func() map[string]string { return cc }
 	up := map[string]bool{"dc1": true, "dc2": true, "dc3": true, "lat": true, "nl": true, "inet": true, "inet2": true}
 	cost := map[string]int{"dc1": 30, "dc2": 20, "dc3": 5, "lat": 50, "nl": 20, "inet": 5, "inet2": 50}
 	m.nodes = func() []mesh.NodeStatus {
@@ -408,7 +411,8 @@ func TestExitChoice(t *testing.T) {
 	}
 
 	// The internet: this host's own route; with a vpnGateway the nearest of
-	// its nodes, then the nearest internet exit, then dropped.
+	// its nodes, then the nearest internet exit in another country, then
+	// dropped.
 	inet := pfx("0.0.0.0/0")
 	if h := exit("", inet); !h.Host {
 		t.Fatalf("no vpnGateway: %+v", h)
@@ -436,6 +440,24 @@ func TestExitChoice(t *testing.T) {
 	up["inet2"] = false
 	if h := exit("lat,nl", inet); !h.Drop {
 		t.Fatalf("no exit at all: %+v", h)
+	}
+	// Not in this node's country, nor where the country is not known.
+	up["inet"], up["inet2"] = true, true
+	cc["inet"], cc["inet2"] = "RU", ""
+	if h := exit("lat,nl", inet); !h.Drop || slices.Contains(h.Order, "inet") || slices.Contains(h.Order, "inet2") || slices.Contains(h.Order, "vpn") {
+		t.Fatalf("an exit in this country or nowhere known: %+v", h)
+	}
+	cc["inet2"] = "AE"
+	if h := exit("lat,nl", inet); h.Node != "inet2" || !h.Fallback {
+		t.Fatalf("the exit abroad: %+v", h)
+	}
+	delete(cc, "vpn")
+	if h := exit("lat,nl", inet); !h.Drop {
+		t.Fatalf("this node's country not known: %+v", h)
+	}
+	// This node is an exit only when its vpnGateway names it.
+	if h := exit("vpn,lat", inet); !h.Host {
+		t.Fatalf("named: %+v", h)
 	}
 	if p := m.Planner().GatewayProblems("lat, dc1, nowhere-node"); len(p) != 2 || !strings.Contains(p[0], "dc1 is no internet exit") || !strings.Contains(p[1], "nowhere-node") {
 		t.Fatalf("problems: %v", p)

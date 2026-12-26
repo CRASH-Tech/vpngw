@@ -1,6 +1,7 @@
 package tunnels
 
 import (
+	"maps"
 	"net"
 	"net/netip"
 	"slices"
@@ -22,7 +23,8 @@ import (
 // first (path cost: round-trip time and loss); then the backup ones,
 // nearest first. The internet leaves through this host, unless the client
 // has a vpnGateway: the nearest of its nodes that is up; none up: the
-// nearest internet exit; none at all: dropped.
+// nearest internet exit in another country than this node's (GeoIP, as on
+// the map), never this node; none, or the countries unknown: dropped.
 //
 // The choice sticks while its node is up, so connections are not moved
 // when round-trip times change; a node ranking higher (a preferred one
@@ -39,7 +41,7 @@ type Hop struct {
 	NextHop string
 	Drop    bool // no usable exit: dropped, never sent elsewhere
 	// Fallback: the vpnGateway's nodes are all down, the nearest internet
-	// exit carries it.
+	// exit in another country carries it.
 	Fallback bool
 	Order    []string // the candidates, best first
 	Overlay  bool     // a node's overlay address
@@ -123,6 +125,50 @@ type Planner struct {
 	hopUp   func(string) bool // a next hop or interface is usable
 	choices *exitChoices      // nil: nothing sticks (tests)
 	changed func()            // a choice changed or settles later
+	country map[string]string // lower-case name → country code (GeoIP)
+}
+
+// countryCache keeps the nodes' countries for a while: where a node is
+// seen from changes rarely, and working it out reads the links.
+type countryCache struct {
+	mu sync.Mutex
+	at time.Time
+	m  map[string]string
+}
+
+const countryTTL = 30 * time.Second
+
+// nodeCountries are the nodes' countries, this one's included, by
+// lower-case name: of the address each is seen from, as on the map. A
+// change makes the exits be decided again.
+func (m *Manager) nodeCountries(nodes []mesh.NodeStatus) map[string]string {
+	if m.countries != nil {
+		return m.countries()
+	}
+	m.cc.mu.Lock()
+	if m.cc.m != nil && time.Since(m.cc.at) < countryTTL {
+		defer m.cc.mu.Unlock()
+		return m.cc.m
+	}
+	m.cc.mu.Unlock()
+	m.mu.Lock()
+	n := m.node
+	m.mu.Unlock()
+	peers := m.peerStatuses(n)
+	out := map[string]string{}
+	for _, s := range nodes {
+		if cc := m.Geo.CountryOf(m.seenFrom(s, nodes, peers)); cc != "" {
+			out[strings.ToLower(s.Name)] = cc
+		}
+	}
+	m.cc.mu.Lock()
+	moved := m.cc.m != nil && !maps.Equal(m.cc.m, out)
+	m.cc.m, m.cc.at = out, time.Now()
+	m.cc.mu.Unlock()
+	if moved {
+		m.changed()
+	}
+	return out
 }
 
 // availState follows a node's reachability for the failback hold.
@@ -190,7 +236,7 @@ func (m *Manager) changed() {
 func (m *Manager) Planner() *Planner {
 	all := m.Nodes()
 	p := &Planner{self: m.SiteName(), own: m.Exports(), settled: m.observe(all), hopUp: hopUsable,
-		choices: &m.choices, changed: m.changed}
+		choices: &m.choices, changed: m.changed, country: m.nodeCountries(all)}
 	for _, s := range all {
 		if !s.Self && s.Iface != "" {
 			p.nodes = append(p.nodes, s)
@@ -279,6 +325,13 @@ func specBackup(s mesh.NodeStatus, dst netip.Prefix) (int, bool) {
 
 func (p *Planner) isSelf(name string) bool { return strings.EqualFold(name, p.self) }
 
+// abroad reports whether node name is known to be in another country than
+// this node.
+func (p *Planner) abroad(name string) bool {
+	here, there := p.country[strings.ToLower(p.self)], p.country[strings.ToLower(name)]
+	return here != "" && there != "" && !strings.EqualFold(here, there)
+}
+
 // node finds a node by name or interface.
 func (p *Planner) node(name string) (mesh.NodeStatus, bool) {
 	for _, s := range p.nodes {
@@ -321,15 +374,19 @@ func (p *Planner) candidates(dst netip.Prefix, gateway string) []Candidate {
 		if internet && len(listed) == 0 {
 			continue // the internet without vpnGateway: this host's
 		}
+		if internet && !c.Listed && !p.abroad(s.Name) {
+			continue // a fallback only in another country
+		}
 		out = append(out, c)
 	}
 	// This node: its own networks, the internet (its default route; with a
-	// vpnGateway only when it names it or exports 0.0.0.0/0).
+	// vpnGateway only when it names it: never a fallback, it is where the
+	// client is).
 	sp := spec(p.own, dst)
 	switch {
 	case internet && len(listed) > 0:
-		if listed[strings.ToLower(p.self)] || sp >= 0 {
-			out = append(out, Candidate{Name: p.self, Spec: 0, Self: true, Up: true, Settled: true, Listed: listed[strings.ToLower(p.self)]})
+		if listed[strings.ToLower(p.self)] {
+			out = append(out, Candidate{Name: p.self, Spec: 0, Self: true, Up: true, Settled: true, Listed: true})
 		}
 	case internet || sp >= 0:
 		out = append(out, Candidate{Name: p.self, Spec: sp, Self: true, Up: true, Settled: true})

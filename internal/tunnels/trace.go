@@ -86,7 +86,7 @@ type Trace struct {
 	Prefix string `json:"prefix,omitempty"` // the destination as the planner has it
 	// Gateway is the client's vpnGateway when it decides (the internet),
 	// GatewayFrom where it comes from; Fallback: none of its nodes is up,
-	// the nearest internet exit carries the traffic.
+	// the nearest internet exit in another country carries the traffic.
 	Gateway     string      `json:"gateway,omitempty"`
 	GatewayFrom string      `json:"gateway_from,omitempty"`
 	Fallback    bool        `json:"fallback,omitempty"`
@@ -335,7 +335,7 @@ func (m *Manager) traceRoute(ctx context.Context, q TraceQuery, sub Subject) (Tr
 		if from == "" {
 			from = "its group"
 		}
-		step("Internet exits %q, from %s: the nearest of these that is up; while none is, the nearest internet exit; with none at all the traffic is dropped.", gw, from)
+		step("Internet exits %q, from %s: the nearest of these that is up; while none is, the nearest internet exit in another country than %s's; with none the traffic is dropped.", gw, from, p.self)
 	case internet:
 		step("No vpnGateway: the internet leaves through %s's own default route.", p.self)
 	case len(offering) == 1:
@@ -405,7 +405,7 @@ func (m *Manager) traceRoute(ctx context.Context, q TraceQuery, sub Subject) (Tr
 		}
 	}
 	if hop.Fallback {
-		step("None of %s is up: the nearest internet exit carries it until one is back.", gw)
+		step("None of %s is up: the nearest internet exit in another country carries it until one is back.", gw)
 	}
 	if internet && t.Kind == "internet" && m.HostRoute != nil {
 		// The host's specific routes come before the internet exit.

@@ -220,7 +220,11 @@ without `backup`, nearest first (path cost: the links' round-trip times plus
 loss); then those with `backup`, nearest first. The internet leaves through
 the ingress node's host, unless the client's group names exits with
 `vpnGateway: lat,nl`: the nearest of them that is up; none up: the nearest
-internet exit; none at all: dropped. What a user may reach is still only
+internet exit in another country than the ingress node's (by GeoIP of the
+address each node is seen from, the map's flags), never the ingress node
+itself unless named; no such exit, or a country not known: dropped. The
+point of a named exit is where the traffic leaves, so a failed exit does
+not send it out of the client's own country instead. What a user may reach is still only
 `vpnRoutes`; the exit decides where it goes, never widens access.
 
 - The exit in use keeps the traffic while it is up (round-trip times that

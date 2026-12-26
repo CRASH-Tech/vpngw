@@ -125,7 +125,7 @@ export interface UserRoute {
   via?: string
   drop?: boolean
   backups?: string[]
-  fallback?: boolean // its vpnGateway is down: the nearest internet exit
+  fallback?: boolean // its vpnGateway is down: the nearest internet exit in another country
   seen?: SeenAs[]
 }
 
@@ -194,7 +194,7 @@ export interface Trace {
   prefix?: string
   gateway?: string // the client's vpnGateway, when it decides (the internet)
   gateway_from?: string
-  fallback?: boolean // none of its nodes is up: the nearest internet exit
+  fallback?: boolean // none of its nodes is up: the nearest internet exit in another country
   exit?: string
   via?: string
   exits: TraceExit[]

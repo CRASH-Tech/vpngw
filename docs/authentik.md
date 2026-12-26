@@ -15,7 +15,7 @@ vpngw reads routes from **group attributes**. Open
 vpnRoutes:            # list of CIDRs; "!" prefix excludes a network; the most specific entry decides
   - 10.4.0.0/16
   - "!10.4.5.0/24"
-vpnGateway: lat       # optional: exit node for the internet; "lat,nl": the nearest that is up (see docs/tunnels.md, "Exits")
+vpnGateway: lat       # optional: exit node for the internet; "lat,nl": the nearest that is up; none: the nearest exit in another country (see docs/mesh.md)
 vpnDNS:               # optional: DNS servers pushed to clients
   - 10.4.0.53
 vpnDomain: corp.lan   # optional: DNS search domain

@@ -210,7 +210,7 @@ const reach = (o: Offer) => (o.self ? '' : !o.reachable ? 'unreachable' : o.hops
       <table v-if="d.gateways.length" class="data-table">
         <thead>
           <tr>
-            <th title="The group's internet leaves through the nearest of these that is up; while none is, through the nearest internet exit">vpnGateway</th>
+            <th title="The group's internet leaves through the nearest of these that is up; while none is, through the nearest internet exit in another country; none: dropped">vpnGateway</th>
             <th>Groups</th>
           </tr>
         </thead>

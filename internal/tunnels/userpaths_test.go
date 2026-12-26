@@ -50,7 +50,7 @@ func TestUserPaths(t *testing.T) {
 		t.Errorf("who: %+v", up)
 	}
 	rs := routesByPrefix(up)
-	if r := rs["0.0.0.0/0"]; !r.Internet || r.Exit != "SITE1" || len(r.Networks) != 0 || r.Fallback || strings.Join(r.Backups, ",") != "vpn" {
+	if r := rs["0.0.0.0/0"]; !r.Internet || r.Exit != "SITE1" || len(r.Networks) != 0 || r.Fallback || len(r.Backups) != 0 { // this node is never a fallback
 		t.Errorf("internet: %+v", r)
 	}
 	if r := rs["10.1.0.0/16"]; !r.Host || r.Exit != "vpn" {

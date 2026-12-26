@@ -25,7 +25,7 @@ function notes(r: UserPaths['routes'][number]): string {
   const n: string[] = []
   if (!r.drop && !r.host) n.push(way(r.exit))
   if (r.backups?.length) n.push(`then ${r.backups.join(', ')}`)
-  if (r.fallback) n.push('its vpnGateway is down: the nearest internet exit')
+  if (r.fallback) n.push('its vpnGateway is down: the nearest internet exit in another country')
   if (!r.prefix && r.networks?.length) n.push(r.networks.slice(0, 4).join(', ') + (r.networks.length > 4 ? ` +${r.networks.length - 4} more` : ''))
   return n.join(' · ')
 }

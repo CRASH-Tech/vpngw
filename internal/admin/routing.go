@@ -154,7 +154,7 @@ func describeHop(h tunnels.Hop) string {
 		d += ", then " + strings.Join(backups, ", ")
 	}
 	if h.Fallback {
-		d += " (its vpnGateway is down: the nearest internet exit)"
+		d += " (its vpnGateway is down: the nearest internet exit in another country)"
 	}
 	return d
 }

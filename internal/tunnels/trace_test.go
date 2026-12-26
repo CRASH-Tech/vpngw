@@ -110,19 +110,24 @@ func TestTraceLogin(t *testing.T) {
 		t.Errorf("internet %+v", tr)
 	}
 	tr = trace(t, m, TraceQuery{Dst: "203.0.113.5", Login: "alice@dc"})
-	if tr.Kind != "host" || tr.Host == nil || tr.Host.Prefix != "203.0.113.0/24" || roles(tr) != "SITE1=bypassed,vpn=backup" || len(tr.Delivery) != 0 {
+	if tr.Kind != "host" || tr.Host == nil || tr.Host.Prefix != "203.0.113.0/24" || roles(tr) != "SITE1=bypassed" || len(tr.Delivery) != 0 {
 		t.Errorf("host route wins %+v", tr)
 	}
 	if _, err := m.Trace(context.Background(), "", TraceQuery{Dst: "8.8.8.8", Login: "bob"}); err == nil {
 		t.Error("an unknown login")
 	}
-	// A vpnGateway naming nothing there is: the nearest internet exit,
-	// this node.
+	// A vpnGateway naming nothing there is: the nearest internet exit in
+	// another country, never this node; none: dropped.
 	m.LoginSubject = func(string) (Subject, error) {
 		return Subject{Label: "carol", Gateway: "LATPROXY"}, nil
 	}
 	tr = trace(t, m, TraceQuery{Dst: "8.8.8.8", Login: "carol"})
-	if tr.Kind != "host" || !tr.Fallback || roles(tr) != "LATPROXY=down,vpn=in use,SITE1=backup" || !strings.Contains(strings.Join(tr.Steps, " "), "LATPROXY is no node") {
+	if tr.Kind != "drop" || roles(tr) != "LATPROXY=down" || !strings.Contains(strings.Join(tr.Steps, " "), "LATPROXY is no node") {
+		t.Errorf("no country known: %+v", tr)
+	}
+	m.countries = func() map[string]string { return map[string]string{"vpn": "RU", "site1": "LV"} }
+	tr = trace(t, m, TraceQuery{Dst: "8.8.8.8", Login: "carol"})
+	if tr.Kind != "internet" || !tr.Fallback || tr.Exit != "SITE1" || roles(tr) != "LATPROXY=down,SITE1=in use" {
 		t.Errorf("fallback %+v", tr)
 	}
 }

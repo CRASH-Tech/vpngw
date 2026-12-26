@@ -120,6 +120,10 @@ type Manager struct {
 	avail   map[string]*availState // reachability history (failback hold)
 	hold    time.Duration          // failback hold (tests: shorter)
 	choices exitChoices            // the exits in use
+	cc      countryCache           // the nodes' countries, for fallback exits
+	// countries replaces the nodes' GeoIP countries in tests (lower-case
+	// name → country code).
+	countries func() map[string]string
 
 	addr addrCache // the automatic overlay address (address.go)
 	auto autoState // automatic links (autolink.go)
@@ -922,17 +926,26 @@ func (m *Manager) Status() Status {
 	st := Status{Running: n != nil, Error: m.lastErr, Since: m.started, JoinError: m.joinErr}
 	m.mu.Unlock()
 	st.PublicKey = m.PublicKey()
-	live := map[string]mesh.PeerStatus{}
 	if n != nil {
 		st.Info = n.Info()
 		st.Rejects = n.Rejects()
 		st.Refused = n.RefusedTotals()
 		st.Nodes = n.Nodes()
+	}
+	st.Exits = m.Planner().Exits()
+	st.Peers = m.peerStatuses(n)
+	return st
+}
+
+// peerStatuses are the configured links with their live state.
+func (m *Manager) peerStatuses(n *mesh.Node) []PeerStatus {
+	live := map[string]mesh.PeerStatus{}
+	if n != nil {
 		for _, ps := range n.Peers() {
 			live[ps.Name] = ps
 		}
 	}
-	st.Exits = m.Planner().Exits()
+	var out []PeerStatus
 	for _, p := range m.Peers() {
 		ps := PeerStatus{Peer: p, Live: live[p.Name]}
 		switch {
@@ -952,9 +965,9 @@ func (m *Manager) Status() Status {
 				}
 			}
 		}
-		st.Peers = append(st.Peers, ps)
+		out = append(out, ps)
 	}
-	return st
+	return out
 }
 
 // RemoteConfig returns the environment for a neighbour's gateway to link
