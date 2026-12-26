@@ -149,6 +149,16 @@ spec:
 The token is the generated one (*Settings → Advanced → Metrics*), or set it
 in `secrets.values` as `METRICS_TOKEN`.
 
+## Diagnostics
+
+The image has `tcpdump` and `conntrack`, for clusters where debug
+containers are not allowed:
+
+```sh
+kubectl -n vpngw exec deploy/vpngw -- tcpdump -ni any 'tcp port 22'
+kubectl -n vpngw exec deploy/vpngw -- conntrack -E -p tcp --orig-src 10.250.0.5
+```
+
 ## Checks
 
 `make chart` lints the chart and renders it with each file in `ci/`.

@@ -36,6 +36,7 @@ RUN apt-get update \
       ocserv openvpn \
       strongswan-charon strongswan-swanctl libstrongswan-standard-plugins libstrongswan-extra-plugins libcharon-extra-plugins \
       nftables iptables iproute2 tini ca-certificates procps \
+      conntrack tcpdump \
  && rm -rf /var/lib/apt/lists/* \
  && rm -f /etc/ocserv/ocserv.conf \
  # ssl-cert (an ocserv dependency) generates a snakeoil key at install time:
