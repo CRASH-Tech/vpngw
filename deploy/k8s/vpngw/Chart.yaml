@@ -4,9 +4,9 @@ description: >-
   vpngw, a VPN gateway (AnyConnect, OpenVPN, IKEv2) with a site mesh, its
   portal and its admin panel. One gateway per release.
 type: application
-version: 0.3.0
+version: 0.3.1
 # The image crashntech/vpngw:<appVersion>, unless image.tag says otherwise.
-appVersion: v0.3.0
+appVersion: v0.3.1
 keywords: [vpn, openvpn, ikev2, anyconnect, mesh]
 sources:
   - https://github.com/CRASH-Tech/vpngw

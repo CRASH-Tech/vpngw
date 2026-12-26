@@ -12,7 +12,7 @@ Kubernetes must give the gateway, and what was checked on a cluster, is in
 kubectl create namespace vpngw
 kubectl label namespace vpngw pod-security.kubernetes.io/enforce=privileged
 kubectl -n vpngw create secret tls vpngw-tls --cert=tls.crt --key=tls.key
-helm install vpngw oci://ghcr.io/crash-tech/charts/vpngw --version 0.3.0 \
+helm install vpngw oci://ghcr.io/crash-tech/charts/vpngw --version 0.3.1 \
   -n vpngw -f my-values.yaml
 ```
 
