@@ -173,7 +173,7 @@ Defaults:
 | `PASSWORD_LIFETIME` | `30d` | how long a VPN password lives (`30d`, `12h`); the IdP's refresh tokens must live at least as long |
 | `CLIENT_TO_CLIENT` | `false` | traffic between VPN clients |
 | `OPENVPN_PORT` / `PORTAL_PORT` | `1194` / `8443` | ports |
-| `OPENVPN_PROTO` | `udp` | OpenVPN transport (`udp`, `tcp`); clients get MTU 1420 (MSS clamped to 1360) |
+| `OPENVPN_PROTO` | `udp` | OpenVPN transport (`udp`, `tcp`); clients get MTU 1420. The TCP MSS of all clients' connections is clamped to 1240 (1280-byte packets in the tunnel) |
 | `ENABLE_ANYCONNECT` / `ENABLE_OPENVPN` / `ENABLE_IKEV2` | `true` | protocols |
 | `ACME_ENABLED` / `ACME_EMAIL` | `false` | Let's Encrypt (HTTP-01 on port 80) when no certificate file is present |
 | `TLS_CERT_FILE` / `TLS_KEY_FILE` | `/data/tls/tls.{crt,key}` | operator certificate |

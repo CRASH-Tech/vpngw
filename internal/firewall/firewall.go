@@ -283,6 +283,24 @@ func (m *Manager) postroutingRules() []string {
 	}
 }
 
+// ClientMSS caps the TCP segments of VPN clients' connections, both ways
+// (the MSS of their SYNs): packets of at most 1280 bytes inside the tunnel.
+// ESP, DTLS or OpenVPN around them, a load balancer's overlay or a home
+// tunnel on the way can leave less than the clients' interface MTU, and
+// path-MTU discovery does not work there (ICMP is lost): a larger segment
+// is lost, and the connection stalls on the first big write.
+const ClientMSS = 1240
+
+// clampRules lower the MSS of clients' SYNs and of the SYN-ACKs to them
+// (forwarded, and the host's own services through the output hook).
+func clampRules() []string {
+	set := fmt.Sprintf("tcp option maxseg size > %[1]d tcp option maxseg size set %[1]d", ClientMSS)
+	return []string{
+		"ip saddr @pools tcp flags & (syn|rst) == syn " + set,
+		"ip daddr @pools tcp flags & (syn|rst) == syn " + set,
+	}
+}
+
 func chainBody(rules []string) string {
 	return "\t\t" + strings.Join(rules, "\n\t\t")
 }
@@ -315,6 +333,14 @@ table inet %[1]s {
 		type filter hook forward priority filter - 10; policy accept;
 %[3]s
 	}
+	chain clamp {
+		type filter hook forward priority mangle; policy accept;
+%[10]s
+	}
+	chain clamp_out {
+		type route hook output priority mangle; policy accept;
+%[10]s
+	}
 	chain transit_mark {
 	}
 	chain steer {
@@ -335,7 +361,7 @@ table inet %[1]s {
 	}
 }
 `, table, setElems(m.opt.Pools), chainBody(m.forwardRules()), chainBody(m.steerRules()), chainBody(m.postroutingRules()),
-		domainPoolElems(m.opt.DomainPool), chainBody(m.dnatRules()), chainBody(m.inputRules()), usageDecl)
+		domainPoolElems(m.opt.DomainPool), chainBody(m.dnatRules()), chainBody(m.inputRules()), usageDecl, chainBody(clampRules()))
 }
 
 func domainPoolElems(p netip.Prefix) string {

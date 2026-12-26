@@ -55,7 +55,9 @@ func TestScripts(t *testing.T) {
 	m := newFW(t, &fakePlanner{}, Options{})
 	base := m.Log[0]
 	for _, want := range []string{"delete table inet vpngw", "ip saddr @pools ip saddr vmap @sess", "ip saddr @pools counter name dropped drop",
-		"c2c_dropped drop", `ip saddr @pools ip daddr != @pools oifname != "gp-*" counter masquerade`} {
+		"c2c_dropped drop", `ip saddr @pools ip daddr != @pools oifname != "gp-*" counter masquerade`,
+		"ip saddr @pools tcp flags & (syn|rst) == syn tcp option maxseg size > 1240 tcp option maxseg size set 1240",
+		"ip daddr @pools tcp flags & (syn|rst) == syn tcp option maxseg size > 1240 tcp option maxseg size set 1240"} {
 		if !strings.Contains(base, want) {
 			t.Errorf("base script lacks %q:\n%s", want, base)
 		}
