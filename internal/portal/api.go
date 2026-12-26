@@ -103,6 +103,9 @@ type Me struct {
 	// Blocked: the VPN refuses the user's sign-ins after wrong passwords;
 	// a new password lifts the user's own block.
 	Blocked *meBlocked `json:"blocked,omitempty"`
+	// ProfileLink opens the .mobileconfig without a session (t=, see
+	// profilelink.go); renewed with every GET /api/me.
+	ProfileLink string `json:"profile_link,omitempty"`
 }
 
 type meBlocked struct {
@@ -206,6 +209,9 @@ func (s *Server) me(sess *Session) Me {
 	}
 	if s.TLS != nil {
 		d.SelfSigned, d.IKEID = s.TLS.IsSelfSigned(), s.TLS.IKEIdentity()
+	}
+	if !sess.Emergency && sess.User != nil && sess.User.HasPassword() {
+		d.ProfileLink = s.profileLinkFor(sess.User)
 	}
 	if !sess.Emergency {
 		for _, b := range s.Core.UserBlocks(sess.Username) {

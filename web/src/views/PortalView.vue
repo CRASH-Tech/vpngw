@@ -106,7 +106,7 @@ function profilesOf(l: LoginView): ProfileLink[] {
   const kind = proto.value === 'openvpn' ? 'ovpn' : proto.value === 'ikev2' ? ikeKind[platform.value][0] : ''
   if (!kind || !downloads.includes(kind)) return []
   const label = kind === 'ovpn' ? '.ovpn with the password' : ikeKind[platform.value][1]
-  return [{ label, href: downloadURL(kind, host.value, l.login, kind === 'ovpn') }]
+  return [{ label, href: downloadURL(kind, host.value, l.login, kind === 'ovpn', d.value?.profile_link) }]
 }
 const protoTabs = { anyconnect: 'AnyConnect', openvpn: 'OpenVPN', ikev2: 'IKEv2' }
 const segClass = (on: boolean) => [

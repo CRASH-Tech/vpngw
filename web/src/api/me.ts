@@ -65,6 +65,7 @@ export interface Me {
   sessions: MeSession[]
   clients: { protocol: string; items: MeClient[] }[]
   blocked?: { until: string; addrs: string[]; own: boolean }
+  profile_link?: string // opens the .mobileconfig without a session (Safari after another browser)
 }
 
 export const me = {

@@ -20,6 +20,7 @@ Run before a release with real clients. Use a test user with two groups
 - [ ] Windows 10/11: PowerShell script creates the connection; connects; routes from the script; `Get-VpnConnection` shows GCMAES256/ECP384.
 - [ ] macOS: `.mobileconfig` installs; password prompt; split routes applied.
 - [ ] iOS: `.mobileconfig` installs from Safari; connects; split routes applied.
+- [ ] iOS: the portal open in Chrome (or an app's browser): the `.mobileconfig` opens in Safari and downloads without signing in again.
 - [ ] Android: strongSwan app imports `.sswan`; connects.
 - [ ] Server certificate name check: connecting with a wrong server name fails.
 

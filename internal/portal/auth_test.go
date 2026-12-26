@@ -1,6 +1,7 @@
 package portal
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"vpngw/internal/config"
 	"vpngw/internal/store"
 	"vpngw/internal/testutil"
+	"vpngw/internal/tlsmgr"
 )
 
 func testServer(t *testing.T) (*Server, *testutil.Env) {
@@ -197,6 +199,45 @@ func TestMe(t *testing.T) {
 	if rec := anon.do("GET", "/download/ovpn", "", nil); rec.Code != http.StatusSeeOther || !strings.HasPrefix(rec.Header().Get("Location"), "/login?return=") {
 		t.Fatalf("a download without a session goes to sign in: %d %q", rec.Code, rec.Header().Get("Location"))
 	}
+}
+
+// The .mobileconfig opens by the page's profile link without a session
+// (Safari after another browser on iOS); nothing else does.
+func TestProfileLink(t *testing.T) {
+	s, env := testServer(t)
+	s.TLS = tlsmgr.New(s.Cfg) // the IKEv2 identity: the host name
+	u, _ := env.Login(t)
+	c := signIn(t, s, u)
+	var me Me
+	if c.do("GET", "/api/me", "", &me); me.ProfileLink == "" {
+		t.Fatal("no profile link")
+	}
+	anon := &client{s: s, cookies: map[string]*http.Cookie{}}
+	t.Run("serves the .mobileconfig", func(t *testing.T) {
+		rec := anon.do("GET", "/download/mobileconfig?login="+u.Username+"&t="+me.ProfileLink, "", nil)
+		if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/x-apple-aspen-config" {
+			t.Fatalf("%d %q", rec.Code, rec.Header().Get("Content-Type"))
+		}
+	})
+	t.Run("not another kind", func(t *testing.T) {
+		if rec := anon.do("GET", "/download/ovpn?t="+me.ProfileLink, "", nil); rec.Code != http.StatusSeeOther {
+			t.Fatalf("%d", rec.Code)
+		}
+	})
+	t.Run("not another user's login", func(t *testing.T) {
+		if rec := anon.do("GET", "/download/mobileconfig?login=bob&t="+me.ProfileLink, "", nil); rec.Code != http.StatusForbidden {
+			t.Fatalf("%d", rec.Code)
+		}
+	})
+	t.Run("a bad or expired link signs in, and comes back without it", func(t *testing.T) {
+		expired, _ := json.Marshal(profileLink{User: u.ID, Expires: time.Now().Add(-time.Minute).Unix()})
+		for _, tok := range []string{"garbage", base64.RawURLEncoding.EncodeToString(s.Core.Box.Seal(expired, linkAD))} {
+			rec := anon.do("GET", "/download/mobileconfig?login="+u.Username+"&t="+tok, "", nil)
+			if loc := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || !strings.HasPrefix(loc, "/login?return=") || strings.Contains(loc, "t%3D") {
+				t.Fatalf("%d %q", rec.Code, loc)
+			}
+		}
+	})
 }
 
 func TestRulesAPI(t *testing.T) {

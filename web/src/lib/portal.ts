@@ -31,11 +31,13 @@ export function ipsecCommand(name: string): string {
 
 // downloadURL links a profile for a login and server; saved puts the login
 // and password into an OpenVPN profile.
-export function downloadURL(kind: string, host: string, login = '', saved = false): string {
+export function downloadURL(kind: string, host: string, login = '', saved = false, link = ''): string {
   const q = new URLSearchParams()
   if (login) q.set('login', login)
   q.set('ep', host)
   if (saved) q.set('saved', '1')
+  // iOS installs profiles only from Safari: the link spares signing in there again.
+  if (link && kind === 'mobileconfig') q.set('t', link)
   return `/download/${kind}?${q}`
 }
 

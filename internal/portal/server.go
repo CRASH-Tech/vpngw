@@ -63,7 +63,7 @@ func New(d Deps) (*Server, error) {
 	s.Mux.HandleFunc("GET /oidc/callback", s.handleCallback)
 	s.Mux.HandleFunc("POST /oidc/backchannel-logout", s.handleBackchannel)
 	s.Mux.HandleFunc("POST /logout", s.requireLogin(s.handleLogout))
-	s.Mux.HandleFunc("GET /download/{kind}", s.requireLogin(s.handleDownload))
+	s.Mux.HandleFunc("GET /download/{kind}", s.handleDownloads)
 	s.Mux.HandleFunc("GET /clients/{file...}", s.requireLogin(s.handleClient))
 	// Links of older pages (one-time tokens): the portal has the downloads.
 	s.Mux.HandleFunc("GET /dl/{token}", func(w http.ResponseWriter, r *http.Request) {
