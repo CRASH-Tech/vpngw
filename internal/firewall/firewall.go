@@ -93,18 +93,21 @@ type Manager struct {
 	opt        Options
 	profiles   map[string]*profileState
 	sessions   map[netip.Addr]*sessState
-	sets       map[string]*routeSet                    // route sets by key
-	hostSet    *routeSet                               // routed hosts' (nil: the host's routes)
-	domSet     *routeSet                               // their domain proxy connections (nil: hostSet)
-	moves      uint64                                  // clients moved to another exit
-	srcRoutes  map[netip.Prefix]string                 // routed sources of other nodes → interface (main table)
-	replies    map[string]int                          // tunnel interface → reply table index
-	transitSig string                                  // transit sources applied to DOCKER-USER
-	domainNAT  map[netip.Addr]netip.Addr               // domain pool address → real address
-	grants     map[netip.Addr]map[netip.Addr]bool      // client → pool addresses it was given
-	bypass     map[netip.Addr]map[netip.Addr]time.Time // client → addresses that bypass its exit, until
-	run        func(ctx context.Context, name string, stdin string, args ...string) (string, error)
-	Log        []string // executed scripts in DryRun mode
+	sets       map[string]*routeSet    // route sets by key
+	hostSet    *routeSet               // routed hosts' (nil: the host's routes)
+	domSet     *routeSet               // their domain proxy connections (nil: hostSet)
+	moves      uint64                  // clients moved to another exit
+	srcRoutes  map[netip.Prefix]string // routed sources of other nodes → interface (main table)
+	replies    map[string]int          // tunnel interface → reply table index
+	transitSig string                  // transit sources applied to DOCKER-USER
+	// transitApplied is the transit part of the last sync transaction
+	// (transit_mark and the sets of transitScript) the kernel took.
+	transitApplied string
+	domainNAT      map[netip.Addr]netip.Addr               // domain pool address → real address
+	grants         map[netip.Addr]map[netip.Addr]bool      // client → pool addresses it was given
+	bypass         map[netip.Addr]map[netip.Addr]time.Time // client → addresses that bypass its exit, until
+	run            func(ctx context.Context, name string, stdin string, args ...string) (string, error)
+	Log            []string // executed scripts in DryRun mode
 }
 
 // New creates a manager; call Init before use.
@@ -170,6 +173,7 @@ func (m *Manager) Init() error {
 	m.grants = map[netip.Addr]map[netip.Addr]bool{}
 	m.bypass = map[netip.Addr]map[netip.Addr]time.Time{}
 	m.transitSig = "-"
+	m.transitApplied = ""
 	if err := m.nft(m.baseScript()); err != nil {
 		return err
 	}

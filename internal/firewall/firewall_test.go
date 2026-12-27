@@ -317,3 +317,49 @@ func TestBypass(t *testing.T) {
 		t.Fatalf("remove:\n%s", l)
 	}
 }
+
+// The periodic sync leaves what did not change alone: a set flushed and
+// refilled can miss lookups while the transaction commits (on kernels
+// before "nft_set_rbtree: continue traversal if element is inactive"), and
+// a reply rule deleted and added again is missing in between. The exit
+// tables throw this site's own networks back to the host's routes in case
+// a packet misses the steer rule.
+func TestSteadySync(t *testing.T) {
+	local := []netip.Prefix{netip.MustParsePrefix("10.4.0.0/16")}
+	m := newFW(t, &fakePlanner{}, Options{
+		LocalNetworks: func() []netip.Prefix { return local },
+		Allowances: func() []Allowance {
+			return []Allowance{{Dev: "gp-dc2", Prefix: netip.MustParsePrefix("0.0.0.0/0")}}
+		},
+	})
+	n := len(m.Log)
+	_ = m.AddSession(Session{IP: netip.MustParseAddr("10.250.0.3"), Profile: "rp-x", Allow: []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}, Gateway: "lat"})
+	l := logSince(m, n)
+	throw, exit := strings.Index(l, "route replace throw 10.4.0.0/16 table 15301"), strings.Index(l, "route replace default dev gp-lat table 15301")
+	if throw < 0 || exit < 0 || throw > exit {
+		t.Errorf("the exit table must throw the local networks before its default route:\n%s", l)
+	}
+	m.Reconcile()
+	n = len(m.Log)
+	m.Reconcile()
+	l = logSince(m, n)
+	for _, bad := range []string{"flush set", "flush chain inet vpngw transit_mark", "rule del", "rule add"} {
+		if strings.Contains(l, bad) {
+			t.Errorf("an unchanged sync must not run %q:\n%s", bad, l)
+		}
+	}
+	if !strings.Contains(l, "route replace default dev gp-lat table 15301") {
+		t.Errorf("routes are still restored every sync:\n%s", l)
+	}
+
+	local = []netip.Prefix{netip.MustParsePrefix("10.5.0.0/16")}
+	n = len(m.Log)
+	m.Reconcile()
+	l = logSince(m, n)
+	for _, want := range []string{"flush set inet vpngw local_nets", "add element inet vpngw local_nets { 10.5.0.0/16 }",
+		"route replace throw 10.5.0.0/16 table 15301", "route del throw 10.4.0.0/16 table 15301"} {
+		if !strings.Contains(l, want) {
+			t.Errorf("missing %q after the local networks changed:\n%s", want, l)
+		}
+	}
+}

@@ -195,8 +195,18 @@ func (m *Manager) routeArgs(r Route) string {
 // installSets writes the routes and rules of the given sets (one ip batch).
 // Routes are replaced every time: the kernel removes those of a TUN that
 // went away, so they come back when it does.
+//
+// The exit table of a set also throws this site's own networks back to
+// the host's routes. The steer chain already gives them the host's mark;
+// the throws keep them off the set's exit should a packet miss that rule
+// (a set lookup can fail while a transaction commits, on kernels without
+// "nft_set_rbtree: continue traversal if element is inactive"). Such a
+// packet would leave through the exit's tunnel: the kernel then deletes
+// its translated connection (the output interface changed), and the
+// connection's next packet makes a new one, untranslated.
 func (m *Manager) installSets(sets []*routeSet) {
 	var b strings.Builder
+	local := m.localNets()
 	for _, s := range sets {
 		mark := fmt.Sprintf("0x%x", s.mark())
 		if !s.ruled {
@@ -206,6 +216,11 @@ func (m *Manager) installSets(sets []*routeSet) {
 			s.ruled = true
 		}
 		want := map[string]string{}
+		for _, p := range local {
+			k := fmt.Sprintf("%d %s", tableDefBase+s.idx, p)
+			want[k] = "throw " + p.String()
+			fmt.Fprintf(&b, "route replace throw %s table %d\n", p, tableDefBase+s.idx)
+		}
 		for _, r := range s.routes {
 			args := m.routeArgs(r)
 			if args == "" {
@@ -331,15 +346,26 @@ func (m *Manager) sync() {
 		fmt.Fprintf(&b, "delete element inet %s sessmark { %s }\n", table, mv.ip)
 		fmt.Fprintf(&b, "add element inet %s sessmark { %s : 0x%x }\n", table, mv.ip, mv.set.mark())
 	}
-	fmt.Fprintf(&b, "flush chain inet %s transit_mark\n", table)
+	var t strings.Builder
+	fmt.Fprintf(&t, "flush chain inet %s transit_mark\n", table)
 	if len(srcs) > 0 {
-		fmt.Fprintf(&b, "add rule inet %s transit_mark meta mark set 0x%x\n", table, hostSet.mark())
+		fmt.Fprintf(&t, "add rule inet %s transit_mark meta mark set 0x%x\n", table, hostSet.mark())
 		if ownDom {
-			fmt.Fprintf(&b, "add rule inet %s transit_mark ip daddr @domain_pool meta mark set 0x%x\n", table, domSet.mark())
+			fmt.Fprintf(&t, "add rule inet %s transit_mark ip daddr @domain_pool meta mark set 0x%x\n", table, domSet.mark())
 		}
 	}
-	b.WriteString(m.transitScript(srcs))
-	if err := m.nft(b.String()); err == nil {
+	t.WriteString(m.transitScript(srcs))
+	// The sets are rewritten only when they change: a set that is flushed
+	// and refilled can miss lookups while the transaction commits (see
+	// installSets), and this runs every 30 seconds.
+	transit := t.String()
+	if transit != m.transitApplied {
+		b.WriteString(transit)
+	}
+	if b.Len() == 0 {
+		m.hostSet, m.domSet = hostSet, domSet
+	} else if err := m.nft(b.String()); err == nil {
+		m.transitApplied = transit
 		for _, mv := range moves {
 			st := m.sessions[mv.ip]
 			if st.set != "" || st.moved {
@@ -440,8 +466,13 @@ func (m *Manager) syncReplies(allows []Allowance) string {
 		}
 		mark := replyMark + uint32(idx)
 		tbl := fmt.Sprint(tableReplyBase + idx)
-		if err := m.ensureRule(ruleReplyBase+idx, "fwmark", fmt.Sprintf("0x%x", mark), "lookup", tbl); err != nil {
-			slog.Warn("tunnel reply rule", "dev", dev, "err", err)
+		if !ok {
+			// Once: deleting and adding it again every sync leaves the
+			// replies without their rule in between.
+			if err := m.ensureRule(ruleReplyBase+idx, "fwmark", fmt.Sprintf("0x%x", mark), "lookup", tbl); err != nil {
+				slog.Warn("tunnel reply rule", "dev", dev, "err", err)
+				delete(m.replies, dev) // tried again next sync
+			}
 		}
 		if m.opt.DryRun || ifaceExists(dev) {
 			_, _ = m.ip("route", "replace", "default", "dev", dev, "table", tbl)
