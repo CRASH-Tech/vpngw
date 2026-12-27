@@ -8,7 +8,7 @@ import CopyButton from '@/components/CopyButton.vue'
 import SessionRows, { type SessionRow } from '@/components/SessionRows.vue'
 import { access, type MeshSession } from '@/api/access'
 import { session } from '@/api/session'
-import { isDefault, linkState, mesh, roleInfo, type KeyChange, type MeshNode, type Origin, type SelfNode } from '@/api/mesh'
+import { isDefault, linkState, mesh, offerInfo, type KeyChange, type MeshNode, type Origin, type SelfNode } from '@/api/mesh'
 import { act } from '@/lib/actions'
 import { ago, bytes, ms, pct, proto, when } from '@/lib/format'
 import { meshRow } from '@/lib/sessions'
@@ -265,7 +265,7 @@ const panelLink = (x: MeshNode) => x.panel && !x.self ? `${x.panel.replace(/\/$/
               <td class="font-mono text-xs">
                 <RouterLink :to="{ name: 'networks', query: { q: e.prefix } }" class="hover:underline">{{ isDefault(e.prefix) ? 'internet' : e.prefix }}</RouterLink>
               </td>
-              <td><StateChip :state="roleInfo[e.role]?.state" :title="roleInfo[e.role]?.title">{{ roleInfo[e.role]?.text ?? e.role }}</StateChip></td>
+              <td><StateChip :state="offerInfo(e).state" :title="offerInfo(e).title">{{ offerInfo(e).text }}</StateChip></td>
             </tr>
             <tr v-if="!n.exports.length">
               <td colspan="2" class="py-8 text-center text-slate-500">Nothing.</td>

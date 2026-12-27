@@ -22,7 +22,7 @@ export interface Box {
 
 // --- nodes as cards ---
 
-export const CARD_W = 240
+export const CARD_W = 248
 export const HEAD_H = 30 // flag, name, sessions
 export const ADDR_H = 16 // where it is
 export const ROW_H = 18 // a range behind it
@@ -36,6 +36,7 @@ export interface CardRow {
   text: string
   prefix?: string // a network (selectable)
   role?: ExportRole
+  backup?: boolean // offered as a backup, whatever its role is now
   note?: string // the role in short, when it fits
 }
 
@@ -70,15 +71,16 @@ export function addrLine(n: MapNode): string {
 export function cardOf(n: MapNode, nets: boolean): Card {
   const rows: CardRow[] = []
   const role = (r: CardRow): CardRow => {
-    const note = roleShort[r.role ?? ''] ?? ''
+    // A backup in use says it is a backup; the row's dot shows it is in use.
+    const note = r.backup && usedRole(r.role ?? '') ? roleShort.backup! : (roleShort[r.role ?? ''] ?? '')
     return note && fits(CARD_W, r.text, note) ? { ...r, note } : r
   }
   if (nets) {
-    for (const e of n.exports ?? []) if (!isDefault(e.prefix)) rows.push(role({ kind: 'net', text: e.prefix, prefix: e.prefix, role: e.role }))
+    for (const e of n.exports ?? []) if (!isDefault(e.prefix)) rows.push(role({ kind: 'net', text: e.prefix, prefix: e.prefix, role: e.role, backup: e.backup }))
     for (const p of n.pools ?? []) rows.push({ kind: 'pool', text: p })
     for (const p of n.transit ?? []) rows.push({ kind: 'hosts', text: p })
     const inet = (n.exports ?? []).find((e) => isDefault(e.prefix))
-    if (inet) rows.push(role({ kind: 'exit', text: 'internet', role: inet.role }))
+    if (inet) rows.push(role({ kind: 'exit', text: 'internet', role: inet.role, backup: inet.backup }))
   }
   const shown = rows.slice(0, rows.length > MAX_ROWS ? MAX_ROWS - 1 : MAX_ROWS)
   const more = rows.length - shown.length

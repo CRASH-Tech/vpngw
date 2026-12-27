@@ -55,6 +55,9 @@ func TestOwnBackup(t *testing.T) {
 		t.Errorf("steps %s", s)
 	}
 	tr = trace(t, m, TraceQuery{Dst: "10.2.7.7"})
+	if len(tr.Exits) != 1 || tr.Exits[0].Role != "in use" || !tr.Exits[0].Backup {
+		t.Errorf("the only exit is a backup in use: %+v", tr.Exits)
+	}
 	if s := strings.Join(tr.Steps, " "); tr.Kind != "host" || tr.Exit != "vpn" || !strings.Contains(s, "no other node does") {
 		t.Errorf("trace %+v", tr)
 	}
@@ -68,6 +71,22 @@ func TestOwnBackup(t *testing.T) {
 	}
 	if a, b, c := role("10.1.0.0/16"), role("10.2.0.0/16"), role("10.4.0.0/16"); a != "here" || b != "here" || c != "backup" {
 		t.Errorf("roles %s %s %s", a, b, c)
+	}
+	// The mark stays whatever the role is: 10.2 is in use here, as a backup.
+	marked := func(node int) string {
+		var out []string
+		for _, e := range m.Map().Nodes[node].Exports {
+			if e.Backup {
+				out = append(out, e.Prefix)
+			}
+		}
+		return strings.Join(out, " ")
+	}
+	if s := marked(0); s != "10.2.0.0/16 10.3.0.0/16 10.4.0.0/16 10.5.0.0/24" {
+		t.Errorf("marked here: %s", s)
+	}
+	if s := marked(1) + "|" + marked(2); s != "|10.3.0.0/16 10.4.0.0/16" {
+		t.Errorf("marked at the others: %s", s)
 	}
 
 	up["lat"] = false

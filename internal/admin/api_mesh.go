@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -235,7 +236,7 @@ func (a *Admin) meshNodes() []apiNode {
 		if n.Exports == nil {
 			n.Exports = []tunnels.MapExport{}
 			for _, p := range s.Exports {
-				n.Exports = append(n.Exports, tunnels.MapExport{Prefix: p.String(), Role: "here"})
+				n.Exports = append(n.Exports, tunnels.MapExport{Prefix: p.String(), Role: "here", Backup: slices.Contains(s.Backup, p)})
 			}
 		}
 		if s.Addr.IsValid() {
@@ -805,7 +806,8 @@ type apiOffer struct {
 	Self      bool   `json:"self,omitempty"`
 	Reachable bool   `json:"reachable"`
 	Hops      int    `json:"hops,omitempty"`
-	Role      string `json:"role"` // as tunnels.MapExport
+	Role      string `json:"role"`             // as tunnels.MapExport
+	Backup    bool   `json:"backup,omitempty"` // offered as a backup, whatever its role is now
 	// Ours: how this node's clients and routed hosts arrive there: routed
 	// (own addresses), partly, nat (as that node's address); "" for the
 	// internet (always translated) and this node's own networks.
@@ -920,7 +922,7 @@ func (a *Admin) meshNetworks(ctx context.Context, nat bool) apiNetworks {
 	for _, n := range t.Map().Nodes {
 		for _, e := range n.Exports {
 			nw := get(e.Prefix)
-			o := apiOffer{Node: n.Name, Self: n.Self, Reachable: n.Reachable, Hops: n.Hops, Role: e.Role,
+			o := apiOffer{Node: n.Name, Self: n.Self, Reachable: n.Reachable, Hops: n.Hops, Role: e.Role, Backup: e.Backup,
 				Routed: prefixStrings(routedOf[n.Key])}
 			if !n.Self && !nw.Internet {
 				o.Ours = coverage(ours, routedOf[n.Key])

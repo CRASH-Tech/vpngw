@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import type { MeshMap, MapLink, MapNode, Trace, UserPaths } from '@/api/mesh'
 import type { MeshSession } from '@/api/access'
-import { linkState, roleInfo, usedRole } from '@/api/mesh'
+import { linkState, offerInfo, usedRole } from '@/api/mesh'
 import {
   CHIP_H,
   H,
@@ -256,7 +256,7 @@ const nodeTitle = (n: MapNode) =>
 const rowTitle = (n: MapNode, r: CardRow) => {
   if (r.kind === 'pool') return `${r.text}: its VPN clients`
   if (r.kind === 'hosts') return `${r.text}: hosts routed through it`
-  const role = roleInfo[r.role!]?.text ?? r.role
+  const role = offerInfo({ role: r.role ?? '', backup: r.backup }).text
   if (r.kind === 'exit') return `internet exit: ${role}`
   const also = props.map.nodes.filter((x) => x.key !== n.key && x.exports?.some((e) => e.prefix === r.prefix)).map((x) => x.name)
   return `${r.text} at ${n.name}: ${role}${also.length ? `\nalso offered by ${also.join(', ')}` : ''}`

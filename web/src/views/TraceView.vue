@@ -42,7 +42,7 @@ const subjects = ref<Record<string, Subjects | { error: string }>>({})
 const keyOf = (name: string) =>
   live.data?.nodes.find((n) => n.name.toLowerCase() === name.toLowerCase() || (n.self && name.toLowerCase() === session.info?.node.toLowerCase()))?.key
 watch(
-  () => [form.value.node, live.data !== null] as const,
+  [() => form.value.node, () => live.data !== null] as const,
   async ([name]) => {
     const key = keyOf(name)
     if (!key || subjects.value[name]) return
@@ -62,13 +62,20 @@ const subjHint = computed(() => {
   return `${s.logins.length ? `${s.logins.length} VPN login${s.logins.length > 1 ? 's' : ''}` : 'No VPN logins'}${s.groups?.length ? '; @group: a group alone' : ''}${s.sources.length ? `; routed hosts: ${s.sources.join(', ')}` : ''}; empty: a client without group rules`
 })
 
-// The trace runs whenever the address asks for one.
+// The trace runs when the address asks for one, or the button again. Each
+// value is watched by itself: a getter of an array would change with every
+// update of the map, and trace again each time.
 const result = ref<Trace | null>(null)
 const error = ref('')
 const busy = ref(false)
+let last = 0 // the newest question: an answer to an older one is dropped
 watch(
-  () => [asked.value.node, asked.value.client, asked.value.dst, live.data !== null, again.value] as const,
-  async ([name, client, dst]) => {
+  [() => asked.value.node, () => asked.value.client, () => asked.value.dst, () => live.data !== null, again] as const,
+  async ([name, client, dst, , n], [, , , , before]) => {
+    const id = ++last
+    busy.value = false
+    error.value = ''
+    if (n === before) result.value = null // another question; the same one keeps its answer until the new one
     if (!name || (!client && !dst)) {
       result.value = null
       return
@@ -79,14 +86,15 @@ watch(
       return
     }
     busy.value = true
-    error.value = ''
     try {
-      result.value = await mesh.trace({ node: key, client, dst })
+      const r = await mesh.trace({ node: key, client, dst })
+      if (id === last) result.value = r
     } catch (err) {
+      if (id !== last) return
       result.value = null
       error.value = err instanceof Error ? err.message : String(err)
     } finally {
-      busy.value = false
+      if (id === last) busy.value = false
     }
   },
   { immediate: true },
@@ -152,7 +160,7 @@ function deliveryNote(dl: NonNullable<Trace['delivery']>[number]): string {
       </section>
 
       <section v-if="error || t || busy" class="card p-4 text-sm" aria-live="polite">
-        <p v-if="busy" class="text-slate-500">Asking {{ asked.node }}…</p>
+        <p v-if="busy && !t" class="text-slate-500">Asking {{ asked.node }}…</p>
         <p v-else-if="error" class="text-red-700 dark:text-red-300">Not traced: {{ error }}</p>
         <template v-else-if="t && t.ways">
           <h2 class="mb-2 font-semibold">{{ t.subject }} at {{ t.node }}</h2>
@@ -203,6 +211,7 @@ function deliveryNote(dl: NonNullable<Trace['delivery']>[number]): string {
               <RouterLink v-if="!e.self && !e.hop" :to="{ name: 'node', params: { name: e.node } }" class="hover:underline">{{ e.node }}</RouterLink>
               <span v-else>{{ e.node }}</span>
               <StateChip :state="roles[e.role]?.state" :title="roleTitles[e.role]">{{ roles[e.role]?.text ?? e.role }}</StateChip>
+              <span v-if="e.backup && e.role !== 'backup'" class="chip" title="It offers the network as a backup">backup</span>
               <span class="text-xs text-slate-500">{{ exitWay(e) }}</span>
             </div>
           </template>

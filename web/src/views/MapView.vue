@@ -7,7 +7,7 @@ import MeshMap, { type Selection } from '@/components/MeshMap.vue'
 import Spark from '@/components/Spark.vue'
 import WayList from '@/components/WayList.vue'
 import { access, type MeshSession, type TrafficBucket, type UserTraffic } from '@/api/access'
-import { isDefault, linkState, mesh, roleInfo, usedRole, type LinkHistory, type MapNode, type MeshMap as Map, type UserPaths } from '@/api/mesh'
+import { backupInUse, isDefault, linkState, mesh, offerInfo, usedRole, type LinkHistory, type MapNode, type MeshMap as Map, type UserPaths } from '@/api/mesh'
 import { session } from '@/api/session'
 import { ago, brate, bytes, ms, pct, plural, proto } from '@/lib/format'
 import { countryName, flag } from '@/lib/geo'
@@ -200,8 +200,9 @@ const userTraffic = computed(() => {
 
 const netHead = computed(() => {
   const by = selNet.value ?? []
-  if (by.some((x) => x.exp.role === 'here')) return { state: 'ok' as const, text: 'offered here' }
-  if (by.some((x) => usedRole(x.exp.role))) return { state: 'ok' as const, text: 'reachable' }
+  const mark = backupInUse(by.map((x) => x.exp)) ? ' · backup' : ''
+  if (by.some((x) => x.exp.role === 'here')) return { state: 'ok' as const, text: `offered here${mark}` }
+  if (by.some((x) => usedRole(x.exp.role))) return { state: 'ok' as const, text: `reachable${mark}` }
   if (by.some((x) => x.exp.role === 'backup')) return { state: 'warn' as const, text: 'backups only' }
   return { state: '' as const, text: 'not used here' }
 })
@@ -324,7 +325,7 @@ const upCount = computed(() => m.value?.nodes.filter((n) => n.self || n.reachabl
         <div v-for="e in selNode.exports" :key="e.prefix" class="mt-1 flex flex-wrap items-center gap-1.5">
           <button v-if="!isDefault(e.prefix)" type="button" class="font-mono text-xs hover:underline" @click="select({ kind: 'net', id: e.prefix })">{{ e.prefix }}</button>
           <span v-else class="font-mono text-xs">internet</span>
-          <StateChip :state="roleInfo[e.role]?.state" :title="roleInfo[e.role]?.title">{{ roleInfo[e.role]?.text ?? e.role }}</StateChip>
+          <StateChip :state="offerInfo(e).state" :title="offerInfo(e).title">{{ offerInfo(e).text }}</StateChip>
         </div>
         <template v-if="selNode.pools?.length || selNode.transit?.length || selNode.routed?.length">
           <h3 class="mt-4 mb-1 font-medium">Behind it</h3>
@@ -417,7 +418,7 @@ const upCount = computed(() => m.value?.nodes.filter((n) => n.self || n.reachabl
         <h3 class="mt-4 mb-1 font-medium">Offered by</h3>
         <div v-for="x in selNet" :key="x.node.key" class="mt-1 flex flex-wrap items-center gap-1.5">
           <button type="button" class="hover:underline" @click="select({ kind: 'node', id: x.node.key })">{{ x.node.name }}</button>
-          <StateChip :state="roleInfo[x.exp.role]?.state" :title="roleInfo[x.exp.role]?.title">{{ roleInfo[x.exp.role]?.text ?? x.exp.role }}</StateChip>
+          <StateChip :state="offerInfo(x.exp).state" :title="offerInfo(x.exp).title">{{ offerInfo(x.exp).text }}</StateChip>
           <span v-if="!x.node.self" class="text-xs text-slate-500">{{ x.node.reachable ? (x.node.hops === 1 ? 'direct' : `${x.node.hops} hops`) : 'unreachable' }}</span>
         </div>
         <div class="mt-4 flex flex-wrap gap-2">

@@ -113,6 +113,7 @@ type TraceExit struct {
 	Role      string   `json:"role"`           // in use, backup, down, waiting, bypassed
 	Path      []string `json:"path,omitempty"` // from the ingress node, the exit last
 	Reachable bool     `json:"reachable"`
+	Backup    bool     `json:"backup,omitempty"` // it offers the network as a backup, whatever its role is now
 }
 
 // Delivery is how an exit handles traffic for the destination arriving
@@ -363,7 +364,7 @@ func (m *Manager) traceRoute(ctx context.Context, q TraceQuery, sub Subject) (Tr
 	t.Fallback = hop.Fallback
 	for _, n := range hop.Order {
 		c := byName[strings.ToLower(n)]
-		e := TraceExit{Node: n, Self: c.Self, Hop: c.Hop, Reachable: c.Up}
+		e := TraceExit{Node: n, Self: c.Self, Hop: c.Hop, Reachable: c.Up, Backup: c.Backup}
 		switch {
 		case inUse != "" && strings.EqualFold(n, inUse):
 			e.Role = "in use"

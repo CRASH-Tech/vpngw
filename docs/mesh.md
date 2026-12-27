@@ -307,6 +307,7 @@ Done:
 - **Node panel:** country, the address it is seen
   from, its endpoints, the path to it (every hop, from the shortest-path tree),
   exports and what each means for this node (offered here, in use, backup,
+  "backup · in use": offered as a backup while no main node is up,
   down, not used because the internet leaves through the host here), its links, traffic, record age, key.
   Selecting a node highlights the path on the map.
 - **Link panel:** RTT, loss and throughput over the last hour, as one end

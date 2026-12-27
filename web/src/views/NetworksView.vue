@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import PageHeader from '@/components/PageHeader.vue'
 import StateChip from '@/components/StateChip.vue'
 import TabBar from '@/components/TabBar.vue'
-import { mesh, roleInfo, type Network, type Offer } from '@/api/mesh'
+import { backupInUse, mesh, offerInfo, type Network, type Offer } from '@/api/mesh'
 import { session } from '@/api/session'
 import { plural } from '@/lib/format'
 import { contains, parsePrefix } from '@/lib/meshmap'
@@ -48,6 +48,7 @@ const stateInfo: Record<Network['state'], { state: 'ok' | 'warn' | 'bad' | ''; t
   down: { state: 'bad', text: 'down' },
   unused: { state: '', text: 'not used here' },
 }
+const stateText = (n: Network) => stateInfo[n.state].text + (backupInUse(n.offers) ? ' · backup' : '')
 const oursInfo: Record<string, { cls: string; text: string; title: string }> = {
   routed: { cls: '!bg-emerald-100 dark:!bg-emerald-900/50', text: 'routed', title: "This node's sources keep their addresses there" },
   partly: { cls: '!bg-amber-100 dark:!bg-amber-900/50', text: 'partly routed', title: "Some of this node's sources keep their addresses there" },
@@ -96,12 +97,12 @@ const reach = (o: Offer) => (o.self ? '' : !o.reachable ? 'unreachable' : o.hops
           <tr v-for="n in rows" :key="n.prefix">
             <td class="align-top font-mono text-xs whitespace-nowrap" :title="n.internet ? n.prefix : undefined">{{ n.internet ? 'internet' : n.prefix }}</td>
             <td class="align-top whitespace-nowrap">
-              <StateChip class="flex-nowrap" :state="stateInfo[n.state].state" :title="n.local && !n.here ? 'Also on this node\'s own routes' : undefined">{{ stateInfo[n.state].text }}{{ n.local && !n.here ? ' · own route' : '' }}</StateChip>
+              <StateChip class="flex-nowrap" :state="stateInfo[n.state].state" :title="n.local && !n.here ? 'Also on this node\'s own routes' : undefined">{{ stateText(n) }}{{ n.local && !n.here ? ' · own route' : '' }}</StateChip>
             </td>
             <td class="align-top">
               <div v-for="o in n.offers" :key="o.node" class="mb-1 flex flex-wrap items-center gap-1.5">
                 <RouterLink :to="{ name: 'node', params: { name: o.node } }" class="font-medium hover:underline">{{ o.node }}</RouterLink>
-                <StateChip :state="roleInfo[o.role]?.state" :title="roleInfo[o.role]?.title">{{ roleInfo[o.role]?.text ?? o.role }}</StateChip>
+                <StateChip :state="offerInfo(o).state" :title="offerInfo(o).title">{{ offerInfo(o).text }}</StateChip>
                 <span v-if="reach(o)" class="text-xs text-slate-500">{{ reach(o) }}</span>
                 <span v-if="o.ours" class="chip" :class="oursInfo[o.ours]?.cls" :title="oursTitle(o)">{{ oursInfo[o.ours]?.text }}</span>
                 <div v-for="(x, i) in o.seen" :key="i" class="flex w-full flex-wrap items-center gap-1.5 pl-3 text-xs text-slate-500" :title="seenTitle(x)">
@@ -126,12 +127,12 @@ const reach = (o: Offer) => (o.self ? '' : !o.reachable ? 'unreachable' : o.hops
       <div v-for="n in rows" :key="n.prefix" class="rounded-lg border border-slate-200 p-3 text-sm dark:border-slate-800">
         <p class="flex flex-wrap items-center gap-1.5">
           <span class="font-mono text-xs font-medium">{{ n.internet ? 'internet' : n.prefix }}</span>
-          <StateChip :state="stateInfo[n.state].state">{{ stateInfo[n.state].text }}</StateChip>
+          <StateChip :state="stateInfo[n.state].state">{{ stateText(n) }}</StateChip>
           <RouterLink :to="traceTo(n)" class="btn-secondary ml-auto !px-2 !py-1 !text-xs">Trace</RouterLink>
         </p>
         <div v-for="o in n.offers" :key="o.node" class="mt-2 flex flex-wrap items-center gap-1.5">
           <RouterLink :to="{ name: 'node', params: { name: o.node } }" class="font-medium hover:underline">{{ o.node }}</RouterLink>
-          <StateChip :state="roleInfo[o.role]?.state">{{ roleInfo[o.role]?.text ?? o.role }}</StateChip>
+          <StateChip :state="offerInfo(o).state">{{ offerInfo(o).text }}</StateChip>
           <span v-if="reach(o)" class="text-xs text-slate-500">{{ reach(o) }}</span>
           <span v-if="o.ours" class="chip" :class="oursInfo[o.ours]?.cls">{{ oursInfo[o.ours]?.text }}</span>
           <div v-for="(x, i) in o.seen" :key="i" class="flex w-full flex-wrap items-center gap-1.5 pl-3 text-xs text-slate-500">

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { MeshMap, Trace, UserPaths } from '@/api/mesh'
+import { backupInUse, offerInfo } from '@/api/mesh'
 import {
   shortRate,
   userRate,
@@ -50,6 +51,18 @@ const map: MeshMap = {
   ],
 }
 
+describe('an offer', () => {
+  it('in use as a backup is not shown as a main one', () => {
+    expect(offerInfo({ role: 'here' }).text).toBe('offered here')
+    expect(offerInfo({ role: 'here', backup: true }).text).toBe('backup · in use')
+    expect(offerInfo({ role: 'active', backup: true }).text).toBe('backup · in use')
+    expect(offerInfo({ role: 'down', backup: true }).text).toBe('down')
+    expect(backupInUse([{ role: 'here', backup: true }])).toBe(true)
+    expect(backupInUse([{ role: 'backup', backup: true }, { role: 'active' }])).toBe(false)
+    expect(backupInUse([{ role: 'backup', backup: true }])).toBe(false)
+  })
+})
+
 describe('the map', () => {
   it('places every node inside, this one on top, saved places kept', () => {
     const p = layout(map.nodes, {})
@@ -81,6 +94,9 @@ describe('the map', () => {
     expect(cs.kd!.rows.map((r) => r.note)).toEqual(['backup'])
     expect(cards(map, false).ka!.rows).toEqual([])
     // A long range keeps its room: the role goes.
+    // A backup in use says it is one; the longest private /24 has room.
+    const own = cards({ ...map, nodes: [{ ...map.nodes[0]!, exports: [{ prefix: '10.5.0.0/16', role: 'here', backup: true }, { prefix: '192.168.150.0/24', role: 'here', backup: true }, { prefix: '10.1.0.0/24', role: 'here' }] }] }, true)
+    expect(own.ka!.rows.map((r) => r.note)).toEqual(['backup', 'backup', undefined])
     const long = cards({ ...map, nodes: [{ ...map.nodes[2]!, exports: [{ prefix: '100.100.100.128/25', role: 'backup' }] }] }, true)
     expect(long.kc!.rows[0]!.note).toBeUndefined()
     // The rows are inside their cards, by node and prefix.

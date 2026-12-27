@@ -10,6 +10,7 @@ export type ExportRole = 'here' | 'active' | 'backup' | 'down' | 'host'
 export interface MapExport {
   prefix: string
   role: ExportRole
+  backup?: boolean // the node offers it as a backup, whatever its role is now
 }
 
 export interface MapNode {
@@ -162,6 +163,7 @@ export interface TraceExit {
   role: string // in use, backup, down, waiting, bypassed
   path?: string[]
   reachable: boolean
+  backup?: boolean // it offers the network as a backup, whatever its role is now
 }
 
 export interface RouteInfo {
@@ -389,6 +391,7 @@ export interface Offer {
   reachable: boolean
   hops?: number
   role: ExportRole
+  backup?: boolean // offered as a backup, whatever its role is now
   ours?: 'routed' | 'partly' | 'nat'
   routed: string[]
   seen: SeenAs[]
@@ -489,6 +492,18 @@ export const roleInfo: Record<string, { state: 'ok' | 'warn' | 'bad' | ''; text:
 }
 
 export const usedRole = (r: string) => r === 'here' || r === 'active'
+
+// offerInfo: an offer's role as shown, a backup in use said to be one.
+export function offerInfo(o: { role: string; backup?: boolean }): { state: 'ok' | 'warn' | 'bad' | ''; text: string; title?: string } {
+  if (o.backup && usedRole(o.role)) return { state: 'ok', text: 'backup · in use', title: 'Offered as a backup: no node offering it without the mark is up' }
+  return roleInfo[o.role] ?? { state: '', text: o.role }
+}
+
+// backupInUse: what is in use of a network's offers is a backup.
+export const backupInUse = (offers: { role: string; backup?: boolean }[]) => {
+  const used = offers.filter((o) => usedRole(o.role))
+  return used.length > 0 && used.every((o) => o.backup)
+}
 
 export function linkState(l: { state: string; loss?: number }): 'ok' | 'warn' | 'bad' | '' {
   if (l.state === 'down') return 'bad'

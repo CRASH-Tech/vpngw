@@ -26,7 +26,7 @@ async function showAdd() {
   setTimeout(() => (flash.value = false), 1500)
 }
 watch(
-  () => [route.hash, !!d.value] as const,
+  [() => route.hash, () => !!d.value] as const,
   ([hash, loaded]) => void (hash === '#add' && loaded && showAdd()),
   { immediate: true },
 )

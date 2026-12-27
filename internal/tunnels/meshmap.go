@@ -68,6 +68,9 @@ type MapExport struct {
 	// use), down, host (not for clients without vpnGateway: the internet
 	// leaves through this node's own route).
 	Role string `json:"role"`
+	// Backup: the node offers it as a backup, whatever its role is now (in
+	// use while no node offers it without the mark).
+	Backup bool `json:"backup,omitempty"`
 }
 
 // MapLink is a link between two nodes.
@@ -313,7 +316,7 @@ func (c LinkCheck) Up(a, b string) bool {
 
 // exportRole says what node s's export p means for this node.
 func exportRole(s mesh.NodeStatus, p netip.Prefix, exits []Exit) MapExport {
-	e := MapExport{Prefix: p.String()}
+	e := MapExport{Prefix: p.String(), Backup: slices.Contains(s.Backup, p)}
 	var ex *Exit
 	for i := range exits {
 		if exits[i].Prefix == p {
