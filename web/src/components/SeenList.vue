@@ -31,7 +31,7 @@ const hops = (s: SeenAs) => s.chain.filter((t) => t.kind !== 'dnat')
             :class="t.kind === 'routed' || t.kind === 'none' ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200' : 'bg-slate-100 dark:bg-slate-800'"
             :title="t.why"
           >
-            <span v-if="t.kind === 'overlay' || t.kind === 'masquerade'" class="font-mono">{{ t.to || '?' }} </span>
+            <span v-if="t.kind === 'overlay' || t.kind === 'masquerade'" class="mr-1 font-mono">{{ t.to || '?' }}</span>
             <span class="text-slate-500 dark:text-slate-400">{{ kindTitle(t.kind) }} at {{ t.node }}{{ t.dev ? ` (${t.dev})` : '' }}</span>
           </span>
         </template>

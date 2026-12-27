@@ -119,7 +119,7 @@ function tryMember(user: string) {
             </dd>
             <dt class="text-slate-500" :title="g.pool ? 'The group\'s vpnPool' : 'The site\'s pools (no vpnPool)'">Pool</dt>
             <dd>
-              <span v-for="s in g.pool_sources" :key="s.prefix + (s.proto ?? '')" class="mr-2 inline-block font-mono text-xs">{{ s.prefix }}<span v-if="s.proto" class="font-sans text-slate-500"> {{ proto(s.proto) }}</span></span>
+              <span v-for="s in g.pool_sources" :key="s.prefix + (s.proto ?? '')" class="mr-2 inline-block font-mono text-xs">{{ s.prefix }}<span v-if="s.proto" class="ml-1 font-sans text-slate-500">{{ proto(s.proto) }}</span></span>
               <span v-if="!g.pool" class="chip">site</span>
               <p v-if="g.pool_error" class="text-xs text-red-700 dark:text-red-300">{{ g.pool_error }}</p>
             </dd>

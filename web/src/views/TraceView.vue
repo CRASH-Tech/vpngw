@@ -196,7 +196,7 @@ function deliveryNote(dl: NonNullable<Trace['delivery']>[number]): string {
               <dt class="text-slate-500">vpnGateway</dt>
               <dd>
                 <span class="font-mono text-xs">{{ t.gateway }}</span>
-                <span v-if="t.gateway_from" class="text-xs text-slate-500"> {{ t.gateway_from }}</span>
+                <span v-if="t.gateway_from" class="ml-1.5 text-xs text-slate-500">{{ t.gateway_from }}</span>
                 <StateChip v-if="t.fallback" state="warn" class="ml-1" title="It is down: the nearest internet exit in another country carries it">down</StateChip>
               </dd>
             </template>

@@ -357,7 +357,7 @@ const upCount = computed(() => m.value?.nodes.filter((n) => n.self || n.reachabl
           <p v-else-if="!nodeUsers.length" class="text-slate-500">nobody connected</p>
           <div v-for="s in nodeUsers" :key="s.addr" class="mt-1">
             <button type="button" class="hover:underline" @click="select({ kind: 'user', id: `${s.node}|${s.addr}` })">{{ s.user }}</button>
-            <span class="text-xs text-slate-500"> {{ proto(s.proto) }} · {{ s.addr }}</span>
+            <span class="ml-1.5 text-xs text-slate-500">{{ proto(s.proto) }} · {{ s.addr }}</span>
           </div>
         </template>
         <RouterLink :to="{ name: 'node', params: { name: selNode.name } }" class="btn-secondary mt-4">Node page</RouterLink>
