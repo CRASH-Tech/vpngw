@@ -151,10 +151,20 @@ in `secrets.values` as `METRICS_TOKEN`.
 
 ## Diagnostics
 
-The image has `tcpdump` and `conntrack`, for clusters where debug
-containers are not allowed:
+The image has the usual network tools, for clusters where debug containers
+are not allowed:
+
+| | |
+|---|---|
+| Reachability, path, MTU | `ping`, `traceroute`, `tracepath`, `mtr` |
+| Names | `dig`, `nslookup` |
+| Ports, HTTP, TLS | `nc`, `curl`, `openssl s_client` |
+| Traffic, connections | `tcpdump`, `conntrack`, `ss` |
+| Throughput, interfaces | `iperf3`, `ethtool`, `ip` |
 
 ```sh
+kubectl -n vpngw exec deploy/vpngw -- mtr -rwn -c 10 10.201.0.10
+kubectl -n vpngw exec deploy/vpngw -- ping -M do -s 1292 -c 3 10.201.0.10
 kubectl -n vpngw exec deploy/vpngw -- tcpdump -ni any 'tcp port 22'
 kubectl -n vpngw exec deploy/vpngw -- conntrack -E -p tcp --orig-src 10.250.0.5
 ```

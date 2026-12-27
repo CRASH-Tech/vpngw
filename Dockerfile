@@ -42,6 +42,13 @@ RUN apt-get update \
  # ssl-cert (an ocserv dependency) generates a snakeoil key at install time:
  # unused, and it would be the same key in every copy of the image.
  && rm -f /etc/ssl/private/ssl-cert-snakeoil.key /etc/ssl/certs/ssl-cert-snakeoil.pem
+# Diagnostics, for clusters that forbid debug containers. A layer of its own:
+# a change here does not reinstall the VPN servers above.
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      iputils-ping iputils-tracepath traceroute mtr-tiny \
+      bind9-dnsutils curl netcat-openbsd iperf3 ethtool \
+ && rm -rf /var/lib/apt/lists/*
 COPY --from=clients /out /usr/share/vpngw/clients
 COPY --from=build /out/vpngw /usr/local/bin/vpngw
 VOLUME ["/data"]
