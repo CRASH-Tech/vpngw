@@ -99,6 +99,9 @@ for n in a:2 c:3; do
 done
 client dual net-y 10.89.0.10 10.89.0.1
 docker network connect --ip 10.90.0.10 $P-net-z $P-dual
+# A sends its own hosts on by its host's routes with their addresses: the
+# server needs a route back to them.
+docker exec $P-dual ip route add 10.66.0.0/24 via 10.89.0.2
 # More addresses of B's host: all of them take the same exit.
 for i in $(seq 20 31); do docker exec $P-host-b ip addr add 10.77.0.$i/24 dev eth0; done
 # Bulk TCP targets on both sites (MTU checks).
@@ -142,16 +145,17 @@ check "control: site B's portal listens on :8443" "docker exec $P-b timeout 4 ba
 # Domain proxy for routed hosts: site B's DNS (198.18.0.1) resolves
 # site.test with 10.88.0.10 through site A and gives a pool address.
 FAKE=$(docker exec $P-host-b dig +short +time=3 @198.18.0.1 www.site.test A | tail -1)
-check "domain proxy: routed host gets a pool address for a listed name ($FAKE)" "echo '$FAKE' | grep -q '^198\.18\.'"
+check "domain proxy: routed host gets a pool address for a listed name ($FAKE)" "echo '$FAKE' | grep -q '^198\.1[89]\.'"
 check "domain proxy: its connections reach the name's real address through the exit site" "[ \"\$(docker exec $P-host-b curl -s -m 60 -o /dev/null -w '%{size_download}' http://$FAKE:8080/10M)\" = 10000000 ]"
-check "domain proxy: an excluded subdomain (!private.site.test) is not given a pool address" "! docker exec $P-host-b dig +short +time=3 @198.18.0.1 www.private.site.test A | grep -q '^198\.18\.'"
-check "domain proxy: unknown names are not given pool addresses" "! docker exec $P-host-b dig +short +time=3 @198.18.0.1 other.test A | grep -q '^198\.18\.'"
-check "domain proxy: site A without TUNNEL_TRANSIT_DOMAINS gives its hosts no pool addresses" "! docker exec $P-target dig +short +time=3 @198.18.0.1 www.site.test A | grep -q '^198\.18\.'"
+check "domain proxy: an excluded subdomain (!private.site.test) is not given a pool address" "! docker exec $P-host-b dig +short +time=3 @198.18.0.1 www.private.site.test A | grep -q '^198\.1[89]\.'"
+check "domain proxy: unknown names are not given pool addresses" "! docker exec $P-host-b dig +short +time=3 @198.18.0.1 other.test A | grep -q '^198\.1[89]\.'"
+check "domain proxy: site A without TUNNEL_TRANSIT_DOMAINS gives its hosts no pool addresses" "! docker exec $P-target dig +short +time=3 @198.18.0.1 www.site.test A | grep -q '^198\.1[89]\.'"
 
 # Exits. exit_of SRC DST: the address of the exit that carried a request
 # from B's host (A is .2, C is .3 in these networks).
 exit_of() { docker exec $P-host-b curl -s -m 5 --interface $1 http://$2:8080/ip; }
-# The same from A's host, for the network A itself offers as a backup.
+# The same from A's host, for the network A itself offers as a backup (its
+# own address: through A itself).
 exit_from_a() { docker exec $P-target curl -s -m 5 http://10.90.0.10:8080/ip; }
 seen=""; for i in $(seq 20 31); do seen="$seen $(exit_of 10.77.0.$i 10.89.0.10)"; done
 one=$(echo $seen | tr ' ' '\n' | sort -u)
@@ -160,7 +164,7 @@ E1=$(exit_of 10.77.0.20 10.89.0.10); E2=$(exit_of 10.77.0.20 10.89.0.10)
 check "a host keeps its exit ($E1, $E2)" "[ -n '$E1' ] && [ '$E1' = '$E2' ]"
 check "backup: 10.90.0.0/24 through C, A offers it as a backup" "[ \"\$(exit_of 10.77.0.10 10.90.0.10)\" = 10.90.0.3 ]"
 check "own backup: A's hosts reach 10.90.0.0/24 through C too, not through A" "[ \"\$(exit_from_a)\" = 10.90.0.3 ]"
-check "A's 10.89.0.0/24 (no mark) stays at A for its hosts" "[ \"\$(docker exec $P-target curl -s -m 5 http://10.89.0.10:8080/ip)\" = 10.89.0.2 ]"
+check "A's 10.89.0.0/24 (no mark) stays at A for its hosts" "[ \"\$(docker exec $P-target curl -s -m 5 http://10.89.0.10:8080/ip)\" = 10.66.0.10 ]"
 check "B routes 10.90.0.0/24 into C's tunnel for its hosts" "docker exec $P-b ip route show table all | grep -q '10.90.0.0/24 dev gp-sitec'"
 # C stops: B's hosts fail over to A for 10.90.0.0/24, and stay there for
 # the failback hold (5 minutes, not waited for here) when C comes back.
@@ -168,7 +172,7 @@ UP_C=$(count b 'SITEC\] reached directly')
 docker pause $P-c >/dev/null
 fo=1; for i in $(seq 1 30); do [ "$(exit_of 10.77.0.10 10.90.0.10)" = 10.90.0.2 ] && { fo=0; break; }; sleep 1; done
 check "C down: failover to the backup A (after ${i}s)" "[ $fo = 0 ]"
-check "C down: A's hosts reach it through A itself" "[ \"\$(exit_from_a)\" = 10.90.0.2 ]"
+check "C down: A's hosts reach it through A itself" "[ \"\$(exit_from_a)\" = 10.66.0.10 ]"
 check "C down: 10.89.0.0/24 all through A" "[ \"\$(exit_of 10.77.0.20 10.89.0.10)\$(exit_of 10.77.0.21 10.89.0.10)\$(exit_of 10.77.0.22 10.89.0.10)\" = 10.89.0.210.89.0.210.89.0.2 ]"
 docker unpause $P-c >/dev/null
 back=1; for i in $(seq 1 40); do [ "$(count b 'SITEC\] reached directly')" -gt "$UP_C" ] && { back=0; break; }; sleep 1; done
