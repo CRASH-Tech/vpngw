@@ -163,10 +163,19 @@ are not allowed:
 | Throughput, interfaces | `iperf3`, `ethtool`, `ip` |
 
 ```sh
-kubectl -n vpngw exec deploy/vpngw -- mtr -rwn -c 10 10.201.0.10
-kubectl -n vpngw exec deploy/vpngw -- ping -M do -s 1292 -c 3 10.201.0.10
+kubectl -n vpngw exec deploy/vpngw -- mtr -rwn -c 10 1.1.1.1
 kubectl -n vpngw exec deploy/vpngw -- tcpdump -ni any 'tcp port 22'
 kubectl -n vpngw exec deploy/vpngw -- conntrack -E -p tcp --orig-src 10.250.0.5
+```
+
+The gateway's own traffic does not go through the mesh. To check another
+node's networks from the gateway, name the link's interface (`gp-<node>`, see
+`ip -br link`):
+
+```sh
+kubectl -n vpngw exec deploy/vpngw -- ping -I gp-site2 -c 3 10.201.0.10
+kubectl -n vpngw exec deploy/vpngw -- traceroute -i gp-site2 -n 10.201.0.10
+kubectl -n vpngw exec deploy/vpngw -- curl --interface gp-site2 http://10.201.0.10/
 ```
 
 ## Checks
