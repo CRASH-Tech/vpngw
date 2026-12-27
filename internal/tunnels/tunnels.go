@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -459,13 +460,51 @@ func (m *Manager) Allowances() []Allowance {
 	return out
 }
 
-// LocalNetworks returns this node's exports other than the internet: they
-// always leave through the host's routes.
+// LocalNetworks returns this node's exports other than the internet.
 func (m *Manager) LocalNetworks() []netip.Prefix {
 	var out []netip.Prefix
 	for _, p := range m.Exports() {
 		if p.Bits() > 0 {
 			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// yields returns the exports this node's own clients and routed hosts reach
+// through another node while one offers them without the backup mark: those
+// marked backup here. Never a transit network: its hosts are behind this
+// node, which is their gateway.
+func (m *Manager) yields() []netip.Prefix {
+	var out []netip.Prefix
+	for _, e := range m.Cfg.Exports() {
+		if e.Backup && !e.Transit && e.Prefix.Bits() > 0 {
+			out = append(out, e.Prefix)
+		}
+	}
+	return out
+}
+
+// HostNetworks returns the networks that always leave through the host's
+// routes, whatever the mesh offers: LocalNetworks without the ones that
+// yield to other nodes (a backup inside a larger network is cut out of it).
+func (m *Manager) HostNetworks() []netip.Prefix {
+	yields := m.yields()
+	var out []netip.Prefix
+	for _, p := range m.LocalNetworks() {
+		if slices.Contains(yields, p) {
+			continue
+		}
+		var inside []netip.Prefix
+		for _, y := range yields {
+			if y.Bits() > p.Bits() && p.Contains(y.Addr()) {
+				inside = append(inside, y)
+			}
+		}
+		if len(inside) == 0 {
+			out = append(out, p)
+		} else {
+			out = append(out, policy.Subtract([]netip.Prefix{p}, inside)...)
 		}
 	}
 	return out

@@ -338,6 +338,7 @@ func run() error {
 		// This site's own networks: what it exports to the mesh, transit
 		// networks included.
 		LocalNetworks: tun.LocalNetworks,
+		HostNetworks:  tun.HostNetworks,
 		// Transit hosts: their via for the internet; their domain proxy
 		// connections may have an exit of their own.
 		TransitGateway:        cfg.TransitGateway,

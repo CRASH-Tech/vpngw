@@ -62,9 +62,9 @@ type RouteDiag struct {
 // DiagnoseRoute asks the kernel how it routes dst for traffic with mark
 // (policy rules included).
 func (m *Manager) DiagnoseRoute(dst netip.Addr, mark string) RouteDiag {
-	// Mirror the steer chain: this site's own networks drop the gateway.
+	// Mirror the steer chain: networks of the host's routes drop the gateway.
 	local := false
-	for _, p := range m.localNets() {
+	for _, p := range m.hostNets() {
 		if p.Contains(dst) {
 			local = true
 		}

@@ -197,8 +197,9 @@ func (m *Manager) routeArgs(r Route) string {
 // went away, so they come back when it does.
 //
 // The exit table of a set also throws this site's own networks back to
-// the host's routes. The steer chain already gives them the host's mark;
-// the throws keep them off the set's exit should a packet miss that rule
+// the host's routes: one marked backup that this host takes now, and for
+// the others, which the steer chain already gives the host's mark, the
+// throws keep them off the set's exit should a packet miss that rule
 // (a set lookup can fail while a transaction commits, on kernels without
 // "nft_set_rbtree: continue traversal if element is inactive"). Such a
 // packet would leave through the exit's tunnel: the kernel then deletes
@@ -407,10 +408,13 @@ func (m *Manager) transitScript(srcs []netip.Prefix) string {
 		allows = m.opt.Allowances()
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "flush set inet %s transit_src\nflush set inet %s site_allow\nflush map inet %s tunmark\nflush set inet %s local_nets\nflush set inet %s routed_src\n",
-		table, table, table, table, table)
+	fmt.Fprintf(&b, "flush set inet %s transit_src\nflush set inet %s site_allow\nflush map inet %s tunmark\nflush set inet %s local_nets\nflush set inet %s host_nets\nflush set inet %s routed_src\n",
+		table, table, table, table, table, table)
 	if local := m.localNets(); len(local) > 0 {
 		fmt.Fprintf(&b, "add element inet %s local_nets { %s }\n", table, setElems(local))
+	}
+	if host := m.hostNets(); len(host) > 0 {
+		fmt.Fprintf(&b, "add element inet %s host_nets { %s }\n", table, setElems(host))
 	}
 	if routed := m.routedSources(); len(routed) > 0 {
 		fmt.Fprintf(&b, "add element inet %s routed_src { %s }\n", table, setElems(routed))
@@ -549,16 +553,26 @@ func (m *Manager) SourceRoutes() map[netip.Prefix]string {
 	return out
 }
 
-// LocalNets returns this site's own networks, always routed by the host.
-func (m *Manager) LocalNets() []netip.Prefix { return policyAggregate(m.localNets()) }
+// HostNets returns the networks always routed by the host.
+func (m *Manager) HostNets() []netip.Prefix { return policyAggregate(m.hostNets()) }
 
 // localNets returns this site's own networks (never 0.0.0.0/0).
-func (m *Manager) localNets() []netip.Prefix {
-	if m.opt.LocalNetworks == nil {
+func (m *Manager) localNets() []netip.Prefix { return networksOf(m.opt.LocalNetworks) }
+
+// hostNets returns those of them the host's routes always take.
+func (m *Manager) hostNets() []netip.Prefix {
+	if m.opt.HostNetworks == nil {
+		return m.localNets()
+	}
+	return networksOf(m.opt.HostNetworks)
+}
+
+func networksOf(f func() []netip.Prefix) []netip.Prefix {
+	if f == nil {
 		return nil
 	}
 	var out []netip.Prefix
-	for _, p := range m.opt.LocalNetworks() {
+	for _, p := range f() {
 		if p.Bits() > 0 {
 			out = append(out, p.Masked())
 		}

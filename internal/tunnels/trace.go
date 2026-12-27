@@ -139,9 +139,10 @@ type deliverQuery struct {
 // query's own timeout.
 const resolveTimeout = 2 * time.Second
 
-// localNets are the networks the ingress host always routes itself: its
-// exports, transit ones included (the firewall's steer chain gives them the
-// host's routes, whatever the client's route set).
+// localNets are the ingress host's own networks: its exports, transit and
+// backup ones included. The firewall's steer chain gives them the host's
+// routes whatever the client's route set, but for the backup ones
+// (HostNetworks).
 func (m *Manager) localNets() []netip.Prefix { return m.LocalNetworks() }
 
 // subject finds who q is about.
@@ -268,7 +269,7 @@ func (m *Manager) traceRoute(ctx context.Context, q TraceQuery, sub Subject) (Tr
 		}
 	}
 	single := netip.PrefixFrom(addr, 32)
-	for _, ln := range m.localNets() {
+	for _, ln := range m.HostNetworks() {
 		if ln.Contains(addr) {
 			t.Prefix = ln.String()
 			host(fmt.Sprintf("%s is a network of %s itself (its local networks, routed hosts or exports): always its host's routes.", ln, p.self))
@@ -338,6 +339,10 @@ func (m *Manager) traceRoute(ctx context.Context, q TraceQuery, sub Subject) (Tr
 		step("Internet exits %q, from %s: the nearest of these that is up; while none is, the nearest internet exit in another country than %s's; with none the traffic is dropped.", gw, from, p.self)
 	case internet:
 		step("No vpnGateway: the internet leaves through %s's own default route.", p.self)
+	case byName[strings.ToLower(p.self)].Backup && len(offering) == 0:
+		step("%s offers it itself, as a backup, and no other node does.", p.self)
+	case byName[strings.ToLower(p.self)].Backup:
+		step("%s offers it too, as a backup: its host takes it only while no node offering it without the backup mark is up.", p.self)
 	case len(offering) == 1:
 		step("%s is the only node offering it.", offering[0])
 	default:

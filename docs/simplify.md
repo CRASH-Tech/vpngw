@@ -91,8 +91,8 @@ TUNNEL_EXPORTS=10.4.0.0/16 backup, 10.221.0.0/24 transit via vpn-test3,vpn-test4
 - `transit`: its hosts also go through this node into the mesh (all the
   mesh offers); their internet through this host, or with `via a,b`
   through those nodes (as `vpnGateway`).
-- `backup`: other nodes use this node for the network only while no node
-  offering it without the mark is reachable.
+- `backup`: this node carries the network only while no node offering it
+  without the mark is reachable (since 0.3.7 for its own clients too).
 - `0.0.0.0/0`: internet exit.
 - Remove `TUNNEL_LOCAL_NETWORKS`, `TUNNEL_TRANSIT_SOURCES`,
   `TUNNEL_TRANSIT_GATEWAY`, `TUNNEL_EXPORT_ACL`. The domain proxy's

@@ -101,18 +101,22 @@ func (a *Admin) checkSession(s core.Session, dst string) checkResult {
 		}
 		dests = append(dests, destCheck{Addr: p.Addr().Next(), Net: p, Label: label})
 	}
-	for _, ln := range a.Core.FW.LocalNets() {
+	for _, ln := range a.Core.FW.HostNets() {
 		for _, p := range within(ln) {
 			add(p, "network of this site")
 		}
 	}
 	if a.Hooks.Tunnels != nil {
 		for _, h := range a.Hooks.Tunnels.Planner().Plan(s.Profile.Gateway) {
-			if h.Overlay || h.Host || h.Prefix.Bits() == 0 {
-				continue // a node's overlay address, this site, the internet
+			if h.Overlay || h.Prefix.Bits() == 0 {
+				continue // a node's overlay address, the internet
+			}
+			label := "behind node " + h.Node
+			if h.Host { // this site (a backup of it no other node carries)
+				label = "network of this site"
 			}
 			for _, p := range within(h.Prefix) {
-				add(p, "behind node "+h.Node)
+				add(p, label)
 			}
 		}
 	}

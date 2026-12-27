@@ -215,9 +215,10 @@ A network exported by several nodes: see the exits below.
 ## Choosing the exit
 
 Candidates for a destination are the nodes exporting a network that contains
-it. They rank: the ingress node itself; the more specific network; the nodes
-without `backup`, nearest first (path cost: the links' round-trip times plus
-loss); then those with `backup`, nearest first. The internet leaves through
+it. They rank: the ingress node itself, unless it marks the network `backup`;
+the more specific network; the nodes without `backup`, nearest first (path
+cost: the links' round-trip times plus loss); then those with `backup`, the
+ingress node first, then the nearest. The internet leaves through
 the ingress node's host, unless the client's group names exits with
 `vpnGateway: lat,nl`: the nearest of them that is up; none up: the nearest
 internet exit in another country than the ingress node's (by GeoIP of the

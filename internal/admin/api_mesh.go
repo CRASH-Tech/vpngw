@@ -995,20 +995,21 @@ func (a *Admin) meshNetworks(ctx context.Context, nat bool) apiNetworks {
 
 // networkState sums up what a network is for this node.
 func networkState(n *apiNetwork) string {
-	if n.Here {
-		return "here"
-	}
-	backup, down := false, len(n.Offers) > 0
+	used, backup, down := false, false, len(n.Offers) > 0
 	for _, o := range n.Offers {
 		switch o.Role {
+		case "here": // not a backup of this node another one carries
+			return "here"
 		case "active":
-			return "used"
+			used = true
 		case "backup":
 			backup = true
 		}
 		down = down && o.Role == "down"
 	}
 	switch {
+	case used:
+		return "used"
 	case backup:
 		return "backup"
 	case down:

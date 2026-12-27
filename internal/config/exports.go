@@ -13,8 +13,8 @@ import (
 // mesh. 0.0.0.0/0 makes the node an internet exit.
 type Export struct {
 	Prefix netip.Prefix
-	// Backup: other nodes use this node for the network only while no node
-	// offering it without the mark is reachable.
+	// Backup: this node carries the network only while no node offering it
+	// without the mark is reachable, for its own clients too.
 	Backup bool
 	// Transit: the network's hosts also use this node as their gateway into
 	// the mesh; Via is their internet exit (nodes, as vpnGateway; empty:

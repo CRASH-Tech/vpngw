@@ -234,7 +234,7 @@ func TestLocalNetworks(t *testing.T) {
 	_ = m.Init()
 	all := strings.Join(m.Log, "\n")
 	for _, want := range []string{
-		"meta mark and 0xffff0000 == 0x76670000 ip daddr @local_nets meta mark set 0x76670000",
+		"meta mark and 0xffff0000 == 0x76670000 ip daddr @host_nets meta mark set 0x76670000",
 		"add element inet vpngw local_nets { 10.4.0.0/16 }",
 	} {
 		if !strings.Contains(all, want) {
@@ -243,6 +243,31 @@ func TestLocalNetworks(t *testing.T) {
 	}
 	if strings.Contains(all, "local_nets { 0.0.0.0/0") || strings.Contains(all, ", 0.0.0.0/0 }") {
 		t.Error("0.0.0.0/0 is never a local network")
+	}
+}
+
+// A network marked backup goes by the client's route set, not the host's
+// mark; its throw keeps it off the internet exit when this host takes it.
+func TestHostNetworks(t *testing.T) {
+	m := newFW(t, &fakePlanner{}, Options{
+		LocalNetworks: func() []netip.Prefix {
+			return []netip.Prefix{netip.MustParsePrefix("10.1.0.0/16"), netip.MustParsePrefix("10.4.0.0/16")}
+		},
+		HostNetworks: func() []netip.Prefix { return []netip.Prefix{netip.MustParsePrefix("10.1.0.0/16")} },
+	})
+	_ = m.AddSession(Session{IP: netip.MustParseAddr("10.250.0.3"), Profile: "rp-x", Allow: []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}, Gateway: "lat"})
+	all := strings.Join(m.Log, "\n")
+	for _, want := range []string{
+		"add element inet vpngw local_nets { 10.1.0.0/16, 10.4.0.0/16 }",
+		"add element inet vpngw host_nets { 10.1.0.0/16 }",
+		"route replace throw 10.4.0.0/16 table 15301",
+	} {
+		if !strings.Contains(all, want) {
+			t.Errorf("missing %q in:\n%s", want, all)
+		}
+	}
+	if got := m.HostNets(); len(got) != 1 || got[0] != netip.MustParsePrefix("10.1.0.0/16") {
+		t.Errorf("host networks %v", got)
 	}
 }
 

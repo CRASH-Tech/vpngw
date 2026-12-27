@@ -25,8 +25,9 @@ Where this is heading is in [mesh.md](mesh.md).
   TUNNEL_EXPORTS="10.4.0.0/16 backup, 10.221.0.0/24 transit via lat,nl, 0.0.0.0/0"
   ```
 
-  `backup` — other nodes use this node for the network only while no node
-  offering it without the mark is reachable; `transit` — the network's
+  `backup` — this node carries the network only while no node offering it
+  without the mark is reachable, for its own clients and routed hosts too
+  (until 0.3.6 those always left through this host); `transit` — the network's
   hosts use this node as their gateway into the mesh (*Transit traffic*);
   `transit via a,b` — and reach the internet through those nodes. Every
   transit network of a node has the same `via`.
@@ -69,7 +70,9 @@ only where they are exported explicitly — an exit does not open its LANs.
 
 This node's own networks always leave through the host's routes, also for
 logins whose internet goes through another node: its exports (except
-`0.0.0.0/0`), transit and backup networks included. A network the host
+`0.0.0.0/0`), transit networks included. Only a network marked `backup`
+(and not `transit`) goes through the node offering it without the mark
+while one is up, else through this host. A network the host
 reaches through its own routers belongs in `TUNNEL_EXPORTS` too.
 
 ## Routed sources (no NAT)
@@ -116,10 +119,14 @@ The **candidates** for a destination are the nodes exporting a network that
 contains it (an exit's `0.0.0.0/0` contains public addresses only). They
 rank:
 
-1. this host itself (its own networks always stay here);
+1. this host itself (its own networks stay here), unless it marks the
+   network `backup`;
 2. the node exporting the more specific network;
 3. the nodes without the `backup` mark, nearest first;
-4. the nodes with `backup`, nearest first.
+4. the nodes with `backup`: this host first, then the nearest.
+
+Mark a network `backup` with the same prefixes as the node it backs up: a
+more specific one wins whatever the mark.
 
 *Nearest* is the path cost from this node: the round-trip times of the links
 on the way, plus their loss. The internet leaves through this host, unless
@@ -441,7 +448,8 @@ resolves). The node tells, with the inputs its firewall uses: whether the
 client may reach it (vpnRoutes), whether the name is one of its vpnDomains
 (domain proxy), the network of the mesh it falls in, the vpnGateway that
 decides the internet and the exit with its backups and the path to it; or
-that it stays on the node's own routes (its own networks, a private network
+that it stays on the node's own routes (its own networks but those marked
+`backup`, a private network
 nobody offers, a host route that wins over the internet exit) or is
 dropped. Every exit in use is then
 asked what it does with the traffic: whether its exports take it

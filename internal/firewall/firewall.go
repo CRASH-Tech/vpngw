@@ -42,9 +42,13 @@ type Options struct {
 	// TransitSources returns source networks whose forwarded traffic is
 	// routed like a client's (hosts using this node as their gateway).
 	TransitSources func() []netip.Prefix
-	// LocalNetworks returns this site's own networks: traffic to them uses
-	// the host's routes even when a gateway is set for the rest.
+	// LocalNetworks returns this site's own networks.
 	LocalNetworks func() []netip.Prefix
+	// HostNetworks returns the networks whose traffic always uses the
+	// host's routes, even when a gateway is set for the rest: the own ones
+	// but those another node carries first (marked backup here), which the
+	// planner decides. nil: LocalNetworks.
+	HostNetworks func() []netip.Prefix
 	// TransitGateway returns the internet exits of TransitSources (a
 	// vpnGateway value, for the planner).
 	TransitGateway func() string
@@ -221,9 +225,10 @@ func (m *Manager) steerRules() []string {
 		// their domain proxy connections (the domains' exit,
 		// TUNNEL_TRANSIT_DOMAINS_GATEWAY, if it has one of its own).
 		"ip saddr @transit_src jump transit_mark",
-		// This site's own networks always use the host's routes, also when
-		// the internet or another network goes through another node.
-		fmt.Sprintf("meta mark and 0x%x == 0x%x ip daddr @local_nets meta mark set %s", markMask, markBase, mark),
+		// This site's own networks use the host's routes, also when the
+		// internet or another network goes through another node (those
+		// marked backup go by the client's route set).
+		fmt.Sprintf("meta mark and 0x%x == 0x%x ip daddr @host_nets meta mark set %s", markMask, markBase, mark),
 		// Names the user of an internet login excluded: the connection
 		// leaves from here, by the host's routes (Bypass).
 		fmt.Sprintf("ip saddr @pools ct state new ip saddr . ip daddr @bypass ct mark set 0x%x", bypassMark),
@@ -332,6 +337,7 @@ table inet %[1]s {
 	set site_allow { type ifname . ipv4_addr; flags interval; }
 	map tunmark { type ifname : mark; }
 	set local_nets { type ipv4_addr; flags interval; auto-merge; }
+	set host_nets { type ipv4_addr; flags interval; auto-merge; }
 	set routed_src { type ipv4_addr; flags interval; auto-merge; }
 %[9]s	chain forward {
 		type filter hook forward priority filter - 10; policy accept;

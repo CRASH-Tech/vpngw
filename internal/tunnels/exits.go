@@ -17,11 +17,11 @@ import (
 
 // Exits: where the traffic for a destination leaves the mesh.
 //
-// A network several nodes offer: this host (its own networks always stay
-// here, see the firewall's local_nets); then the node exporting the more
-// specific network; then the nodes without the backup mark, nearest
-// first (path cost: round-trip time and loss); then the backup ones,
-// nearest first. The internet leaves through this host, unless the client
+// A network several nodes offer: this host (its own networks stay here, see
+// the firewall's host_nets, but those it marks backup); then the node
+// exporting the more specific network; then the nodes without the backup
+// mark, nearest first (path cost: round-trip time and loss); then the
+// backup ones, this host first, then nearest first. The internet leaves through this host, unless the client
 // has a vpnGateway: the nearest of its nodes that is up; none up: the
 // nearest internet exit in another country than this node's (GeoIP, as on
 // the map), never this node; none, or the countries unknown: dropped.
@@ -62,8 +62,9 @@ type Candidate struct {
 	Cost    int  // path cost from this node; 0 here
 }
 
-// better orders candidates: the client's vpnGateway, this host, the more
-// specific network, without backup, then the nearest.
+// better orders candidates: the client's vpnGateway, this host (unless it
+// offers the network as a backup), the more specific network, without
+// backup, this host's backup, then the nearest.
 func better(a, b Candidate) bool {
 	if t := tierCmp(a, b); t != 0 {
 		return t < 0
@@ -80,8 +81,8 @@ func tierCmp(a, b Candidate) int {
 	switch {
 	case a.Listed != b.Listed:
 		return boolCmp(a.Listed)
-	case a.Self != b.Self:
-		return boolCmp(a.Self)
+	case a.own() != b.own():
+		return boolCmp(a.own())
 	case a.Spec != b.Spec:
 		if a.Spec > b.Spec {
 			return -1
@@ -89,9 +90,14 @@ func tierCmp(a, b Candidate) int {
 		return 1
 	case a.Backup != b.Backup:
 		return boolCmp(!a.Backup)
+	case a.Self != b.Self:
+		return boolCmp(a.Self)
 	}
 	return 0
 }
+
+// own: this host, for a network it does not leave to other nodes.
+func (c Candidate) own() bool { return c.Self && !c.Backup }
 
 func boolCmp(first bool) int {
 	if first {
@@ -120,6 +126,7 @@ type Planner struct {
 	self    string
 	nodes   []mesh.NodeStatus // other nodes with an interface
 	own     []netip.Prefix    // this node's exports
+	yields  []netip.Prefix    // those of them it uses itself only as a backup
 	settled map[string]bool   // lower-case name → may take clients (back)
 	base    []netip.Prefix    // destinations for every client
 	hopUp   func(string) bool // a next hop or interface is usable
@@ -235,7 +242,7 @@ func (m *Manager) changed() {
 // Planner takes a snapshot of the mesh to decide exits with.
 func (m *Manager) Planner() *Planner {
 	all := m.Nodes()
-	p := &Planner{self: m.SiteName(), own: m.Exports(), settled: m.observe(all), hopUp: hopUsable,
+	p := &Planner{self: m.SiteName(), own: m.Exports(), yields: m.yields(), settled: m.observe(all), hopUp: hopUsable,
 		choices: &m.choices, changed: m.changed, country: m.nodeCountries(all)}
 	for _, s := range all {
 		if !s.Self && s.Iface != "" {
@@ -305,12 +312,12 @@ func spec(exports []netip.Prefix, dst netip.Prefix) int {
 	return best
 }
 
-// specBackup is spec for a node, and whether the export it is for is a
-// backup one (only when no export without the mark is as specific).
-func specBackup(s mesh.NodeStatus, dst netip.Prefix) (int, bool) {
+// specBackup is spec for a node's exports, and whether the export it is for
+// is one of its backups (only when none without the mark is as specific).
+func specBackup(exports, backups []netip.Prefix, dst netip.Prefix) (int, bool) {
 	var plain, backup []netip.Prefix
-	for _, e := range s.Exports {
-		if slices.Contains(s.Backup, e) {
+	for _, e := range exports {
+		if slices.Contains(backups, e) {
 			backup = append(backup, e)
 		} else {
 			plain = append(plain, e)
@@ -365,7 +372,7 @@ func (p *Planner) candidates(dst netip.Prefix, gateway string) []Candidate {
 		}
 	}
 	for _, s := range p.nodes {
-		sp, backup := specBackup(s, dst)
+		sp, backup := specBackup(s.Exports, s.Backup, dst)
 		if sp < 0 {
 			continue
 		}
@@ -379,17 +386,18 @@ func (p *Planner) candidates(dst netip.Prefix, gateway string) []Candidate {
 		}
 		out = append(out, c)
 	}
-	// This node: its own networks, the internet (its default route; with a
+	// This node: its own networks (one marked backup only after the nodes
+	// offering it without the mark), the internet (its default route; with a
 	// vpnGateway only when it names it: never a fallback, it is where the
 	// client is).
-	sp := spec(p.own, dst)
+	sp, backup := specBackup(p.own, p.yields, dst)
 	switch {
 	case internet && len(listed) > 0:
 		if listed[strings.ToLower(p.self)] {
 			out = append(out, Candidate{Name: p.self, Spec: 0, Self: true, Up: true, Settled: true, Listed: true})
 		}
 	case internet || sp >= 0:
-		out = append(out, Candidate{Name: p.self, Spec: sp, Self: true, Up: true, Settled: true})
+		out = append(out, Candidate{Name: p.self, Spec: sp, Backup: backup, Self: true, Up: true, Settled: true})
 	}
 	// A vpnGateway may name an interface or a next hop instead of a node.
 	if internet {

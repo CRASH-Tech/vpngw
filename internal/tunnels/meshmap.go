@@ -314,15 +314,18 @@ func (c LinkCheck) Up(a, b string) bool {
 // exportRole says what node s's export p means for this node.
 func exportRole(s mesh.NodeStatus, p netip.Prefix, exits []Exit) MapExport {
 	e := MapExport{Prefix: p.String()}
-	if s.Self {
-		e.Role = "here"
-		return e
-	}
 	var ex *Exit
 	for i := range exits {
 		if exits[i].Prefix == p {
 			ex = &exits[i]
 		}
+	}
+	if s.Self {
+		e.Role = "here"
+		if ex != nil && p.Bits() > 0 && !ex.Hop.Host {
+			e.Role = "backup" // marked backup here, another node carries it
+		}
+		return e
 	}
 	if ex == nil {
 		e.Role = "host"
