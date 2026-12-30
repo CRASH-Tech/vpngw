@@ -10,7 +10,7 @@ describe('portal', () => {
     expect(ipsecCommand("a'b")).toContain("-ConnectionName 'a''b'")
   })
   it('links downloads', () => {
-    expect(downloadURL('ovpn', 'vpn.example.com', 'alice@dc1', true)).toBe('/download/ovpn?login=alice%40dc1&ep=vpn.example.com&saved=1')
+    expect(downloadURL('sswan', 'vpn.example.com', 'alice@dc1')).toBe('/download/sswan?login=alice%40dc1&ep=vpn.example.com')
     expect(downloadURL('ovpn', 'vpn.example.com')).toBe('/download/ovpn?ep=vpn.example.com')
   })
   it('guesses the platform', () => {

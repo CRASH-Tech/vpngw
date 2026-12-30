@@ -1,7 +1,6 @@
 package openvpn_test
 
 import (
-	"strings"
 	"testing"
 
 	"vpngw/internal/backend/openvpn"
@@ -9,27 +8,6 @@ import (
 	"vpngw/internal/core"
 	"vpngw/internal/testutil"
 )
-
-func TestRouterOS(t *testing.T) {
-	s := openvpn.RouterOS(openvpn.RouterOSOptions{Host: "vpn.example.com", Proto: "udp", Port: 1194, Name: "vpn-example-com-dc1",
-		Login: "alice@dc1", Password: `a"b$c\d`, CAPEM: "CA\n", Key: "KEY\n"})
-	for _, want := range []string{
-		`remote vpn.example.com 1194\n`, `auth SHA256\nkey-direction 1\nauth-user-pass\n`, `<tls-crypt-v2>\nKEY\n</tls-crypt-v2>`,
-		`ovpn-user="alice@dc1" ovpn-password="a\"b\$c\\d"`, `find where dynamic and vrf-interface=\$n`,
-	} {
-		if !strings.Contains(s, want) {
-			t.Errorf("lacks %s", want)
-		}
-	}
-	if strings.Contains(s, "<auth-user-pass>") {
-		t.Error("RouterOS refuses a profile with a password in it")
-	}
-	for _, l := range strings.Split(strings.TrimSpace(s), "\n") {
-		if l[0] != '#' && l[0] != '/' && l[0] != ':' {
-			t.Errorf("a broken line: %s", l)
-		}
-	}
-}
 
 // A client that sends its password again instead of the token (RouterOS)
 // keeps its session; a wrong one, or another login's, does not.

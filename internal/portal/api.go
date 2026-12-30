@@ -135,7 +135,8 @@ type meEndpoint struct {
 }
 
 // meLogin is a VPN login (user@group) with what it reaches and its
-// profiles: Downloads are the kinds GET /download/{kind}?login= gives.
+// profiles: Downloads are the kinds GET /download/{kind}?login= gives
+// (OpenVPN has one profile for all logins).
 type meLogin struct {
 	Login      string   `json:"login"`
 	Group      string   `json:"group"` // "" for the login without a group
@@ -263,7 +264,7 @@ func (s *Server) me(sess *Session) Me {
 		d.NoRoutes = len(opts) == 0
 	}
 	for _, o := range opts {
-		l := loginView(o, d.Protocols, sess.Emergency)
+		l := loginView(o, d.Protocols)
 		s.liveView(&l, sessions)
 		s.exitView(&l)
 		d.Logins = append(d.Logins, l)
@@ -295,7 +296,7 @@ func (s *Server) me(sess *Session) Me {
 }
 
 // loginView is a login as the portal shows it.
-func loginView(o core.LoginOption, protocols map[string]bool, emergency bool) meLogin {
+func loginView(o core.LoginOption, protocols map[string]bool) meLogin {
 	l := meLogin{Login: o.Login, Group: o.Group, Error: o.Error, Networks: []string{}, Downloads: []string{}, Notes: o.Notes}
 	p := o.Profile
 	if p == nil {
@@ -325,21 +326,17 @@ func loginView(o core.LoginOption, protocols map[string]bool, emergency bool) me
 	for _, k := range policy.Intersect(p.Keep, p.Reach) {
 		l.Excluded = append(l.Excluded, k.String())
 	}
-	if !emergency && protocols[config.OpenVPN] {
-		l.Downloads = append(l.Downloads, "ovpn", "mikrotik") // the login and password saved in them
-	}
 	if protocols[config.IKEv2] {
 		l.Downloads = append(l.Downloads, "ps1", "mobileconfig", "sswan", "swanctl")
 	}
 	return l
 }
 
-// DownloadKinds are the profiles WriteProfile makes for a user's login
-// (the local administrator has no OpenVPN profile with a saved password).
+// DownloadKinds are the profiles WriteProfile makes for a user's login.
 func (s *Server) DownloadKinds() []string {
 	out := []string{}
 	if s.Cfg.Bool("ENABLE_OPENVPN") {
-		out = append(out, "ovpn", "mikrotik")
+		out = append(out, "ovpn")
 	}
 	if s.Cfg.Bool("ENABLE_IKEV2") {
 		out = append(out, "ps1", "mobileconfig", "sswan", "swanctl")
@@ -408,7 +405,7 @@ func (s *Server) rulesView(sess *Session, chk core.RulesCheck) meRules {
 		live = s.Core.UserSessions(sess.User.ID, false)
 	}
 	for _, o := range chk.Logins {
-		l := loginView(o, protos, sess.Emergency)
+		l := loginView(o, protos)
 		s.liveView(&l, live)
 		s.exitView(&l)
 		out.Logins = append(out.Logins, l)

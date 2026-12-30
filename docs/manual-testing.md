@@ -27,7 +27,7 @@ Run before a release with real clients. Use a test user with two groups
 ## OpenVPN
 
 - [ ] OpenVPN Connect on iOS and Android import `.ovpn` and connect.
-- [ ] MikroTik (RouterOS 7.17+): `/import` of the `.rsc` connects; a PC behind the router reaches the VPN networks; still connected after 2 hours (key renegotiation) and after a reboot.
+- [ ] MikroTik (RouterOS 7.17+): the portal's `.ovpn` imports with the login and password and connects; still connected after 2 hours (key renegotiation) and after a reboot.
 - [ ] After password reissue the old `.ovpn` no longer connects (tls-crypt-v2 key revoked).
 
 ## Identity provider

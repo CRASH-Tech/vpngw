@@ -289,10 +289,9 @@ export const access = {
   userSessions: (name: string) => api.get<{ sessions: PastSession[] }>(`${u(name)}/sessions`),
   revoke: (name: string) => api.post<Message>(`${u(name)}/revoke`),
   resetRules: (name: string) => api.del<Message>(`${u(name)}/rules`),
-  // A profile of the user's login as the portal makes it; OpenVPN with the
-  // login and password saved.
+  // A profile of the user's login as the portal makes it.
   downloadURL: (name: string, kind: string, login: string) =>
-    `${u(name)}/download/${kind}?${new URLSearchParams({ login, ...(kind === 'ovpn' ? { saved: '1' } : {}) })}`,
+    `${u(name)}/download/${kind}?${new URLSearchParams({ login })}`,
   revalidate: () => api.post<Message>('/api/users/revalidate'),
   journal: (query: string) => api.get<JournalPage>(`/api/journal${query ? `?${query}` : ''}`),
   traffic: () => api.get<TrafficSeries>('/api/traffic'),

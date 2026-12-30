@@ -92,8 +92,7 @@ const loginRows = computed<LoginView[]>(() =>
   })),
 )
 const kinds: Record<string, [string, string]> = {
-  ovpn: ['.ovpn', 'OpenVPN, the login and password saved'],
-  mikrotik: ['.rsc', 'MikroTik OpenVPN script (RouterOS 7.17+)'],
+  ovpn: ['.ovpn', 'OpenVPN profile'],
   ps1: ['.cmd', 'Windows IKEv2 setup'],
   mobileconfig: ['.mobileconfig', 'macOS and iOS IKEv2 profile'],
   sswan: ['.sswan', 'strongSwan app profile (Android)'],

@@ -71,7 +71,7 @@ async function copyPassword() {
 }
 async function reissue() {
   const ok = await act(
-    { title: 'Issue a new password?', detail: 'The current password stops working and every VPN session of yours is disconnected; OpenVPN profiles with the saved password stop working too.', action: 'Issue a new password', danger: true },
+    { title: 'Issue a new password?', detail: 'The current password stops working and every VPN session of yours is disconnected; OpenVPN profiles stop working too.', action: 'Issue a new password', danger: true },
     () => me.reissue(),
   )
   if (ok) {
@@ -112,11 +112,9 @@ const ikeKind: Record<Platform, [string, string]> = {
 }
 function profilesOf(l: LoginView): ProfileLink[] {
   const downloads = d.value?.logins.find((x) => x.login === l.login)?.downloads ?? []
-  const kinds: [string, string][] =
-    proto.value === 'openvpn' ? [['ovpn', '.ovpn with the password'], ['mikrotik', 'MikroTik .rsc']] : proto.value === 'ikev2' ? [ikeKind[platform.value]] : []
-  return kinds
-    .filter(([kind]) => downloads.includes(kind))
-    .map(([kind, label]) => ({ label, href: downloadURL(kind, host.value, l.login, kind === 'ovpn', d.value?.profile_link) }))
+  const [kind, label] = ikeKind[platform.value]
+  if (proto.value !== 'ikev2' || !downloads.includes(kind)) return []
+  return [{ label, href: downloadURL(kind, host.value, l.login, d.value?.profile_link) }]
 }
 const protoTabs = { anyconnect: 'AnyConnect', openvpn: 'OpenVPN', ikev2: 'IKEv2' }
 const segClass = (on: boolean) => [

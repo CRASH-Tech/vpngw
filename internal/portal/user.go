@@ -27,12 +27,11 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 }
 
 // WriteProfile sends a profile of a user (nil: the local administrator)
-// named username: the kind from the path, login, ep (the endpoint) and
-// saved (OpenVPN with the login and password) from the query. The journal
-// names event and actor.
+// named username: the kind from the path, login and ep (the endpoint) from
+// the query. The journal names event and actor.
 func (s *Server) WriteProfile(w http.ResponseWriter, r *http.Request, u *store.User, username, event, actor string) {
 	q := r.URL.Query()
-	what, login, epHost, saved := r.PathValue("kind"), q.Get("login"), q.Get("ep"), q.Get("saved") == "1"
+	what, login, epHost := r.PathValue("kind"), q.Get("login"), q.Get("ep")
 	// The endpoint chosen on the portal; only configured endpoints are accepted.
 	eps := s.Cfg.Endpoints()
 	host := eps[0].Host
@@ -77,40 +76,14 @@ func (s *Server) WriteProfile(w http.ResponseWriter, r *http.Request, u *store.U
 		if u != nil {
 			meta = core.TLSMeta(u.ID, u.TLSKeySerial)
 		}
-		var saveLogin, savePassword string
-		fname = host + ".ovpn"
-		if login != "" && saved && u != nil {
-			pw, err := s.Core.RevealPassword(u)
-			if err != nil {
-				http.Error(w, "No active VPN password.", http.StatusForbidden)
-				return
-			}
-			saveLogin, savePassword, fname = login, pw, base+".ovpn"
-		}
-		txt, err := s.OVPNProfile(username, meta, remotes, ProfileName(host, login), saveLogin, savePassword)
+		fname = base + ".ovpn"
+		txt, err := s.OVPNProfile(username, meta, remotes, ProfileName(host, login))
 		if err != nil {
 			slog.Error("ovpn profile", "err", err)
 			http.Error(w, "Cannot generate the profile.", http.StatusInternalServerError)
 			return
 		}
 		body, ctype = []byte(txt), "application/x-openvpn-profile"
-	case "mikrotik":
-		if u == nil || login == "" {
-			http.Error(w, "A MikroTik script needs a user's login.", http.StatusBadRequest)
-			return
-		}
-		pw, err := s.Core.RevealPassword(u)
-		if err != nil {
-			http.Error(w, "No active VPN password.", http.StatusForbidden)
-			return
-		}
-		txt, err := s.RouterOSScript(core.TLSMeta(u.ID, u.TLSKeySerial), host, ConnName(host, login), login, pw)
-		if err != nil {
-			slog.Error("mikrotik script", "err", err)
-			http.Error(w, "Cannot generate the script.", http.StatusInternalServerError)
-			return
-		}
-		body, ctype, fname = []byte(txt), "application/octet-stream", base+".rsc"
 	case "ps1":
 		body, ctype, fname = WindowsSetup(host, login, prof), "application/octet-stream", base+".cmd"
 	case "mobileconfig":

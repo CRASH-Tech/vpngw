@@ -220,15 +220,17 @@ OpenVPN clients spend long installing routes and IKEv2 clients reject the
 IKE message (strongSwan above about 600 traffic selectors). The IdP sends
 the lists in the token, so very long ones make tokens large.
 
-**MikroTik.** A login's *MikroTik .rsc* on the portal is a script for
-RouterOS 7.17 and later: upload it and run `/import file-name=<name>.rsc`. It
-adds the OpenVPN interface with the login, password and key, and a masquerade
-rule for the networks behind the router; a newer script replaces it, and a
-new VPN password needs one. RouterOS reads only a short list of routes:
-longer ones are merged into about 20. Networks excluded from the VPN need
-their own route on the router (its own networks are kept), and RouterOS
-checks the server certificate's CA but not its name. For a router that stays
-connected use a permanent password.
+**MikroTik.** RouterOS 7.17 and later imports the same `.ovpn`:
+
+```
+/interface/ovpn-client/import-ovpn-configuration file-name=vpn.example.com.ovpn ovpn-user=alice@dc1 ovpn-password=...
+/interface/ovpn-client/enable [find where name~"ovpn-import"]
+```
+
+Its warnings about unsupported parameters are harmless. Routes and NAT on the
+router are the user's to set up. With `OPENVPN_PROTO=udp` and the internet
+through the VPN, disable and enable the interface once after the first
+connection.
 
 **Client downloads.** The installers and app store links listed in
 `/usr/share/vpngw/clients/info.txt` are shown in the portal's instructions, in the tab of

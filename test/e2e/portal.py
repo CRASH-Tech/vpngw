@@ -5,7 +5,7 @@
   portal.py URL cookies FILE              reuse a Playwright storage state
 then commands (chainable):
   password                                print the VPN password
-  download KIND [LOGIN] OUT               save a profile (ovpn|ovpn-saved|mikrotik|ps1|mobileconfig|sswan|swanctl)
+  download KIND [LOGIN] OUT               save a profile (ovpn|ps1|mobileconfig|sswan|swanctl)
   kill IP                                 admin: disconnect a session
   revoke USER                             admin: disconnect a user, revoke the password
   reissue                                 reissue own password (prints the new one)
@@ -93,8 +93,6 @@ class Portal:
         me = self.me()
         host = me["endpoints"][0]["host"]
         q = {"ep": host}
-        if kind == "ovpn-saved":
-            kind, q["saved"] = "ovpn", "1"
         if login:
             ok = [l for l in me["logins"] if l["login"] == login and (kind in l["downloads"])]
             if not ok:

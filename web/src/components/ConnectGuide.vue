@@ -24,7 +24,6 @@ interface Row {
 
 const first = computed(() => props.me.login_names[0] ?? props.me.username)
 const apps = computed(() => props.me.clients.filter((g) => g.protocol === props.proto).flatMap((g) => g.items.filter((i) => i.os === props.platform)))
-const hasOvpn = computed(() => props.me.logins.some((l) => l.downloads.includes('ovpn')))
 const password: Row = { label: 'Password', password: true }
 const store = (p: Platform) => (p === 'ios' || p === 'macos' ? 'App Store' : 'Google Play')
 
@@ -49,12 +48,12 @@ const guide = computed<{ rows: Row[]; steps: string[]; command?: string; manual?
     }
   }
   if (props.proto === 'openvpn') {
-    const rows: Row[] = [{ label: 'App', apps: true, text: p === 'linux' ? 'OpenVPN 2.6+' : `OpenVPN Connect${p === 'ios' || p === 'android' ? `, ${store(p)}` : ''}` }]
-    if (hasOvpn.value) rows.push({ label: 'Profile', to: 'logins' })
-    rows.push({ label: hasOvpn.value ? 'Plain profile' : 'Profile', href: downloadURL('ovpn', h) })
-    rows.push(password)
     return {
-      rows,
+      rows: [
+        { label: 'App', apps: true, text: p === 'linux' ? 'OpenVPN 2.6+' : `OpenVPN Connect${p === 'ios' || p === 'android' ? `, ${store(p)}` : ''}` },
+        { label: 'Profile', href: downloadURL('ovpn', h) },
+        password,
+      ],
       steps: p === 'linux' ? ['Download a profile', 'Connect'] : ['Import the profile', 'Connect'],
       command: p === 'linux' ? `sudo openvpn --config ${h}.ovpn` : undefined,
     }

@@ -795,30 +795,20 @@ func (b *Backend) ClientKey(meta string) (string, error) {
 	return string(k), err
 }
 
-// ProfileOptions personalise a client profile.
-type ProfileOptions struct {
-	Name     string // connection name shown by the client (FRIENDLY_NAME)
-	Login    string // user@group; saved in the profile when set
-	Password string // saved with Login (inline auth-user-pass) when set
-}
-
-// Profile renders a .ovpn client profile. Remotes are tried in order
-// (the first is the preferred server); empty means VPN_HOSTNAME.
-func (b *Backend) Profile(username, meta string, remotes []string, opt ProfileOptions) (string, error) {
+// Profile renders a .ovpn client profile, without a password: users enter
+// it. name is the connection's name shown by the client. Remotes are tried
+// in order (the first is the preferred server); empty means VPN_HOSTNAME.
+func (b *Backend) Profile(username, meta string, remotes []string, name string) (string, error) {
 	key, err := b.ClientKey(meta)
 	if err != nil {
 		return "", err
 	}
 	var s strings.Builder
 	server := remotes0(remotes, b.Cfg.Str("VPN_HOSTNAME"))
-	name := opt.Name
 	if name == "" {
 		name = server
 	}
 	fmt.Fprintf(&s, "# vpngw OpenVPN profile for %s, server %s\n", username, server)
-	if opt.Password != "" {
-		s.WriteString("# Contains the VPN password: keep this file private.\n")
-	}
 	fmt.Fprintf(&s, "setenv FRIENDLY_NAME %q\n", name)
 	// No client certificate: users sign in with a password. Without this
 	// OpenVPN Connect asks to pick a certificate from the system store.
@@ -839,22 +829,15 @@ func (b *Backend) Profile(username, meta string, remotes []string, opt ProfileOp
 	s.WriteString("remote-cert-tls server\n")
 	fmt.Fprintf(&s, "verify-x509-name %s name\n", t.Name)
 	s.WriteString("tls-version-min 1.2\ndata-ciphers AES-256-GCM:CHACHA20-POLY1305\n")
-	if opt.Login != "" && opt.Password != "" {
-		// Inline credentials (OpenVPN Connect, OpenVPN 2.6+).
-		fmt.Fprintf(&s, "<auth-user-pass>\n%s\n%s\n</auth-user-pass>\n", opt.Login, opt.Password)
-	} else {
-		s.WriteString("auth-user-pass\nauth-nocache\n")
-	}
-	s.WriteString("auth-retry interact\n")
+	// RouterOS (MikroTik) connects with a tls-crypt-v2 key only when these
+	// two are in the profile; other clients do not need them.
+	s.WriteString("auth SHA256\nkey-direction 1\n")
+	s.WriteString("auth-user-pass\nauth-nocache\nauth-retry interact\n")
 	if proto != "tcp" {
 		s.WriteString("explicit-exit-notify 1\n")
 	}
 	s.WriteString("verb 3\n")
-	login := opt.Login
-	if login == "" {
-		login = username
-	}
-	fmt.Fprintf(&s, "setenv UV_LOGIN %s\n", login)
+	fmt.Fprintf(&s, "setenv UV_LOGIN %s\n", username)
 	fmt.Fprintf(&s, "<ca>\n%s</ca>\n", strings.TrimSpace(string(t.CAPEM))+"\n")
 	fmt.Fprintf(&s, "<tls-crypt-v2>\n%s</tls-crypt-v2>\n", key)
 	return s.String(), nil

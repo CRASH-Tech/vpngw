@@ -377,27 +377,15 @@ def main():
     step("plain login: no internet through the VPN", "0.0.0.0/1" not in routes and "default dev tun0" not in routes)
     disconnect(c)
     c.stop()
-    # OpenVPN profile with the login and password saved in it.
-    saved = os.path.join(TMP, "saved.ovpn")
-    p.download("ovpn-saved", login, saved)
-    body = open(saved).read()
-    again = p.s.get(p.url + p.last_download, allow_redirects=False)
-    # Each OpenVPN profile carries a fresh tls-crypt-v2 key: compare the login part.
-    step("download links work more than once", again.status_code == 200 and b"<auth-user-pass>\n" + login.encode() in again.content, str(again.status_code))
-    step("openvpn: saved-credentials profile names the group", '"%s (%s)"' % (HOST, GROUP) in body and "<auth-user-pass>" in body)
-    step("openvpn: profile tells OpenVPN Connect there is no client certificate", "setenv CLIENT_CERT 0" in body)
-    c = Client("saved")
-    c.put(saved, "/saved.ovpn")
-    c.ex("sh", "-c", "openvpn --config /saved.ovpn --daemon --log /ovpn.log")
-    ip = None
-    for _ in range(15):
-        ip = c.tunnel_ip(POOLS["openvpn"])
-        if ip:
-            break
-        time.sleep(1)
-    step("openvpn: saved-credentials profile connects without asking", ip is not None, ip or "")
-    disconnect(c)
-    c.stop()
+    # One OpenVPN profile for every client: no password in it, and the two
+    # lines RouterOS needs (docs in README, MikroTik).
+    body = open(os.path.join(TMP, "profile.ovpn")).read()
+    lines = body.splitlines()
+    step("openvpn: the profile holds no password", "auth-user-pass" in lines and "<auth-user-pass>" not in body and password not in body)
+    step("openvpn: the profile has what RouterOS needs", "auth SHA256" in lines and "key-direction 1" in lines)
+    step("openvpn: profile tells OpenVPN Connect there is no client certificate", "setenv CLIENT_CERT 0" in lines)
+    old = p.s.get(PORTAL + "/download/ovpn?ep=%s" % HOST + "&saved=1&login=" + login).text
+    step("openvpn: old links to a profile with the password give it without one", "<auth-user-pass>" not in old and password not in old)
 
     # Tunnels to remote sites: subnets behind peers work for every client the
     # profile allows; vpnGateway picks the internet exit.

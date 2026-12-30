@@ -181,7 +181,7 @@ on a phone.
   *Disconnect* at the top. Tabs *Logins*, *Sessions*, *Traffic*,
   *Activity*. *Logins* is the portal's table, read-only, with the exit
   this node uses for each login now and every profile as a link
-  (`.ovpn` with the password saved, `.cmd`, `.mobileconfig`, `.sswan`,
+  (`.ovpn`, `.cmd`, `.mobileconfig`, `.sswan`,
   `.conf`: `GET /api/users/{name}/download/{kind}?login=`, journal
   `admin.download`); a row opens its details (profile id, the rules as
   written, the networks behind other nodes, DNS, pool, widened routes).
