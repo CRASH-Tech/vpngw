@@ -17,18 +17,28 @@ type RouterOSOptions struct {
 // routerOSUp runs when the interface is up. The first connection of a new
 // interface gets the default route without the server's own one (RouterOS
 // 7.25): the tunnel's packets go into the tunnel. The next one is right.
+// A route to the server past the tunnel lets the first one end properly,
+// else its session would count against the user's limit for minutes.
 // The counter stops it where that route is never made (a server on the
 // router's own network needs none).
 const routerOSUp = `:global vpngwRetry
-:delay 2s
+:delay 1s
 :local n [/interface/get $interface name]
 :if ([:len [/ip/route/find where dynamic and vrf-interface=$n and dst-address=0.0.0.0/1]] = 0) do={ :return "" }
 :if ([:len [/ip/route/find where dynamic and vrf-interface=$n and dst-address~"/32\$"]] > 0) do={ :set vpngwRetry 0; :return "" }
 :if ([:typeof $vpngwRetry] != "num") do={ :set vpngwRetry 0 }
 :if ($vpngwRetry < 3) do={
   :set vpngwRetry ($vpngwRetry + 1)
+  :do {
+    :local gw [/ip/route/get [:pick [/ip/route/find where dst-address=0.0.0.0/0 and active and !vpn] 0] gateway]
+    :local host [/interface/ovpn-client/get $n connect-to]
+    :if ([:typeof [:toip $host]] != "ip") do={ :set host [:resolve $host] }
+    /ip/route/add dst-address="$host/32" gateway=$gw comment=$n
+    :delay 1s
+  } on-error={}
   /interface/ovpn-client/disable $n
-  :delay 1s
+  :delay 2s
+  /ip/route/remove [find where comment=$n]
   /interface/ovpn-client/enable $n
 }`
 
@@ -51,6 +61,7 @@ func RouterOS(o RouterOSOptions) string {
 	line("# vpngw: OpenVPN to %s for %s. RouterOS 7.17+: /import file-name=...", o.Host, o.Login)
 	line("# Contains the VPN password: keep this file private.")
 	line("/ip/firewall/nat/remove [find where comment=%s]", name)
+	line("/ip/route/remove [find where comment=%s]", name)
 	line("/interface/ovpn-client/remove [find where name=%s]", name)
 	line("/ppp/profile/remove [find where name=%s]", name)
 	line("/file/remove [find where name=%s]", file)
