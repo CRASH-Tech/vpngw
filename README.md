@@ -220,6 +220,16 @@ OpenVPN clients spend long installing routes and IKEv2 clients reject the
 IKE message (strongSwan above about 600 traffic selectors). The IdP sends
 the lists in the token, so very long ones make tokens large.
 
+**MikroTik.** A login's *MikroTik .rsc* on the portal is a script for
+RouterOS 7.17 and later: upload it and run `/import file-name=<name>.rsc`. It
+adds the OpenVPN interface with the login, password and key, and a masquerade
+rule for the networks behind the router; a newer script replaces it, and a
+new VPN password needs one. RouterOS reads only a short list of routes:
+longer ones are merged into about 20. Networks excluded from the VPN need
+their own route on the router (its own networks are kept), and RouterOS
+checks the server certificate's CA but not its name. For a router that stays
+connected use a permanent password.
+
 **Client downloads.** The installers and app store links listed in
 `/usr/share/vpngw/clients/info.txt` are shown in the portal's instructions, in the tab of
 their protocol and operating system:
@@ -247,10 +257,11 @@ files, bad paths) are logged and the rest of the list is shown.
 clients do not read the system trust store, so `.ovpn` profiles carry the
 root of the chain (taken from the system CA bundle, e.g. ISRG Root X1) and pin
 the certificate's subject CN (`verify-x509-name`). If the certificate is
-self-signed, has no CN or its root is unknown, OpenVPN falls back to an
+self-signed, expired, has no CN or its root is unknown, OpenVPN falls back to an
 internal CA (made on first start, valid 20 years); its server certificate
-is issued and renewed by vpngw itself, 30 days before it expires (checked
-daily, OpenVPN restarts and clients reconnect with their token). Profiles
+is issued and renewed by vpngw itself, 30 days before it expires (OpenVPN
+restarts and clients reconnect with their token). The same happens within 10
+minutes after the portal's certificate has expired. Profiles
 downloaded before such a switch must be downloaded again. DH parameters (2048-bit) are generated on first start in the
 background; ECDHE is used until they are ready.
 

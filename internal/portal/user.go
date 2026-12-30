@@ -94,6 +94,23 @@ func (s *Server) WriteProfile(w http.ResponseWriter, r *http.Request, u *store.U
 			return
 		}
 		body, ctype = []byte(txt), "application/x-openvpn-profile"
+	case "mikrotik":
+		if u == nil || login == "" {
+			http.Error(w, "A MikroTik script needs a user's login.", http.StatusBadRequest)
+			return
+		}
+		pw, err := s.Core.RevealPassword(u)
+		if err != nil {
+			http.Error(w, "No active VPN password.", http.StatusForbidden)
+			return
+		}
+		txt, err := s.RouterOSScript(core.TLSMeta(u.ID, u.TLSKeySerial), host, ConnName(host, login), login, pw)
+		if err != nil {
+			slog.Error("mikrotik script", "err", err)
+			http.Error(w, "Cannot generate the script.", http.StatusInternalServerError)
+			return
+		}
+		body, ctype, fname = []byte(txt), "application/octet-stream", base+".rsc"
 	case "ps1":
 		body, ctype, fname = WindowsSetup(host, login, prof), "application/octet-stream", base+".cmd"
 	case "mobileconfig":

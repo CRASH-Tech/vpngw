@@ -13,7 +13,7 @@ export interface LoginState {
 
 // MeLogin is a VPN login with what it reaches (lib/rules) and its profiles.
 export interface MeLogin extends LoginView {
-  downloads: string[] // ovpn, ps1, mobileconfig, sswan, swanctl
+  downloads: string[] // ovpn, mikrotik, ps1, mobileconfig, sswan, swanctl
 }
 
 // MeRules are the user's own rules with what they do on every login.

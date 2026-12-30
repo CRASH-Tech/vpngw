@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"time"
 )
 
 // SystemRoots is the CA bundle searched for the root of the portal's
@@ -30,6 +31,9 @@ type trust struct {
 	Name     string // subject CN checked by clients (verify-x509-name)
 	Note     string
 }
+
+// id changes when clients need another CA or name.
+func (t trust) id() string { return t.CertFile + "\n" + t.Name + "\n" + string(t.CAPEM) }
 
 func parseCert(data []byte) (*x509.Certificate, error) {
 	blk, _ := pem.Decode(data)
@@ -72,6 +76,9 @@ func publicTrust(chainPEM []byte, rootsFile string) (rootPEM []byte, cn string, 
 	leaf := chain[0]
 	if leaf.Subject.CommonName == "" {
 		return nil, "", errors.New("the certificate has no subject CN for clients to check")
+	}
+	if time.Now().After(leaf.NotAfter) {
+		return nil, "", fmt.Errorf("the certificate expired %s", leaf.NotAfter.UTC().Format(time.RFC3339))
 	}
 	last := chain[len(chain)-1]
 	var root *x509.Certificate

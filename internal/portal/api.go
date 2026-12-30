@@ -326,7 +326,7 @@ func loginView(o core.LoginOption, protocols map[string]bool, emergency bool) me
 		l.Excluded = append(l.Excluded, k.String())
 	}
 	if !emergency && protocols[config.OpenVPN] {
-		l.Downloads = append(l.Downloads, "ovpn") // the login and password saved in it
+		l.Downloads = append(l.Downloads, "ovpn", "mikrotik") // the login and password saved in them
 	}
 	if protocols[config.IKEv2] {
 		l.Downloads = append(l.Downloads, "ps1", "mobileconfig", "sswan", "swanctl")
@@ -339,7 +339,7 @@ func loginView(o core.LoginOption, protocols map[string]bool, emergency bool) me
 func (s *Server) DownloadKinds() []string {
 	out := []string{}
 	if s.Cfg.Bool("ENABLE_OPENVPN") {
-		out = append(out, "ovpn")
+		out = append(out, "ovpn", "mikrotik")
 	}
 	if s.Cfg.Bool("ENABLE_IKEV2") {
 		out = append(out, "ps1", "mobileconfig", "sswan", "swanctl")

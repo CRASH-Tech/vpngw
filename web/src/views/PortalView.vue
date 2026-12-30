@@ -112,10 +112,11 @@ const ikeKind: Record<Platform, [string, string]> = {
 }
 function profilesOf(l: LoginView): ProfileLink[] {
   const downloads = d.value?.logins.find((x) => x.login === l.login)?.downloads ?? []
-  const kind = proto.value === 'openvpn' ? 'ovpn' : proto.value === 'ikev2' ? ikeKind[platform.value][0] : ''
-  if (!kind || !downloads.includes(kind)) return []
-  const label = kind === 'ovpn' ? '.ovpn with the password' : ikeKind[platform.value][1]
-  return [{ label, href: downloadURL(kind, host.value, l.login, kind === 'ovpn', d.value?.profile_link) }]
+  const kinds: [string, string][] =
+    proto.value === 'openvpn' ? [['ovpn', '.ovpn with the password'], ['mikrotik', 'MikroTik .rsc']] : proto.value === 'ikev2' ? [ikeKind[platform.value]] : []
+  return kinds
+    .filter(([kind]) => downloads.includes(kind))
+    .map(([kind, label]) => ({ label, href: downloadURL(kind, host.value, l.login, kind === 'ovpn', d.value?.profile_link) }))
 }
 const protoTabs = { anyconnect: 'AnyConnect', openvpn: 'OpenVPN', ikev2: 'IKEv2' }
 const segClass = (on: boolean) => [

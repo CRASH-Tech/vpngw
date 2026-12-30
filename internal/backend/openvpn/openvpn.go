@@ -51,6 +51,7 @@ type Backend struct {
 	replies chan string
 	cmdMu   sync.Mutex
 	clients map[string]*client // by CID
+	used    string             // trust.id of the running process
 }
 
 type client struct {
@@ -100,7 +101,7 @@ func (b *Backend) Setup() error {
 }
 
 // certRenewBefore: the internal server certificate is renewed this long
-// before it expires (checked at start and daily, see keepCert).
+// before it expires (checked at start and by keepCert).
 const certRenewBefore = 30 * 24 * time.Hour
 
 // ensureInternalCert keeps a server certificate from the internal CA: valid
@@ -121,9 +122,13 @@ func (b *Backend) ensureInternalCert() (renewed bool, err error) {
 	return true, os.WriteFile(crt, c, 0o644)
 }
 
-// keepCert renews the internal server certificate while OpenVPN runs
-// (checked daily) and restarts OpenVPN when it uses it; clients reconnect
-// with their session token.
+// certCheckEvery: how soon OpenVPN follows an expired portal certificate.
+const certCheckEvery = 10 * time.Minute
+
+// keepCert renews the internal server certificate while OpenVPN runs and
+// restarts OpenVPN when it uses it, or when it should now use another one
+// (the portal's certificate expired: new profiles carry the internal CA);
+// clients reconnect with their session token.
 func (b *Backend) keepCert(ctx context.Context, every time.Duration) {
 	t := time.NewTicker(every)
 	defer t.Stop()
@@ -141,9 +146,23 @@ func (b *Backend) keepCert(ctx context.Context, every time.Duration) {
 			slog.Info("renewed the OpenVPN server certificate (internal CA)")
 			if b.Proc != nil && !b.trust().Public {
 				b.Proc.Restart()
+				continue
 			}
 		}
+		if b.trustChanged() {
+			slog.Info("restarting OpenVPN: another certificate is used now", "certificate", b.trust().Note)
+			b.Proc.Restart()
+		}
 	}
+}
+
+// trustChanged reports whether the running OpenVPN presents a certificate
+// that new profiles do not trust.
+func (b *Backend) trustChanged() bool {
+	b.mu.Lock()
+	used := b.used
+	b.mu.Unlock()
+	return b.Proc != nil && used != "" && used != b.trust().id()
 }
 
 func (b *Backend) issuedByCA(path string) bool {
@@ -211,7 +230,7 @@ func (b *Backend) generateDH() {
 // CertificateChanged restarts OpenVPN to load a renewed portal certificate
 // (clients reconnect with their session token).
 func (b *Backend) CertificateChanged() {
-	if b.Proc != nil && b.trust().Public {
+	if b.Proc != nil && (b.trust().Public || b.trustChanged()) {
 		slog.Info("restarting OpenVPN for the new certificate")
 		b.Proc.Restart()
 	}
@@ -320,9 +339,13 @@ func (b *Backend) Process() *supervisor.Process {
 			BeforeStart: func() error {
 				_ = os.Remove(b.ManagementSocket())
 				// Also for an edited config, which may keep "ca ca.crt".
-				if err := os.WriteFile(filepath.Join(b.Dir, "ca.crt"), b.trust().CAPEM, 0o644); err != nil {
+				t := b.trust()
+				if err := os.WriteFile(filepath.Join(b.Dir, "ca.crt"), t.CAPEM, 0o644); err != nil {
 					return err
 				}
+				b.mu.Lock()
+				b.used = t.id()
+				b.mu.Unlock()
 				if err := b.setupDevice(); err != nil {
 					return err
 				}
@@ -338,7 +361,7 @@ func (b *Backend) Process() *supervisor.Process {
 
 // Run keeps the management connection alive.
 func (b *Backend) Run(ctx context.Context) {
-	go b.keepCert(ctx, 24*time.Hour)
+	go b.keepCert(ctx, certCheckEvery)
 	for ctx.Err() == nil {
 		if err := b.manage(ctx); err != nil && ctx.Err() == nil {
 			slog.Debug("openvpn management disconnected", "err", err)
@@ -539,7 +562,7 @@ func (b *Backend) onConnect(ev *event) {
 	if !b.nominal().Prefix().Contains(sess.VPNIP) {
 		lines = append(lines, fmt.Sprintf(`push "route-gateway %s"`, pool.Gateway()))
 	}
-	lines = append(lines, profileLines(sess.Profile)...)
+	lines = append(lines, profileLines(sess.Profile, ev.env["IV_VER"] == "")...)
 	cmd := fmt.Sprintf("client-auth %s %s\n%s\nEND", cid, kid, strings.Join(lines, "\n"))
 	if _, err := b.command(cmd); err != nil {
 		slog.Error("openvpn client-auth failed", "err", err)
@@ -551,8 +574,14 @@ func (b *Backend) onConnect(ev *event) {
 	}
 }
 
-// profileLines are the routes and DNS options pushed for a profile.
-func profileLines(prof *policy.Profile) []string {
+// profileLines are the routes and DNS options pushed for a profile. basic:
+// the client is not OpenVPN's own code (RouterOS, which sends no IV_VER).
+// It reads one PUSH_REPLY, hangs on a longer list and has no net_gateway:
+// such a route would go into the tunnel and compete with the router's LAN.
+func profileLines(prof *policy.Profile, basic bool) []string {
+	if basic {
+		return basicLines(prof)
+	}
 	var lines []string
 	if prof.Internet {
 		lines = append(lines, `push "redirect-gateway def1 bypass-dhcp"`)
@@ -573,12 +602,7 @@ func profileLines(prof *policy.Profile) []string {
 			lines = append(lines, fmt.Sprintf(`push "route %s %s"`, r.Addr(), net.IP(net.CIDRMask(r.Bits(), 32))))
 		}
 	}
-	for _, d := range prof.DNS {
-		lines = append(lines, fmt.Sprintf(`push "dhcp-option DNS %s"`, d))
-	}
-	if prof.Domain != "" {
-		lines = append(lines, fmt.Sprintf(`push "dhcp-option DOMAIN %s"`, prof.Domain))
-	}
+	lines = append(lines, dnsLines(prof)...)
 	if len(prof.DNS) > 0 && (prof.Internet || prof.Proxied()) && !prof.OwnDNS {
 		// Windows: no answers from other interfaces' resolvers (for
 		// names through the gateway they would bypass it). Not when a
@@ -588,8 +612,68 @@ func profileLines(prof *policy.Profile) []string {
 	return lines
 }
 
+func dnsLines(prof *policy.Profile) []string {
+	var lines []string
+	for _, d := range prof.DNS {
+		lines = append(lines, fmt.Sprintf(`push "dhcp-option DNS %s"`, d))
+	}
+	if prof.Domain != "" {
+		lines = append(lines, fmt.Sprintf(`push "dhcp-option DOMAIN %s"`, prof.Domain))
+	}
+	return lines
+}
+
+// basicPushBytes is what one PUSH_REPLY holds of a profile: OpenVPN splits
+// it at 940 bytes, and its own options (addresses, timers, the auth token,
+// the cipher) take up to 290.
+const basicPushBytes = 650
+
+func basicLines(prof *policy.Profile) []string {
+	dns := dnsLines(prof)
+	if prof.Internet {
+		return append([]string{`push "redirect-gateway def1"`}, dns...)
+	}
+	fit := func(keep []netip.Prefix) (lines []string, ok bool) {
+		for limit := basicPushBytes / len("route 10.0.0.0 255.0.0.0,"); limit > 0; limit-- {
+			routes, widened, ok := policy.Fit(prof.Routes(), limit, 0, keep)
+			if !ok {
+				return nil, false
+			}
+			lines = nil
+			for _, r := range routes {
+				lines = append(lines, fmt.Sprintf(`push "route %s %s"`, r.Addr(), net.IP(net.CIDRMask(r.Bits(), 32))))
+			}
+			lines = append(lines, dns...)
+			if pushBytes(lines) <= basicPushBytes || limit == 1 {
+				if widened {
+					slog.Warn("routes widened for a client that reads one PUSH_REPLY", "profile", prof.ID, "routes", len(prof.Routes()), "limit", len(routes))
+				}
+				return lines, true
+			}
+		}
+		return lines, true
+	}
+	lines, ok := fit(prof.Keep)
+	if !ok {
+		// Over the excluded networks rather than no connection: the
+		// router's own networks win over a wider route.
+		lines, _ = fit(nil)
+	}
+	return lines
+}
+
+// pushBytes is the length of pushed options in a PUSH_REPLY.
+func pushBytes(lines []string) int {
+	n := 0
+	for _, l := range lines {
+		n += len(l) - len(`push ""`) + len(",")
+	}
+	return n
+}
+
 // onReauth handles TLS renegotiation: the client presents the auth token
-// generated by OpenVPN; access is re-checked against the live session.
+// generated by OpenVPN, or its password again (RouterOS ignores the token);
+// access is re-checked against the live session.
 func (b *Backend) onReauth(ev *event) {
 	if len(ev.args) < 2 {
 		return
@@ -599,12 +683,30 @@ func (b *Backend) onReauth(ev *event) {
 	c, ok := b.clients[cid]
 	b.mu.Unlock()
 	if ok {
-		if _, live := b.Core.SessionByIP(c.ip); live && strings.HasPrefix(ev.env["session_state"], "Authenticated") {
+		if s, live := b.Core.SessionByIP(c.ip); live && b.reauthenticated(ev, c, s.Login) {
 			_, _ = b.command(fmt.Sprintf("client-auth-nt %s %s", cid, kid))
 			return
 		}
 	}
 	_, _ = b.command(fmt.Sprintf("client-deny %s %s \"session expired\"", cid, kid))
+}
+
+// reauthenticated checks what a client of the session of login sent: a valid
+// token, or the password of the same login.
+func (b *Backend) reauthenticated(ev *event, c *client, login string) bool {
+	state := ev.env["session_state"]
+	if strings.HasPrefix(state, "Authenticated") {
+		return true
+	}
+	if state != "Initial" || !strings.EqualFold(ev.env["username"], login) {
+		return false
+	}
+	cr := core.Credentials{Protocol: config.OpenVPN, Login: login, ClientIP: c.trusted}
+	if _, err := b.Core.VerifyPassword(cr, ev.env["password"]); err != nil {
+		b.Core.RecordFailure(cr, err)
+		return false
+	}
+	return true
 }
 
 func (b *Backend) onEstablished(ev *event) {

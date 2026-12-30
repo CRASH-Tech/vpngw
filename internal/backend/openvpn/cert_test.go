@@ -19,6 +19,7 @@ import (
 	"vpngw/internal/pki"
 	"vpngw/internal/secret"
 	"vpngw/internal/store"
+	"vpngw/internal/supervisor"
 )
 
 type testCert struct {
@@ -29,9 +30,14 @@ type testCert struct {
 
 func issue(t *testing.T, cn string, ca bool, parent *testCert, dns ...string) *testCert {
 	t.Helper()
+	return issueUntil(t, cn, ca, parent, time.Now().Add(time.Hour), dns...)
+}
+
+func issueUntil(t *testing.T, cn string, ca bool, parent *testCert, until time.Time, dns ...string) *testCert {
+	t.Helper()
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	tpl := &x509.Certificate{SerialNumber: big.NewInt(time.Now().UnixNano()), Subject: pkix.Name{CommonName: cn},
-		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), DNSNames: dns,
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: until, DNSNames: dns,
 		IsCA: ca, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
 	signer, signKey := tpl, key
@@ -112,4 +118,46 @@ func TestKeepCert(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatal("a certificate with 10 days left was not renewed")
+}
+
+type fakeCert struct{ chain []byte }
+
+func (f *fakeCert) RuntimeCert() string { return "/run/server.crt" }
+func (f *fakeCert) RuntimeKey() string  { return "/run/server.key" }
+func (f *fakeCert) ChainPEM() []byte    { return f.chain }
+func (f *fakeCert) IsSelfSigned() bool  { return false }
+
+// OpenVPN must follow the certificate new profiles are made for: when the
+// portal's one expires, that is the internal CA's.
+func TestTrustFollowsExpiry(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	box, _ := secret.NewBox(secret.RandomBytes(32))
+	ca, err := pki.LoadOrCreate(st, box)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := issue(t, "Test Root", true, nil)
+	chain := func(leaf *testCert) []byte { return append(append([]byte{}, leaf.pem...), root.pem...) }
+	cert := &fakeCert{chain: chain(issue(t, "vpn.example.com", false, root))}
+	b := &Backend{CA: ca, Cert: cert, Cfg: config.NewFromMap(map[string]string{"VPN_HOSTNAME": "vpn.example.com"}), Dir: t.TempDir(), Proc: &supervisor.Process{}}
+	if tr := b.trust(); !tr.Public {
+		t.Fatalf("a valid certificate is not used: %s", tr.Note)
+	}
+	if b.trustChanged() {
+		t.Fatal("changed before the first start")
+	}
+	b.used = b.trust().id()
+	// A renewed one of the same name and root changes nothing for clients.
+	cert.chain = chain(issue(t, "vpn.example.com", false, root))
+	if b.trustChanged() {
+		t.Fatal("a renewed certificate counts as another CA")
+	}
+	cert.chain = chain(issueUntil(t, "vpn.example.com", false, root, time.Now().Add(-time.Minute)))
+	if b.trust().Public || !b.trustChanged() {
+		t.Fatal("an expired certificate is still used")
+	}
 }

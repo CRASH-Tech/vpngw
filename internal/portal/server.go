@@ -33,7 +33,10 @@ type Deps struct {
 	// OVPNProfile renders an .ovpn profile for (username, tls metadata,
 	// remotes, connection name, saved login, saved password).
 	OVPNProfile func(username, meta string, remotes []string, name, login, password string) (string, error)
-	Version     string
+	// RouterOSScript renders the script that sets up OpenVPN on a MikroTik
+	// router, for (tls metadata, server, interface name, login, password).
+	RouterOSScript func(meta, host, name, login, password string) (string, error)
+	Version        string
 	// NodeCountry is the country code of a mesh node by name ("" unknown).
 	NodeCountry func(name string) string
 }

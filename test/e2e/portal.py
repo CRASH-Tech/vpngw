@@ -5,7 +5,7 @@
   portal.py URL cookies FILE              reuse a Playwright storage state
 then commands (chainable):
   password                                print the VPN password
-  download KIND [LOGIN] OUT               save a profile (ovpn|ovpn-saved|ps1|mobileconfig|sswan|swanctl)
+  download KIND [LOGIN] OUT               save a profile (ovpn|ovpn-saved|mikrotik|ps1|mobileconfig|sswan|swanctl)
   kill IP                                 admin: disconnect a session
   revoke USER                             admin: disconnect a user, revoke the password
   reissue                                 reissue own password (prints the new one)

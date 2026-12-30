@@ -705,6 +705,7 @@ func run() error {
 		deps.OVPNProfile = func(username, meta string, remotes []string, name, login, password string) (string, error) {
 			return ovpn.Profile(username, meta, remotes, openvpn.ProfileOptions{Name: name, Login: login, Password: password})
 		}
+		deps.RouterOSScript = ovpn.RouterOSScript
 	}
 	srv, err := portal.New(deps)
 	if err != nil {
